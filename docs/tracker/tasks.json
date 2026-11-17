@@ -1525,9 +1525,9 @@
     "starts_after": "T-579, T-580",
     "task": "Describe the voice choice in HLD.md from the merged code",
     "acceptance": "Matches the code; no new claims",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "VERIFIED",
+    "evidence": "Merged into voice-choice (b579275); HLD §2, §4, §5.6, §6, §7, §8, §9, §10; claim-to-code map checked in review 1 (check order, refusal codes, preset failure, restart recovery), 2026-11-18; documentation only, no tests apply"
   },
   {
     "id": "T-582",
