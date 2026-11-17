@@ -8,6 +8,30 @@ _BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
+class VoicePreset:
+    """One preset voice the customer can pick (M5.6, R-89). `provider_voice` is Gemini's name."""
+
+    id: str
+    name: str
+    gender: str  # "female" or "male"
+    provider_voice: str
+
+
+_VOICE_PRESETS = (
+    VoicePreset("kore", "Kore", "female", "Kore"),
+    VoicePreset("zephyr", "Zephyr", "female", "Zephyr"),
+    VoicePreset("aoede", "Aoede", "female", "Aoede"),
+    VoicePreset("leda", "Leda", "female", "Leda"),
+    VoicePreset("despina", "Despina", "female", "Despina"),
+    VoicePreset("puck", "Puck", "male", "Puck"),
+    VoicePreset("charon", "Charon", "male", "Charon"),
+    VoicePreset("fenrir", "Fenrir", "male", "Fenrir"),
+    VoicePreset("orus", "Orus", "male", "Orus"),
+    VoicePreset("achird", "Achird", "male", "Achird"),
+)
+
+
+@dataclass(frozen=True)
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
     provider: str = field(default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock"))
@@ -176,6 +200,41 @@ class Settings:
         default_factory=lambda: os.getenv("AVATAR_MAIL_FROM_NAME", "Frameforge").strip()
     )
 
+    # M5.6 voice choice (T-572; R-89, R-91, R-92; D-071 to D-073). Preset voices are spoken by
+    # `gemini_model`, and every preset is offered in every language in `languages`.
+    voice_presets: tuple[VoicePreset, ...] = _VOICE_PRESETS
+    preset_language_codes: dict[str, str] = field(
+        default_factory=lambda: {
+            "English": "English (India)",
+            "Hindi": "Hindi (India)",
+            "Punjabi": "Punjabi (India)",
+        }
+    )
+    # The sentence played as each preset's sample (the owner may change the wording).
+    voice_sample_texts: dict[str, str] = field(
+        default_factory=lambda: {
+            "English": "Hello! This is how this voice will sound in your video.",
+            "Hindi": "नमस्ते! यह आवाज़ आपके वीडियो में ऐसी सुनाई देगी।",
+            "Punjabi": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਇਹ ਆਵਾਜ਼ ਤੁਹਾਡੀ ਵੀਡੀਓ ਵਿੱਚ ਇਸ ਤਰ੍ਹਾਂ ਸੁਣਾਈ ਦੇਵੇਗੀ।",
+        }
+    )
+    # Languages where the customer may record a spoken script instead of using a preset.
+    spoken_languages: tuple[str, ...] = ("Punjabi",)
+    voice_consent_text: str = (
+        "This is my own voice, and I agree to it being sent to our video provider "
+        "to make this video."
+    )
+    voice_consent_version: str = "2026-11-17"
+    max_recording_mb: int = 10
+    # The longest recording is the existing `max_audio_seconds`.
+    min_recording_seconds: float = 2.0
+
+    def preset_by_id(self, preset_id: str) -> VoicePreset | None:
+        for preset in self.voice_presets:
+            if preset.id == preset_id:
+                return preset
+        return None
+
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_username and self.smtp_password)
@@ -226,6 +285,27 @@ class Settings:
                     "production. Use test keys until launch."
                 )
 
+        self._check_voice_presets()
+
+    def _check_voice_presets(self) -> None:
+        ids = [p.id for p in self.voice_presets]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Voice preset ids must be unique.")
+        for preset in self.voice_presets:
+            if preset.gender not in ("female", "male"):
+                raise ValueError(
+                    f"Voice preset {preset.id!r} has gender {preset.gender!r}; "
+                    "use 'female' or 'male'."
+                )
+        for language in self.languages:
+            if language not in self.preset_language_codes:
+                raise ValueError(f"preset_language_codes has no entry for {language!r}.")
+            if language not in self.voice_sample_texts:
+                raise ValueError(f"voice_sample_texts has no entry for {language!r}.")
+        unknown = [lang for lang in self.spoken_languages if lang not in self.languages]
+        if unknown:
+            raise ValueError(f"spoken_languages must be among languages; not: {unknown}.")
+
     @property
     def effective_daily_video_limit(self) -> int | None:
         """The daily video limit in force: none in production (D-046)."""
@@ -234,3 +314,7 @@ class Settings:
     @property
     def jobs_dir(self) -> Path:
         return self.data_dir / "jobs"
+
+    @property
+    def voice_samples_dir(self) -> Path:
+        return self.data_dir / "voice-samples"
