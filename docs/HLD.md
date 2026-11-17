@@ -62,6 +62,12 @@ verified.
 - **Frontend** (`frontend/`): React 19, Vite 8, TypeScript 7, React Router, TanStack Query.
   Screens: sign-up, log-in, confirm-email, forgot and reset password, the create flow with prices
   and the not-enough-credits state, wallet, account. A component library with tests.
+- **Voice choice (M5.6, backend only)**: ten preset voices, the sample route and the command that
+  makes one sample clip per preset and language, the spoken-script recording for Punjabi, and
+  `voice_options` in `GET /config` (§5.6). The
+  frontend is not changed, so the voice picker is not in the app yet; its screens are designs
+  only. The tracker records the backend tasks (T-571, T-572, T-573, T-576, T-577, T-579, T-580)
+  as MOCK-VERIFIED and the design tasks (T-574, T-575, T-578) as IMPLEMENTED, UNVERIFIED.
 - **Not present yet**: buying credits (M4), scripts library, banners, video history, consent,
   admin, deployment, CI.
 
@@ -134,7 +140,7 @@ All money columns are integers: credits as whole credits, rupee amounts in paise
 | `webhook_events` | event_id (primary key), event_type, payload, received_at, processed_at | Dedupes Razorpay deliveries |
 | `scripts` | id, user_id, language, text, text_hash, created_at, last_used_at, deleted_at | One live row per `(user_id, language, text_hash)` |
 | `templates` | id, name, kind (`start`/`end`), clip_file, preview_file, duration_ms, has_audio, active, created_by | Company-supplied. Retired, never deleted, so past jobs keep their reference |
-| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043) |
+| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5); voice_kind, voice_preset_id, voice_consent_version, voice_consent_at (M5.6, migration 0015) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043). `voice_kind` is `preset` or `spoken`; NULL means the default voice (§5.6). Jobs made before 0015 keep NULL in all four M5.6 columns |
 | `audit_log` | id, actor_user_id, action, target, detail, created_at | Admin actions and security events |
 
 Available credits = `balance_credits − reserved_credits`.
@@ -281,6 +287,85 @@ T-210); the screens are on the design canvas under "Password reset".
 5. An unknown, used or expired token gets error code `reset_link_invalid`, and the screen offers
    to send a new link. The response never says which of the three it was.
 
+### 5.6 Choosing a voice
+
+The voice kind is stored on the job (`voice_kind`, §4). Besides the default voice, M5.6 (R-89,
+R-91, R-92; D-071 to D-076) adds a preset voice and a spoken script. Every kind costs the same
+10 credits for the voice step (D-038).
+
+| Voice kind | `voice_kind` | What speaks the script | Status |
+| --- | --- | --- | --- |
+| Default voice | NULL | The language's usual voice: the `voice` setting (MiniMax or Kokoro), or Gemini TTS for Punjabi | Unchanged |
+| Preset voice | `preset` | Gemini TTS (`gemini_model`) with the chosen preset's voice | Backend built |
+| Spoken script | `spoken` | The customer's own recording, used as the job's audio. Punjabi only | Backend built |
+| My voices (cloning) | `my_voice` | Not built: `POST /jobs` answers 501 | Release B, deferred (D-075) |
+
+**The catalogue.** `voice_presets` in `config.py` lists ten voices: female Kore, Zephyr, Aoede,
+Leda and Despina; male Puck, Charon, Fenrir, Orus and Achird. Each has an id, a name, a gender and
+the provider's voice name. Every preset is offered in every language in `languages` (English,
+Hindi, Punjabi). `GET /config` returns them under `voice_options`, with each preset's gender, its
+languages and the languages that already have a sample clip on disk.
+
+**What the customer picks.** The designed Create step is: a gender, then a voice of that gender,
+then Play sample; in Punjabi, the customer may instead record their own voice. These screens are
+designs on the canvas (T-574, T-575, T-578). The app does not show them yet, so the parts below
+are what the API provides for that step.
+
+**Sample.** `GET /api/v1/voice-presets/{preset_id}/sample?language=` (login required) returns the
+stored WAV clip for that preset and language. It never calls the provider. An unknown preset or
+language gets 404 `voice_not_available`; a clip that has not been made gets 404 `sample_not_found`.
+Each clip speaks one fixed sentence per language (`voice_sample_texts`), not the customer's script.
+Clips are made once by `uv run python -m app.voice_presets.make_samples`. The command makes each
+missing clip with one provider call and skips clips already on disk. With a paid provider it
+refuses to run, when any clip is missing, unless `--confirm-paid-run` is given. It also refuses
+while clips already exist, since they may be mock tones, unless `--replace` is given, which makes
+every clip again. A failed clip is reported with its reason. In mock mode the clips are tones.
+
+**Preset voice.** `POST /jobs` with `voice_kind=preset` and a `voice_preset_id` from the catalogue
+creates the job as usual. The 10-credit charge, the job row and `voice_kind` / `voice_preset_id`
+are committed together. The voice step then calls the provider with the preset's voice. With the
+fal provider that is `gemini_model` with the text, the voice name, the language code from
+`preset_language_codes` (for example "Hindi (India)") and output `wav`. The default voice takes the
+same path as before. An unknown or missing preset id is refused with 422 `voice_not_available`
+(field `voice_preset_id`), before anything is charged.
+
+**Spoken script (Punjabi only).** `voice_kind=spoken` replaces the voice step with the customer's
+recording. In a language not in `spoken_languages` it is refused with 422 `voice_not_available`.
+Otherwise these are checked, in this order:
+
+1. `voice_consent` is true. This is a second checkbox, separate from the photo consent, with the
+   text in `voice_consent_text`: "This is my own voice, and I agree to it being sent to our video
+   provider to make this video." Otherwise 422 `voice_consent_required`.
+2. `voice_consent_version` equals the current version (`2026-11-17`). Otherwise 422
+   `voice_consent_outdated`.
+3. `voice_recording` is present and at most `max_recording_mb` (10 MB). It is checked and converted
+   by `prepare_recording`: it must contain an audio stream and is converted to mono 16-bit WAV at
+   24 kHz. Its length after conversion must be at least `min_recording_seconds` (2 s) and at most
+   `max_audio_seconds`. A recording that is refused is 422 with the field `voice_recording` and one
+   of the codes `recording_too_large`, `recording_not_audio`, `recording_too_short` or
+   `recording_too_long`. A request with no `voice_recording` file is 422 `validation_error` with
+   the same field. If ffprobe or ffmpeg is not installed on the server, the request gets 503
+   `recording_unavailable` instead, and nothing is charged or stored. Only audio containers
+   (`FORMAT_WHITELIST` in `recording.py`) may be opened, so a playlist or an image is refused.
+
+All of these run before anything is charged or stored. The photo and the converted recording are
+written to the job's folder, and that folder is removed if the database step fails. The job row,
+its script (saved to the library as in §5.3) and the 10-credit voice charge are committed in one
+transaction. The job starts at `audio_ready`, with the recording as its audio and its video
+price calculated from the measured length with the rule in §5.2. No provider call is made and no
+background task starts. The consent version and time are stored on the job. From approval onward
+the job follows §5.2.
+
+**Failure handling.**
+
+| Case | Result |
+| --- | --- |
+| A preset is no longer in the catalogue when its voice is made | No provider call. The job fails, the 10 credits are returned, and the customer is asked to choose another voice |
+| A preset voice fails | The same as any generated voice (§5.2): a clear failure returns the 10 credits; an unknown outcome returns them and flags the job; a voice longer than the limit keeps its charge |
+| A spoken recording is refused | Nothing is charged or stored |
+| Backend restarts while a preset voice is being made | Startup recovery is unchanged (§8): the job fails, is flagged, and its 10 credits are returned |
+| Backend restarts with a spoken-script job | Nothing to recover. The job is already at `audio_ready` and makes no provider call |
+
 ## 6. API surface (proposed)
 
 All routes except `GET /healthz` sit under `/api/v1`. The existing `/api/...` routes move there in milestone M1.
@@ -298,8 +383,9 @@ into the OpenAPI document before backend or frontend work begins.
 | Payments | `GET /payments/quote?credits=N` (price, fee, total; D-060), `POST /payments/orders {credits}` (D-047), `GET /payments/orders/{id}`, `POST /payments/verify`, `POST /webhooks/razorpay`; development and mock mode only: `POST /payments/mock/complete` (D-042). Contract in [M4-PLAN.md](M4-PLAN.md) |
 | Scripts | `GET /scripts`, `GET /scripts/{id}`, `DELETE /scripts/{id}` |
 | Templates | `GET /templates`, `GET /templates/{id}/preview` |
-| Jobs | `POST /jobs` (script text **or** script id; optional start and end template ids), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/approve`, `GET /jobs/{id}/audio`, `GET /jobs/{id}/video` |
-| Config | `GET /config` (provider, limits, languages, credits per second, voice price, payment mode, public Razorpay key id, purchase limits in credits) |
+| Voice presets | `GET /voice-presets/{preset_id}/sample?language=` (login required; the stored clip, never a provider call; §5.6) |
+| Jobs | `POST /jobs` (script text **or** script id; optional start and end template ids; M5.6 voice fields `voice_kind` (`preset`, `spoken`, or `my_voice`, which answers 501), `voice_preset_id`, `voice_recording` (file), `voice_consent`, `voice_consent_version`; §5.6), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/approve`, `GET /jobs/{id}/audio`, `GET /jobs/{id}/video` |
+| Config | `GET /config` (provider, limits, languages, credits per second, voice price, payment mode, public Razorpay key id, purchase limits in credits; `voice_options` with the preset catalogue, sample sentences and spoken-voice rules, §5.6) |
 | Admin | `GET /admin/users`, `GET /admin/payments`, `GET /admin/ledger`, `POST /admin/wallets/{user_id}/adjust`, `POST /admin/templates`, `PATCH /admin/templates/{id}` |
 | Ops | `GET /healthz` |
 
@@ -319,6 +405,9 @@ Frontend types are generated from the OpenAPI document (D-011), so the two canno
 | Payments | No card data touches our servers; Razorpay Checkout handles it. Secrets only in environment variables |
 | Webhooks | Signature verified on the raw body before anything else. Unsigned requests get 400 and are not stored |
 | Likeness consent | A required checkbox on Create, before the voice is made (D-045); the consent text version and time are stored on the job (wording: Q-11) |
+| Recorded voice | Own voice only (D-073): a second required checkbox, separate from the photo consent. Its version and time are stored on the job. No recording is accepted without it (§5.6) |
+| Recording files | `ffprobe` checks the upload before `ffmpeg` converts it. Both run with argument lists, never a shell string. Temporary files are kept in a temporary folder that is removed afterwards |
+| Sample clips | The file path is built only from catalogue values (preset id and language), never from request text. The route needs a login and never calls the provider |
 | AI disclosure | The interface labels every output as AI-generated |
 | Audit | Admin actions, template changes, logins, password changes and balance adjustments go to `audit_log` |
 | Secrets | `FAL_KEY`, Razorpay key secret, webhook secret, session secret: environment only, never committed, never sent to the browser |
@@ -339,6 +428,7 @@ Frontend types are generated from the OpenAPI document (D-011), so the two canno
 | Two approvals at the same instant | One wins the compare-and-set; the other gets 409. One hold |
 | Two purchases or approvals racing on one wallet | The wallet row is locked for the transaction; the `CHECK` constraint is the last line of defence |
 | fal.ai balance runs out | fal.ai refuses the request; the hold is released; the customer sees "temporarily unavailable" |
+| A preset is removed from the catalogue after its job was made | The job fails before any provider call; the 10 credits are returned (§5.6) |
 
 ## 9. What this design does not include
 
@@ -346,6 +436,11 @@ Deferred (documented, not built now): self-service refunds, credit expiry, teams
 organisations, coupons, more languages, regenerating a voice or video inside the same job (a
 saved voice is reused in a new job instead, D-043), cancelling a generation, customer-uploaded or customised banners, editing or sharing saved
 scripts, a mobile app, running several backend instances, single sign-on.
+
+Voice cloning, "My voices" (R-93, D-075), is not built. It is
+Release B of M5.6, to start only after the owner-run clone test passes (D-076). Until then
+`voice_kind=my_voice` answers 501, and the customer's own voice is available only for Punjabi, as
+a spoken script (§5.6).
 
 Out of scope: converting credits back to money, payment gateways other than Razorpay.
 
@@ -371,3 +466,8 @@ Where a row says "Not verified", the full statement from the parent CLAUDE.md ap
 | The video model works live end to end | Not verified. The README says the fal.ai integration has not been run live |
 | Joining real model output with banner clips works | Not verified |
 | GST treatment of credit sales; whether a closed wallet needs registration | Not verified. Needs an accountant and a lawyer (Q-03, Q-12) |
+| Gemini TTS request fields, the ten preset voice names and the language codes used for preset voices | Checked on fal.ai's model page 2026-11-17 (the comment in `providers.py`). Not run live |
+| Punjabi is a Preview language in Gemini TTS | Verified at Google (Gemini-TTS page, read 2026-11-17). Not checked on fal.ai |
+| Preset voices sound right, and a preset speaks Punjabi on the real provider | Not verified — requires documentation review, execution, or live integration testing |
+| The sample clips with the real provider | Not made by engineering (D-076). Until the owner runs the command with the real provider, the stored clips are mock tones (D-074) |
+| Browser recordings are read and converted correctly | Not verified. The tests use generated audio, not real browser recordings; the Ogg case is skipped because the local ffmpeg has no Vorbis encoder (tracker T-573) |

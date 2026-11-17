@@ -27,6 +27,7 @@ from .payments.service import PaymentService
 from .providers import Provider, build_provider
 from .scripts import routes as script_routes
 from .templates import routes as template_routes
+from .voice_presets import routes as voice_preset_routes
 from .wallet import routes as wallet_routes
 
 configure_logging()
@@ -85,6 +86,7 @@ def create_app(
     app.include_router(script_routes.router)
     app.include_router(banner_routes.router)
     app.include_router(template_routes.router)
+    app.include_router(voice_preset_routes.router)
     app.include_router(payment_routes.router)
     app.include_router(payment_routes.webhook_router)
     # D-042: the stand-in for Razorpay Checkout exists only in mock mode during development.

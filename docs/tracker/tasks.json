@@ -1600,9 +1600,9 @@
     "starts_after": "T-570, T-500",
     "task": "Voice-choice API contract: schemas and 501 stubs. The frontend API types are not regenerated: the frontend is left untouched until the owner starts integration",
     "acceptance": "Routes, bodies and error codes are in the backend's OpenAPI document; contract test passes; no file under `frontend/` changes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged d6e87f1; contract tests in tests/test_m56_contract.py; ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-572",
@@ -1615,9 +1615,9 @@
     "starts_after": "T-571, T-157",
     "task": "Settings (preset catalogue, sample sentences, voice consent, recording limits), the `jobs` voice columns and their migration, router registration",
     "acceptance": "`./check.sh` passes; migration runs up and down",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged b20193c; migration 0015, single head; tests/test_m56_settings.py; ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-573",
@@ -1630,9 +1630,9 @@
     "starts_after": "T-570, T-508",
     "task": "Recording intake: check and convert a recorded audio file",
     "acceptance": "Wrong type, too long, too short, too big and no audio are refused; a browser recording becomes a WAV file",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 1fbe5ef; tests/test_recording.py (Ogg case skipped: local ffmpeg has no Vorbis encoder; real browser recordings not tested); ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-574",
@@ -1645,9 +1645,9 @@
     "starts_after": "T-570",
     "task": "Design: gender and voice dropdowns with Play sample on Create",
     "acceptance": "Every state drawn at desktop width with existing tokens and components",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged f2b3d37; boards written, not rendered; review findings go to T-578"
   },
   {
     "id": "T-575",
@@ -1660,9 +1660,9 @@
     "starts_after": "T-570",
     "task": "Design: recording states, voice consent, spoken script, and the My voices screens for the later release",
     "acceptance": "Every state drawn at desktop width; later-release boards are labelled",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged 0110b52; boards written, not rendered; review findings go to T-578"
   },
   {
     "id": "T-576",
@@ -1675,9 +1675,9 @@
     "starts_after": "T-572",
     "task": "Provider: optional preset voice on voice generation, in fal and mock",
     "acceptance": "Argument tests per language; with no preset the request is identical to today's; no network",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 792537e; tests/test_m56_provider.py; parameter names checked on fal.ai model page 2026-11-17; real fal behaviour not verified; ./check.sh on voice-choice 8c4883b: 756 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-577",
@@ -1690,9 +1690,9 @@
     "starts_after": "T-571, T-572, T-573, T-553",
     "task": "Jobs: `/config` voice options, voice-kind checks and the spoken-script path",
     "acceptance": "Old requests unchanged; a spoken job starts at `audio_ready` with 10 credits and the right price; consent refusals",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged a46f71e; tests/test_m56_jobs.py; real browser recordings not tested; ./check.sh on voice-choice 8c4883b: 756 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-578",
@@ -1705,9 +1705,9 @@
     "starts_after": "T-574, T-575",
     "task": "Design: phone and tablet boards for the voice screens",
     "acceptance": "Every desktop state has a phone and a tablet board",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged 8c4883b; phone and tablet sheets written, not rendered"
   },
   {
     "id": "T-579",
@@ -1720,9 +1720,9 @@
     "starts_after": "T-576",
     "task": "Preset samples: the sample route and the command that makes the clips",
     "acceptance": "Mock run makes 30 clips; a second run makes none; route serves a clip and answers 404 when missing",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 74a3a06 (5bbe27f); tests/test_m56_samples.py (mock run makes 30 WAV clips, second run makes none, paid provider refused without --confirm-paid-run, route 404s and path traversal); real sample clips not made (owner-run test); ./check.sh on voice-choice 74a3a06: 775 passed, 1 skipped (review 1, 2026-11-18)"
   },
   {
     "id": "T-580",
@@ -1735,9 +1735,9 @@
     "starts_after": "T-577, T-576",
     "task": "Jobs: a chosen preset voice is passed to the provider",
     "acceptance": "Each preset reaches the provider with the right arguments; an unknown preset is refused",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged e724e74 (6c2bd52); tests/test_m56_preset_jobs.py (preset reaches the provider once with its provider voice, default flow unchanged, failure returns the charge without retry, unknown preset leaves nothing); real fal preset voice not verified; ./check.sh on voice-choice 74a3a06: 775 passed, 1 skipped (review 1, 2026-11-18)"
   },
   {
     "id": "T-581",
@@ -1750,9 +1750,9 @@
     "starts_after": "T-579, T-580",
     "task": "Describe the voice choice in HLD.md from the merged code",
     "acceptance": "Matches the code; no new claims",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged into voice-choice (b579275); §5.6, §6, §9 checked against the code by the T-582 review, §7, §8, §10 not reviewed; HLD §2, §4, §5.6, §6, §7, §8, §9, §10; claim-to-code map checked in review 1 (check order, refusal codes, preset failure, restart recovery), 2026-11-18; documentation only, no tests apply"
   },
   {
     "id": "T-582",
@@ -1765,9 +1765,9 @@
     "starts_after": "T-581",
     "task": "Final review of the merged milestone; Gate B and D report",
     "acceptance": "Mock checks pass; report lists what stays unverified",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Fable review on 26ace61: no blocker; 775 passed, 1 skipped. Should-fix F1 (mock clips blocked a paid run: --replace and refusal added), F2 (missing ffmpeg gave 500: now 503 recording_unavailable), F3 (no demuxer whitelist: -format_whitelist on ffprobe and ffmpeg, all 7 browser containers checked) fixed with 7 new tests; ./check.sh after the fixes: 782 passed, 1 skipped (2026-11-18). Notes F4-F10 open. Gate B pass; Gate D pass except generated media not inspected (mock tones only). Not reviewed: HLD §7, §8, §10 hunks, design boards, upload size before 10 MB check, recording retention"
   },
   {
     "id": "T-600",

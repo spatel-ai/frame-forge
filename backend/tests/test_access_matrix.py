@@ -143,6 +143,13 @@ ROWS: list[Row] = [
         for method, path in (("GET", "/api/v1/voices"),)
         for actor in ("owner", "other", "admin")
     ],
+    # M5.6 voice sample (T-579; D-074): not personal data, so any logged-in caller gets the clip
+    # (the world makes kore/English); anonymous is 401.
+    *[
+        Row("GET", "/api/v1/voice-presets/{preset_id}/sample", actor, 200)
+        for actor in ("owner", "other", "admin")
+    ],
+    Row("GET", "/api/v1/voice-presets/{preset_id}/sample", "anonymous", 401, "not_authenticated"),
     # M5 banner templates (T-506; R-44, R-46, R-47): the company's, so any logged-in caller gets
     # the list and the seeded template's preview; anonymous is 401.
     *[
@@ -435,6 +442,9 @@ def world(settings, make_user, grant) -> Iterator[World]:
         with engine_of(anon).begin() as conn:
             script = save_or_touch(conn, owner.user_id, "English", "The owner's saved script.")
         template = seed_template(anon, settings)
+        clip = settings.voice_samples_dir / "kore" / "English.wav"
+        clip.parent.mkdir(parents=True)
+        clip.write_bytes(b"RIFF")  # the sample route serves the stored file as it is
         made = send(owner, "POST", "/api/v1/banners")
         assert made.status_code == 201, made.text
         yield World(
@@ -473,6 +483,8 @@ def test_access_matrix(world: World, row: Row) -> None:
     # M5: the script id is the owner's real script (T-504); the template is the seeded one (T-506).
     path = path.replace("{script_id}", world.script).replace("{template_id}", world.template)
     path = path.replace("{banner_id}", world.banner)
+    # M5.6: the sample route needs a language.
+    path = path.replace("{preset_id}/sample", "kore/sample?language=English")
     r = send(world.clients[row.actor], row.method, path, world.order)
     assert r.status_code == row.status, r.text
     if row.code is not None:

@@ -66,3 +66,10 @@ class Job(Base):
     assembly_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     # D-067: the customer's banner chosen at approval; the job folder keeps its own copy.
     banner_id: Mapped[str | None] = mapped_column(Text, ForeignKey("banners.id"))
+    # T-572 (R-89, R-91, R-92; D-071 to D-073): the voice the customer chose. `voice_kind` is
+    # "preset" or "spoken"; NULL is today's default voice. The consent columns record what the
+    # customer agreed to for a spoken script.
+    voice_kind: Mapped[str | None] = mapped_column(Text)
+    voice_preset_id: Mapped[str | None] = mapped_column(Text)
+    voice_consent_version: Mapped[str | None] = mapped_column(Text)
+    voice_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

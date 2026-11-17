@@ -86,6 +86,8 @@ class JobStore:
         ledger: LedgerStep | None = None,
         consent_version: str | None = None,
         save_script: Callable[[Connection], str] | None = None,
+        status: str = AUDIO_GENERATING,
+        extra: dict[str, Any] | None = None,
     ) -> dict:
         """Insert the job in `audio_generating`, recording the consent version and the time
         (R-14, D-045). The service always passes it; only fixtures for old jobs omit it.
@@ -93,7 +95,14 @@ class JobStore:
         job row is written and the exception propagates.
         `save_script`, if given, runs first in the same transaction and returns the library
         script's id, stored in `jobs.script_id` (T-505, R-43, R-51); it never commits, and a
-        later failure (such as the voice charge) rolls the script save back too."""
+        later failure (such as the voice charge) rolls the script save back too.
+        `status` and `extra` (M5.6, T-577) let a spoken-script job start at `audio_ready` with its
+        voice columns set; the insert and `ledger` are still one transaction. `extra` may set any
+        jobs column except the ones given above."""
+        extra = extra or {}
+        unknown = set(extra) - (_SETTABLE - {"status", "user_id", "language", "script"})
+        if unknown:
+            raise ValueError(f"Not a settable jobs column: {', '.join(sorted(unknown))}")
         ts = _to_db("created_at", now_iso())
         with self.engine.begin() as conn:
             script_id = save_script(conn) if save_script is not None else None
@@ -101,7 +110,7 @@ class JobStore:
                 insert(_jobs).values(  # type: ignore[arg-type]  # Table typed as FromClause
                     id=job_id,
                     user_id=user_id,
-                    status=AUDIO_GENERATING,
+                    status=status,
                     language=language,
                     script=script,
                     image_file=image_file,
@@ -110,6 +119,7 @@ class JobStore:
                     consent_at=ts if consent_version is not None else None,
                     created_at=ts,
                     updated_at=ts,
+                    **{name: _to_db(name, value) for name, value in extra.items()},
                 )
             )
             if ledger is not None:

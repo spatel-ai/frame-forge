@@ -8,6 +8,7 @@ import struct
 import tempfile
 import uuid
 import wave
+import zlib
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -69,10 +70,32 @@ async def audio_duration_seconds(data: bytes) -> float:
         raise ProviderError("Could not measure the audio length.") from None
 
 
+def _preset_language_code(settings: Settings, language: str) -> str:
+    """The provider's code for `language` with a preset voice. Refused before any call."""
+    code = settings.preset_language_codes.get(language)
+    if code is None:
+        raise ProviderError(f"Ready-made voices are not available in {language}.")
+    return code
+
+
+def mock_tone_hz(preset_voice: str | None) -> float:
+    """The mock voice's pitch: 220 Hz without a preset (as before M5.6); otherwise a pitch
+    from 300 to 1299 Hz derived from the preset name (crc32 is stable across runs, unlike
+    `hash`), so tests can tell preset voices apart."""
+    if preset_voice is None:
+        return 220.0
+    return float(300 + zlib.crc32(preset_voice.encode()) % 1000)
+
+
 class Provider(Protocol):
     name: str
 
-    async def synthesize_speech(self, text: str, language: str) -> Speech: ...
+    async def synthesize_speech(
+        self, text: str, language: str, preset_voice: str | None = None
+    ) -> Speech:
+        """Make the voice for `text`. `preset_voice` is a `VoicePreset.provider_voice` value
+        (M5.6, R-89); None keeps today's voice for the language."""
+        ...
 
     async def upload_inputs(self, image: Path, audio: Path) -> tuple[str, str]:
         """Make the two files reachable by the provider. Not billed."""
@@ -128,9 +151,25 @@ class FalProvider:
             )
         return f"{action} failed: {text}"
 
-    async def synthesize_speech(self, text: str, language: str) -> Speech:
+    async def synthesize_speech(
+        self, text: str, language: str, preset_voice: str | None = None
+    ) -> Speech:
         settings = self._settings
-        if language in settings.gemini_voices:
+        if preset_voice is not None:
+            # M5.6 preset voice (R-89, D-071): spoken by Gemini TTS in every language, built
+            # exactly like the Punjabi call below with only the voice and language code changed.
+            # Field names, the 30 voice names and the "English (India)", "Hindi (India)",
+            # "Punjabi (India)" codes checked on https://fal.ai/models/fal-ai/gemini-3.1-flash-tts/api
+            # on 2026-11-17.
+            language_code = _preset_language_code(settings, language)
+            model = settings.gemini_model
+            arguments = {
+                "prompt": text,
+                "voice": preset_voice,
+                "language_code": language_code,
+                "output_format": "wav",
+            }
+        elif language in settings.gemini_voices:
             model = settings.gemini_model
             language_code, voice = settings.gemini_voices[language]
             arguments = {
@@ -228,7 +267,12 @@ class MockProvider:
         self._videos: dict[str, dict] = {}
         self.submit_count = 0
 
-    async def synthesize_speech(self, text: str, language: str) -> Speech:
+    async def synthesize_speech(
+        self, text: str, language: str, preset_voice: str | None = None
+    ) -> Speech:
+        if preset_voice is not None:
+            _preset_language_code(self._settings, language)  # same refusal as the fal provider
+        frequency = mock_tone_hz(preset_voice)
         duration = max(1.0, len(text) / self.chars_per_second)
         rate = 16000
         buffer = BytesIO()
@@ -238,7 +282,7 @@ class MockProvider:
             out.setframerate(rate)
             out.writeframes(
                 b"".join(
-                    struct.pack("<h", int(6000 * math.sin(2 * math.pi * 220 * i / rate)))
+                    struct.pack("<h", int(6000 * math.sin(2 * math.pi * frequency * i / rate)))
                     for i in range(int(duration * rate))
                 )
             )
