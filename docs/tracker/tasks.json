@@ -1450,9 +1450,9 @@
     "starts_after": "T-572",
     "task": "Provider: optional preset voice on voice generation, in fal and mock",
     "acceptance": "Argument tests per language; with no preset the request is identical to today's; no network",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 792537e; tests/test_m56_provider.py; parameter names checked on fal.ai model page 2026-11-17; real fal behaviour not verified; ./check.sh on voice-choice 8c4883b: 756 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-577",
@@ -1465,9 +1465,9 @@
     "starts_after": "T-571, T-572, T-573, T-553",
     "task": "Jobs: `/config` voice options, voice-kind checks and the spoken-script path",
     "acceptance": "Old requests unchanged; a spoken job starts at `audio_ready` with 10 credits and the right price; consent refusals",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged a46f71e; tests/test_m56_jobs.py; real browser recordings not tested; ./check.sh on voice-choice 8c4883b: 756 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-578",
@@ -1480,9 +1480,9 @@
     "starts_after": "T-574, T-575",
     "task": "Design: phone and tablet boards for the voice screens",
     "acceptance": "Every desktop state has a phone and a tablet board",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged 8c4883b; phone and tablet sheets written, not rendered"
   },
   {
     "id": "T-579",
