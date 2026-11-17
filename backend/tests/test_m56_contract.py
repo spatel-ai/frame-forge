@@ -11,6 +11,7 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.conftest import CONSENT_FORM
 
 HTTPS = "https://testserver"
 
@@ -85,25 +86,45 @@ def test_sample_needs_a_session_then_answers_501(client, sign_up):
 @pytest.mark.parametrize(
     "extra",
     [
-        {"voice_kind": "preset"},
-        {"voice_preset_id": "kore"},
-        {"voice_consent": "true"},
-        {"voice_consent_version": "2026-11-17"},
+        {"voice_kind": "my_voice"},  # Release B
+        {"voice_kind": "preset", "voice_preset_id": "kore"},  # T-580 builds preset voices
+        {"voice_from_job_id": "abc"},  # a saved voice (M5)
     ],
 )
-def test_voice_fields_answer_501_and_charge_nothing(client, sign_up, grant, extra):
+def test_unbuilt_voice_choices_answer_501_and_charge_nothing(client, sign_up, grant, extra):
     user = sign_up(client)
     grant(client, user, 100)
     r = client.post(
         "/api/v1/jobs",
         files={"image": ("me.png", png(), "image/png")},
-        data={"script": "Hello there.", "language": "English", **extra},
+        data={"script": "Hello there.", "language": "English", **CONSENT_FORM, **extra},
     )
     assert r.status_code == 501, r.text
     assert r.json()["code"] == "not_implemented"
 
 
-def test_voice_recording_answers_501(client, sign_up, grant):
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"voice_preset_id": "kore"},
+        {"voice_consent": "true"},
+        {"voice_consent_version": "2026-11-17"},
+    ],
+)
+def test_voice_fields_without_voice_kind_answer_422(client, sign_up, grant, extra):
+    user = sign_up(client)
+    grant(client, user, 100)
+    r = client.post(
+        "/api/v1/jobs",
+        files={"image": ("me.png", png(), "image/png")},
+        data={"script": "Hello there.", "language": "English", **CONSENT_FORM, **extra},
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "validation_error"
+    assert "voice_kind" in r.json()["fields"]
+
+
+def test_voice_recording_without_voice_kind_answers_422(client, sign_up, grant):
     user = sign_up(client)
     grant(client, user, 100)
     r = client.post(
@@ -112,6 +133,7 @@ def test_voice_recording_answers_501(client, sign_up, grant):
             "image": ("me.png", png(), "image/png"),
             "voice_recording": ("v.wav", b"RIFF", "audio/wav"),
         },
-        data={"script": "Hello there.", "language": "English"},
+        data={"script": "Hello there.", "language": "English", **CONSENT_FORM},
     )
-    assert r.status_code == 501, r.text
+    assert r.status_code == 422, r.text
+    assert "voice_kind" in r.json()["fields"]

@@ -27,12 +27,12 @@ OUTPUT_SAMPLE_RATE = 24000
 OUTPUT_CHANNELS = 1
 
 _MESSAGES = {
-    "recording_too_large": "The recording is too large. Please record a shorter one and try again.",
-    "recording_not_audio": "This file could not be read as audio. Please record again, or upload "
-    "an audio file such as WAV, MP3, M4A, OGG or WebM.",
+    "recording_too_large": "The recording is too large. Please record again, a little shorter.",
+    "recording_not_audio": "We could not read that recording as audio. Please record again.",
     "recording_too_short": "The recording is too short. Please read the whole script "
     "and record again.",
-    "recording_too_long": "The recording is too long. Please record a shorter one and try again.",
+    "recording_too_long": "The recording is longer than allowed. Shorten the script or read a "
+    "little faster, then record again.",
 }
 
 
