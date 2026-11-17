@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My voices</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@700&display=swap">
+<style>
+body{margin:0}
+a{color:#3626D9}a:hover{color:#14182B}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #F4F5FA; color: #14182B; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px">
+<header style="display: flex; flex-direction: column; gap: 8px">
+<h1 style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 28px; line-height: 1.2">My voices (Release B)</h1>
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<p style="margin: 0; color: #4B5169">English and Hindi customers clone their own voice once and keep up to 3 saved voices. Cloning a voice costs 150 credits once per voice; after that each video's voice costs 10 credits. Example: Asha Verma, balance 500 credits.</p>
+</header>
+<div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px 32px; justify-content: center; align-items: start">
+<section aria-label="1 · Record a sample to clone" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">1 · Record a sample to clone</span>
+<section aria-labelledby="hm1" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm1" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Make a copy of your voice</h2>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="vname1" style="font-weight: 600">Name this voice</label><input type="text" id="vname1" value="Shop voice" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; border: 1px solid #8A90A8; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit"></div>
+<p style="margin: 0; color: #4B5169; font-size: 13px">Read the text below for at least 10 seconds:</p>
+<p lang="en" style="margin: 0; padding: 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #F4F5FA">Welcome to our store. We open every day at ten in the morning. Come in, look around, and ask us anything about our products.</p>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button type="button" aria-label="Start recording" style="width: 96px; height: 96px; border: 0; border-radius: 50%; background: #4A3AFF; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><span style="font-weight: 600">Start recording</span></div>
+<p style="margin: 0; color: #4B5169; font-size: 13px">150 credits once. After that each video's voice costs 10 credits.</p>
+</section>
+</section>
+<section aria-label="2 · Voice consent" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">2 · Voice consent</span>
+<section aria-labelledby="hm2" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm2" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Permission to copy this voice</h2>
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid #DFE2EC; border-radius: 12px; background: #F4F5FA"><input type="checkbox" id="c-m2" aria-describedby="c-m2-hint" style="width: 24px; height: 24px; flex: none; margin: 10px 0 0; accent-color: #4A3AFF"><div style="display: flex; flex-direction: column; gap: 6px; padding-top: 8px"><label for="c-m2" style="font-weight: 600">This is my own voice, and I agree to it being sent to our video provider to make a copy of it.</label><span id="c-m2-hint" style="color: #4B5169; font-size: 13px">Required. We keep a record of this agreement with your voice.</span></div></div>
+<p style="margin: 0; color: #4B5169; font-size: 13px">Only record your own voice. Someone else's voice cannot be copied here.</p>
+<div style="display: flex; flex-direction: column; gap: 8px"><button type="button" disabled aria-describedby="m2-why" style="min-height: 48px; padding: 12px 24px; border: 1px solid #DFE2EC; border-radius: 8px; background: #F4F5FA; color: #666C85; font: inherit; font-weight: 600; font-size: 16px; cursor: not-allowed">Make this voice for 150 credits</button><p id="m2-why" style="margin: 0; color: #4B5169; font-size: 13px">Tick the box above to continue.</p></div>
+</section>
+</section>
+<section aria-label="3 · Cloning in progress" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">3 · Cloning in progress</span>
+<section aria-labelledby="hm3" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm3" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Making "Shop voice"</h2>
+<ol role="status" aria-live="polite" aria-label="Voice progress" style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px">
+<li style="display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 28px; height: 28px; flex: none; border-radius: 50%; background: #E3F5EE; color: #0B7A55; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span><span style="color: #4B5169">Recording uploaded</span></li>
+<li aria-current="step" style="display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 28px; height: 28px; box-sizing: border-box; flex: none; border-radius: 50%; border: 3px solid #EEECFF; border-top-color: #4A3AFF"></span><span style="font-weight: 600">Making your voice</span></li>
+<li style="display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 28px; height: 28px; box-sizing: border-box; flex: none; border-radius: 50%; border: 2px solid #DFE2EC; background: #FFFFFF"></span><span style="color: #4B5169">Checking the result</span></li>
+</ol>
+<p style="margin: 0; color: #4B5169; font-size: 13px">This can take a minute. You can leave this page.</p>
+</section>
+</section>
+<section aria-label="4 · Voice ready" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">4 · Voice ready</span>
+<section aria-labelledby="hm4" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm4" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Your voice is ready</h2>
+<div style="display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid #DFE2EC; border-radius: 12px; background: #F4F5FA"><div style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Shop voice</span><span style="color: #4B5169; font-size: 13px">Made 17 Nov · each video's voice costs 10 credits</span></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px"><button type="button" style="min-height: 44px; padding: 8px 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit; font-weight: 600; cursor: pointer">Play sample</button><button type="button" style="min-height: 44px; padding: 8px 16px; border: 0; border-radius: 8px; background: #4A3AFF; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer">Use this voice</button><button type="button" style="min-height: 44px; padding: 8px 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #C7322F; font: inherit; font-weight: 600; cursor: pointer">Delete</button></div></div>
+</section>
+</section>
+<section aria-label="5 · Failed" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">5 · Failed</span>
+<section aria-labelledby="hm5" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm5" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">We could not make this voice</h2>
+<div role="alert" style="display: flex; flex-direction: column; gap: 12px"><div style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border-radius: 12px; background: #FDE8E7"><span aria-hidden="true" style="width: 40px; height: 40px; flex: none; border-radius: 50%; background: #FFFFFF; color: #C7322F; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 7v6M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg></span><p style="margin: 0; font-weight: 600">We could not make this voice. Your 150 credits were returned. Record again in a quiet place.</p></div></div>
+<button type="button" style="min-height: 48px; padding: 12px 24px; border: 0; border-radius: 8px; background: #4A3AFF; color: #FFFFFF; font: inherit; font-weight: 600; font-size: 16px; cursor: pointer">Record again</button>
+</section>
+</section>
+<section aria-label="6 · Under review" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">6 · Under review</span>
+<section aria-labelledby="hm6" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm6" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Shop voice</h2>
+<div role="status" style="background: #EEECFF; color: #14182B; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px"><p style="margin: 0; display: flex; align-items: flex-start; gap: 10px; font-weight: 600"><svg aria-hidden="true" style="flex: none; margin-top: 2px; color: #3626D9" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>We are checking this voice.</p><span style="font-size: 13px; font-weight: 400">Your 150 credits stay on hold until our team has checked; you do not need to do anything.</span></div>
+</section>
+</section>
+<section aria-label="7 · List with 3 voices" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">7 · List with 3 voices</span>
+<section aria-labelledby="hm7" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm7" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">My voices</h2>
+<ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #DFE2EC; border-radius: 12px; overflow: hidden; background: #DFE2EC; display: flex; flex-direction: column; gap: 1px">
+<li style="background: #FFFFFF; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><div style="display: flex; flex-direction: column; min-width: 0"><span style="font-weight: 600">Shop voice</span><span style="color: #4B5169; font-size: 13px">Made 17 Nov</span></div><div style="display: flex; align-items: center; gap: 8px"><button type="button" style="min-height: 44px; padding: 8px 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit; font-weight: 600; cursor: pointer">Play sample</button><button type="button" aria-label="Delete Shop voice" style="width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #4B5169; cursor: pointer"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></li>
+<li style="background: #FFFFFF; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><div style="display: flex; flex-direction: column; min-width: 0"><span style="font-weight: 600">Diwali voice</span><span style="color: #4B5169; font-size: 13px">Made 12 Nov</span></div><div style="display: flex; align-items: center; gap: 8px"><button type="button" style="min-height: 44px; padding: 8px 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit; font-weight: 600; cursor: pointer">Play sample</button><button type="button" aria-label="Delete Diwali voice" style="width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #4B5169; cursor: pointer"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></li>
+<li style="background: #FFFFFF; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px"><div style="display: flex; flex-direction: column; min-width: 0"><span style="font-weight: 600">Quiet room</span><span style="color: #4B5169; font-size: 13px">Made 3 Nov</span></div><div style="display: flex; align-items: center; gap: 8px"><button type="button" style="min-height: 44px; padding: 8px 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit; font-weight: 600; cursor: pointer">Play sample</button><button type="button" aria-label="Delete Quiet room" style="width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #4B5169; cursor: pointer"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div></li>
+</ul>
+<div role="status" style="background: #EEECFF; color: #14182B; border-radius: 12px; padding: 16px; display: flex; align-items: flex-start; gap: 10px; font-weight: 600"><svg aria-hidden="true" style="flex: none; margin-top: 2px; color: #3626D9" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>You have 3 voices, the most an account can keep. Delete one to add another.</div>
+<div style="display: flex; flex-direction: column; gap: 8px"><button type="button" disabled aria-describedby="m7-why" style="min-height: 48px; padding: 12px 24px; border: 1px solid #DFE2EC; border-radius: 8px; background: #F4F5FA; color: #666C85; font: inherit; font-weight: 600; font-size: 16px; cursor: not-allowed">Add a voice</button><p id="m7-why" style="margin: 0; color: #4B5169; font-size: 13px">Delete a voice above to add a new one.</p></div>
+</section>
+</section>
+<section aria-label="8 · Delete dialog" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">8 · Delete dialog</span>
+<section aria-label="Delete dialog, shown on a dimmed page" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<div style="padding: 16px; border-radius: 12px; background: #E6E8F2">
+<div role="dialog" aria-modal="true" aria-labelledby="h-mdel" style="position: relative; box-sizing: border-box; background: #FFFFFF; border-radius: 16px; padding: 28px; box-shadow: 0 12px 32px rgba(20, 24, 43, 0.24); display: flex; flex-direction: column; gap: 16px"><button type="button" aria-label="Close" style="position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: #FFFFFF; color: #4B5169; cursor: pointer"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 id="h-mdel" style="margin: 0; padding-right: 48px; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Delete this voice?</h2>
+<p style="margin: 0; padding: 16px; border: 1px solid #DFE2EC; border-radius: 8px; background: #F4F5FA; font-weight: 600">Shop voice</p>
+<p style="margin: 0; color: #4B5169">We delete the voice and the recording from Frameforge. Videos already made keep their sound.</p>
+<div style="display: flex; gap: 12px"><button type="button" style="flex: 1; min-height: 48px; padding: 12px 24px; border: 1px solid #DFE2EC; border-radius: 8px; background: #FFFFFF; color: #14182B; font: inherit; font-weight: 600; font-size: 16px; cursor: pointer">Keep voice</button><button type="button" style="flex: 1; min-height: 48px; padding: 12px 24px; border: 0; border-radius: 8px; background: #C7322F; color: #FFFFFF; font: inherit; font-weight: 600; font-size: 16px; cursor: pointer">Delete voice</button></div>
+</div>
+</div>
+</section>
+</section>
+<section aria-label="9 · Voice picker on Create" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<span style="font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">9 · Voice picker on Create</span>
+<section aria-labelledby="hm9" style="background: #FFFFFF; border: 1px solid #DFE2EC; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box">
+<span style="display: inline-flex; align-self: flex-start; align-items: center; padding: 2px 10px; border-radius: 6px; background: #FFF1D6; border: 1px solid #F2D9A6; color: #9A5B00; font-size: 13px; font-weight: 600">Release B · not built yet</span>
+<h2 id="hm9" style="margin: 0; font-family: 'Plus Jakarta Sans', Inter, sans-serif; font-weight: 700; font-size: 20px">Voice</h2>
+<label for="voice9" style="font-weight: 600">Which voice do you want to use?</label>
+<div id="voice9" role="combobox" aria-expanded="true" aria-label="Voice" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; border: 2px solid #4A3AFF; border-radius: 8px; background: #FFFFFF">Shop voice · 10 credits</div>
+<ul role="listbox" aria-label="Voice" style="list-style: none; margin: 0; padding: 0; border: 1px solid #8A90A8; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column">
+<li role="option" aria-selected="false" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; background: #FFFFFF; color: #14182B">Make a new voice · 10 credits</li>
+<li role="presentation" style="padding: 8px 12px; background: #F4F5FA; border-top: 1px solid #DFE2EC; border-bottom: 1px solid #DFE2EC; font-size: 13px; font-weight: 600; color: #4B5169; text-transform: uppercase; letter-spacing: .04em">My voices</li>
+<li role="option" aria-selected="true" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; background: #EEECFF; color: #3626D9; font-weight: 600">Shop voice<br><span style="font-size: 13px; font-weight: 400; color: #4B5169">Made 17 Nov · 10 credits</span></li>
+<li role="option" aria-selected="false" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; background: #FFFFFF; color: #14182B">Diwali voice<br><span style="font-size: 13px; font-weight: 400; color: #4B5169">Made 12 Nov · 10 credits</span></li>
+<li role="option" aria-selected="false" style="min-height: 44px; box-sizing: border-box; padding: 10px 12px; background: #FFFFFF; color: #14182B">Quiet room<br><span style="font-size: 13px; font-weight: 400; color: #4B5169">Made 3 Nov · 10 credits</span></li>
+</ul>
+<p style="margin: 0; color: #4B5169; font-size: 13px">A voice from My voices costs 10 credits for each video. Consent is still asked before you continue.</p>
+</section>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
