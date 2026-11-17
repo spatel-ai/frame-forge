@@ -62,7 +62,8 @@ def test_a_run_makes_all_thirty_clips_as_wav_and_a_second_run_makes_none(setting
 def test_a_failing_clip_stays_missing_is_not_retried_and_the_rest_are_made(settings):
     provider = Counting(settings, fail={("kore", "Hindi")})
     result = run(settings, provider)
-    assert result.failed == [("kore", "Hindi")]
+    assert [(p, lang) for p, lang, _ in result.failed] == [("kore", "Hindi")]
+    assert "simulated failure" in result.failed[0][2]  # the reason is kept for the report
     assert len(result.made) == 29
     assert len(provider.calls) == 30  # one call each, no retry
     assert not (settings.voice_samples_dir / "kore" / "Hindi.wav").exists()
@@ -73,7 +74,7 @@ def test_main_exit_code_and_summary(settings, capsys):
     provider = Counting(settings, fail={("kore", "Hindi")})
     assert ms.main([], settings=settings, provider=provider) == 1
     out = capsys.readouterr().out
-    assert "FAILED: kore Hindi" in out
+    assert "FAILED: kore Hindi (ProviderError: simulated failure)" in out
     assert "29 made, 0 skipped, 1 failed" in out
     assert ms.main([], settings=settings, provider=Counting(settings)) == 0
 
@@ -88,6 +89,31 @@ def test_a_paid_provider_is_refused_without_the_flag_and_makes_no_call(settings,
     # With the flag it runs (against the counting stand-in, so still free).
     assert ms.main(["--confirm-paid-run"], settings=settings, provider=provider) == 0
     assert len(provider.calls) == 30
+
+
+def test_a_paid_run_refuses_existing_clips_unless_replace(settings, capsys):
+    """T-582 F1: clips from a free mock run must not silently stand in for the real ones."""
+    assert ms.main([], settings=settings, provider=Counting(settings)) == 0  # 30 mock clips
+    provider = Counting(settings)
+    provider.name = "fal"
+    assert ms.main(["--confirm-paid-run"], settings=settings, provider=provider) == 2
+    assert provider.calls == []
+    assert "30 clip(s) already exist" in capsys.readouterr().err
+    # --replace without the paid flag is still refused, with no call.
+    assert ms.main(["--replace"], settings=settings, provider=provider) == 2
+    assert provider.calls == []
+    # Both flags: every clip is made again (against the counting stand-in, so still free).
+    assert ms.main(["--replace", "--confirm-paid-run"], settings=settings, provider=provider) == 0
+    assert len(provider.calls) == 30
+    assert "30 made, 0 skipped, 0 failed" in capsys.readouterr().out
+
+
+def test_replace_with_the_mock_makes_every_clip_again(settings):
+    provider = Counting(settings)
+    run(settings, provider)
+    again = run(settings, provider, replace=True)
+    assert len(again.made) == 30 and not again.skipped
+    assert len(provider.calls) == 60
 
 
 def test_dry_run_makes_nothing(settings, capsys):

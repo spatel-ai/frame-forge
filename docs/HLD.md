@@ -317,8 +317,9 @@ language gets 404 `voice_not_available`; a clip that has not been made gets 404 
 Each clip speaks one fixed sentence per language (`voice_sample_texts`), not the customer's script.
 Clips are made once by `uv run python -m app.voice_presets.make_samples`. The command makes each
 missing clip with one provider call and skips clips already on disk. With a paid provider it
-refuses to run, when any clip is missing, unless `--confirm-paid-run` is given. In mock mode the
-clips are tones.
+refuses to run, when any clip is missing, unless `--confirm-paid-run` is given. It also refuses
+while clips already exist, since they may be mock tones, unless `--replace` is given, which makes
+every clip again. A failed clip is reported with its reason. In mock mode the clips are tones.
 
 **Preset voice.** `POST /jobs` with `voice_kind=preset` and a `voice_preset_id` from the catalogue
 creates the job as usual. The 10-credit charge, the job row and `voice_kind` / `voice_preset_id`
@@ -343,7 +344,9 @@ Otherwise these are checked, in this order:
    `max_audio_seconds`. A recording that is refused is 422 with the field `voice_recording` and one
    of the codes `recording_too_large`, `recording_not_audio`, `recording_too_short` or
    `recording_too_long`. A request with no `voice_recording` file is 422 `validation_error` with
-   the same field.
+   the same field. If ffprobe or ffmpeg is not installed on the server, the request gets 503
+   `recording_unavailable` instead, and nothing is charged or stored. Only audio containers
+   (`FORMAT_WHITELIST` in `recording.py`) may be opened, so a playlist or an image is refused.
 
 All of these run before anything is charged or stored. The photo and the converted recording are
 written to the job's folder, and that folder is removed if the database step fails. The job row,

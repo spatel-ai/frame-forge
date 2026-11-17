@@ -14,7 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from app.media.recording import PreparedRecording, RecordingError, prepare_recording
+from app.media import recording
+from app.media.recording import (
+    PreparedRecording,
+    RecordingError,
+    RecordingToolMissing,
+    prepare_recording,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -145,6 +151,51 @@ def test_png_not_audio(tmp_path: Path) -> None:
     png = tmp_path / "i.png"
     ffmpeg("-f", "lavfi", "-i", "color=c=red:s=32x32:d=1", "-frames:v", "1", str(png))
     refused(png.read_bytes(), "recording_not_audio")
+
+
+@pytest.mark.parametrize(
+    "playlist",
+    [
+        b"ffconcat version 1.0\nfile '/etc/hosts'\n",
+        b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/hosts\n#EXT-X-ENDLIST\n",
+    ],
+    ids=["ffconcat", "hls"],
+)
+def test_playlists_are_refused(playlist: bytes) -> None:
+    """T-582 F3: only whitelisted audio containers are opened; a playlist never reads other
+    files."""
+    refused(playlist, "recording_not_audio")
+
+
+def test_both_tools_get_the_format_whitelist_before_the_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-582 F3: the playlist refusal above must not rest on one ffmpeg build's defaults."""
+    calls: list[list[str]] = []
+    real = recording._run
+
+    def spy(cmd: list[str], timeout: int):  # type: ignore[no-untyped-def]
+        calls.append(cmd)
+        return real(cmd, timeout)
+
+    monkeypatch.setattr(recording, "_run", spy)
+    run(make_audio(tmp_path / "a.wav", 1.5, "pcm_s16le"))
+    assert len(calls) == 2
+    for cmd in calls:
+        at = cmd.index("-format_whitelist")
+        assert cmd[at + 1] == recording.FORMAT_WHITELIST
+        source = next(i for i, arg in enumerate(cmd) if arg.endswith("input.audio"))
+        assert at < source
+
+
+def test_missing_ffmpeg_raises_tool_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-582 F2: a server without ffprobe/ffmpeg is a server problem, not a bad recording."""
+    data = make_audio(tmp_path / "a.wav", 1.5, "pcm_s16le")
+    monkeypatch.setattr(recording.shutil, "which", lambda _name: None)
+    with pytest.raises(RecordingToolMissing):
+        run(data)
 
 
 def test_empty_not_audio() -> None:

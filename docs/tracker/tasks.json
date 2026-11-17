@@ -1526,8 +1526,8 @@
     "task": "Describe the voice choice in HLD.md from the merged code",
     "acceptance": "Matches the code; no new claims",
     "status": "Done",
-    "verification": "VERIFIED",
-    "evidence": "Merged into voice-choice (b579275); HLD §2, §4, §5.6, §6, §7, §8, §9, §10; claim-to-code map checked in review 1 (check order, refusal codes, preset failure, restart recovery), 2026-11-18; documentation only, no tests apply"
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged into voice-choice (b579275); §5.6, §6, §9 checked against the code by the T-582 review, §7, §8, §10 not reviewed; HLD §2, §4, §5.6, §6, §7, §8, §9, §10; claim-to-code map checked in review 1 (check order, refusal codes, preset failure, restart recovery), 2026-11-18; documentation only, no tests apply"
   },
   {
     "id": "T-582",
@@ -1540,9 +1540,9 @@
     "starts_after": "T-581",
     "task": "Final review of the merged milestone; Gate B and D report",
     "acceptance": "Mock checks pass; report lists what stays unverified",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Fable review on 26ace61: no blocker; 775 passed, 1 skipped. Should-fix F1 (mock clips blocked a paid run: --replace and refusal added), F2 (missing ffmpeg gave 500: now 503 recording_unavailable), F3 (no demuxer whitelist: -format_whitelist on ffprobe and ffmpeg, all 7 browser containers checked) fixed with 7 new tests; ./check.sh after the fixes: 782 passed, 1 skipped (2026-11-18). Notes F4-F10 open. Gate B pass; Gate D pass except generated media not inspected (mock tones only). Not reviewed: HLD §7, §8, §10 hunks, design boards, upload size before 10 MB check, recording retention"
   },
   {
     "id": "T-600",

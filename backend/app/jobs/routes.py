@@ -11,7 +11,12 @@ from ..auth.deps import CurrentUser, current_user
 from ..banners import service as banner_library
 from ..core.config import Settings
 from ..core.errors import ApiError, ErrorOut
-from ..media.recording import PreparedRecording, RecordingError, prepare_recording
+from ..media.recording import (
+    PreparedRecording,
+    RecordingError,
+    RecordingToolMissing,
+    prepare_recording,
+)
 from ..scripts import service as script_library
 from ..voice_presets.schemas import SpokenVoiceOut, VoiceOptionsOut, VoicePresetOut
 from ..wallet import ledger
@@ -301,6 +306,13 @@ async def _check_voice_choice(
         )
     except RecordingError as exc:
         raise _voice_error(422, exc.code, "voice_recording", exc.message) from None
+    except RecordingToolMissing:
+        log.error("voice recording refused: ffprobe or ffmpeg is not installed on the server")
+        raise ApiError(
+            503,
+            "Recording your own voice is not available right now. Please try again later.",
+            "recording_unavailable",
+        ) from None
 
 
 @router.post(
@@ -315,6 +327,7 @@ async def _check_voice_choice(
         **_INVALID,
         429: {"model": ErrorOut},  # M5: daily_limit_reached is checked at approval, not here
         501: {"model": ErrorOut},
+        503: {"model": ErrorOut},  # M5.6: recording_unavailable (ffmpeg missing on the server)
     },
 )
 async def create_job(

@@ -263,6 +263,20 @@ def test_recording_errors_are_refused_with_their_code(funded, settings, tmp_path
         assert snapshot(funded, settings) == before
 
 
+def test_missing_ffmpeg_on_the_server_is_503_and_charges_nothing(
+    funded, settings, wav3, monkeypatch
+):
+    """T-582 F2 (R-91): no ffprobe/ffmpeg gives a plain 503, not a 500; nothing is stored."""
+    from app.media import recording as recording_module
+
+    before = snapshot(funded, settings)
+    monkeypatch.setattr(recording_module.shutil, "which", lambda _name: None)
+    r = post(funded, recording_bytes=wav3, **SPOKEN)
+    assert r.status_code == 503 and r.json()["code"] == "recording_unavailable"
+    assert "ffmpeg" not in r.json()["detail"]
+    assert snapshot(funded, settings) == before
+
+
 def test_bad_image_or_script_with_a_good_recording_charges_nothing(funded, settings, wav3):
     before = snapshot(funded, settings)
     r = funded.post(
