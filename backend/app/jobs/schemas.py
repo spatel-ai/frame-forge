@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from ..voice_presets.schemas import VoiceOptionsOut
+
 JobStatus = Literal[
     "audio_generating",
     "audio_ready",
@@ -45,6 +47,8 @@ class ConfigOut(BaseModel):
     daily_video_limit: int | None
     # D-066: when true every video gets the banners, so progress shows "Adding your banners".
     banners_enabled: bool
+    # M5.6: the preset voices and the spoken-voice rules; null until T-577 fills it.
+    voice_options: VoiceOptionsOut | None = None
 
 
 # Why a failed job failed, for the failure screens (M5 boards "Voice failures" and "Video
@@ -104,6 +108,9 @@ class JobOut(BaseModel):
     # Null when no banner was chosen or joining has not finished; true when the delivered video
     # has them; false when joining failed and the video was delivered without them (D-019).
     banners_applied: bool | None
+    # M5.6: null is today's default voice; "preset" or "spoken" otherwise.
+    voice_kind: str | None = None
+    voice_preset_id: str | None = None
     created_at: str
     updated_at: str
 
