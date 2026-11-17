@@ -74,13 +74,13 @@ def client(tmp_path, database_url):
         yield c
 
 
-def test_sample_needs_a_session_then_answers_501(client, sign_up):
+def test_sample_needs_a_session_then_says_the_clip_is_not_ready(client, sign_up):
     path = "/api/v1/voice-presets/kore/sample?language=English"
     assert client.get(path).status_code == 401
     sign_up(client)
     r = client.get(path)
-    assert r.status_code == 501, r.text
-    assert r.json()["code"] == "not_implemented"
+    assert r.status_code == 404, r.text
+    assert r.json()["code"] == "sample_not_found"
 
 
 @pytest.mark.parametrize(
