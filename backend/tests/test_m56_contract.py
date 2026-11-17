@@ -87,7 +87,6 @@ def test_sample_needs_a_session_then_answers_501(client, sign_up):
     "extra",
     [
         {"voice_kind": "my_voice"},  # Release B
-        {"voice_kind": "preset", "voice_preset_id": "kore"},  # T-580 builds preset voices
         {"voice_from_job_id": "abc"},  # a saved voice (M5)
     ],
 )

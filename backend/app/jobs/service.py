@@ -265,14 +265,24 @@ class JobService:
     # ---- step 1: create the job and generate the voice ------------------
 
     def create_job(
-        self, user_id: str, image_bytes: bytes, script: str, language: str, consent_version: str
+        self,
+        user_id: str,
+        image_bytes: bytes,
+        script: str,
+        language: str,
+        consent_version: str,
+        voice_preset_id: str | None = None,
     ) -> dict:
         """Create the job and charge the voice. `consent_version` is stored with the time in the
         same transaction (R-14, D-045); the route has already checked it is the current one.
 
         R-43, R-51: in that same transaction the script is saved to the customer's library (or an
         identical live one is touched) and its id stored in `jobs.script_id`; if any check or the
-        voice charge fails, no script is saved. Script text is never logged."""
+        voice charge fails, no script is saved. Script text is never logged.
+
+        M5.6 (R-89, D-071): with `voice_preset_id` (already checked by the route) the job stores
+        `voice_kind="preset"` and the id in the same transaction as the charge (still
+        `voice_price_credits`), and the voice is made in that preset's provider voice."""
         script = self.check_script(script, language)
         clean, extension = self._clean_image(image_bytes)
 
@@ -280,6 +290,11 @@ class JobService:
         folder = self.job_dir(job_id)
         image_file = f"image.{extension}"
         price = self.settings.voice_price_credits
+        extra = (
+            {"voice_kind": "preset", "voice_preset_id": voice_preset_id}
+            if voice_preset_id is not None
+            else None
+        )
 
         def save_script(conn: Connection) -> str:
             return script_library.save_or_touch(conn, user_id, language, script)
@@ -300,6 +315,7 @@ class JobService:
                 ledger=charge_voice,
                 consent_version=consent_version,
                 save_script=save_script,
+                extra=extra,
             )
         except BaseException as exc:
             # Nothing was committed, so leave nothing on disk either.
@@ -307,7 +323,7 @@ class JobService:
             if isinstance(exc, ledger.InsufficientCredits):
                 raise NotEnoughCredits(_voice_shortfall(exc.required, exc.available)) from None
             raise
-        self._spawn(self._generate_audio(job_id, script, language))
+        self._spawn(self._generate_audio(job_id, script, language, voice_preset_id))
         return job
 
     def create_spoken_job(
@@ -376,9 +392,32 @@ class JobService:
             raise
         return job
 
-    async def _generate_audio(self, job_id: str, script: str, language: str) -> None:
+    async def _generate_audio(
+        self, job_id: str, script: str, language: str, voice_preset_id: str | None = None
+    ) -> None:
         try:
-            speech = await self.provider.synthesize_speech(script, language)
+            if voice_preset_id is None:
+                speech = await self.provider.synthesize_speech(script, language)
+            else:
+                preset = self.settings.preset_by_id(voice_preset_id)
+                if preset is None:
+                    # The catalogue changed after the job was created. No provider call is made;
+                    # the voice charge is returned.
+                    log.error(
+                        "voice preset %s of job %s is not in the catalogue", voice_preset_id, job_id
+                    )
+                    self.store.transition(
+                        job_id,
+                        db.AUDIO_GENERATING,
+                        db.FAILED,
+                        ledger=_wallet(job_id, _voice_return),
+                        error="That voice is no longer available. The 10 credits were returned; "
+                        "please choose another voice.",
+                    )
+                    return
+                speech = await self.provider.synthesize_speech(
+                    script, language, preset_voice=preset.provider_voice
+                )
         except ProviderError as exc:
             # A clear failure, no voice delivered: return the voice charge (HLD §5.2, D-038).
             log.exception("voice generation failed for %s", job_id)

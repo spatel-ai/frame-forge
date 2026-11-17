@@ -175,8 +175,6 @@ def test_default_flow_is_unchanged(funded):
             "voice_not_available",
             "voice_preset_id",
         ),
-        # T-580 builds preset voices; for now a valid preset starts no job.
-        ({"voice_kind": "preset", "voice_preset_id": "kore"}, 501, "not_implemented", None),
     ],
 )
 def test_voice_kind_refusals(funded, settings, wav3, form, status, code, field):

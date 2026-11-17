@@ -243,8 +243,8 @@ async def _check_voice_choice(
     voice_from_job_id: str | None,
 ) -> PreparedRecording | None:
     """The M5.6 voice rules for `POST /jobs` (docs/M5.6-PLAN.md). Returns the prepared recording
-    for a spoken script, or None for the default voice. Everything that can refuse does so here,
-    before anything is charged or written."""
+    for a spoken script, or None for the default voice or a preset (the caller reads the id).
+    Everything that can refuse does so here, before anything is charged or written."""
     if voice_kind is None:
         if any(
             v is not None
@@ -263,8 +263,7 @@ async def _check_voice_choice(
             raise _voice_error(
                 422, "voice_not_available", "voice_preset_id", "Choose one of the ready voices."
             )
-        # T-580 builds preset voice generation; until then a valid preset starts no job.
-        raise ApiError(501, "This is not built yet.", "not_implemented")
+        return None  # a ready voice: the job is created as usual, with the preset passed along
     # spoken (R-91, R-92; D-072, D-073)
     if language not in settings.spoken_languages:
         raise _voice_error(
@@ -333,7 +332,7 @@ async def create_job(
     start_template_id: Annotated[str | None, Form()] = None,
     end_template_id: Annotated[str | None, Form()] = None,
     voice_from_job_id: Annotated[str | None, Form()] = None,
-    # M5.6 voice choice (T-577): rules in `_check_voice_choice`. Presets answer 501 until T-580.
+    # M5.6 voice choice (T-577): rules in `_check_voice_choice`.
     voice_kind: Annotated[str | None, Form()] = None,
     voice_preset_id: Annotated[str | None, Form()] = None,
     voice_recording: UploadFile | None = None,
@@ -404,7 +403,14 @@ async def create_job(
             voice_consent_version or "",
         )
         return _public(request, job)
-    job = _service(request).create_job(user.id, raw, script, language or "", consent_version)
+    job = _service(request).create_job(
+        user.id,
+        raw,
+        script,
+        language or "",
+        consent_version,
+        voice_preset_id=voice_preset_id if voice_kind == "preset" else None,
+    )
     return _public(request, job)
 
 
