@@ -1495,9 +1495,9 @@
     "starts_after": "T-576",
     "task": "Preset samples: the sample route and the command that makes the clips",
     "acceptance": "Mock run makes 30 clips; a second run makes none; route serves a clip and answers 404 when missing",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 74a3a06 (5bbe27f); tests/test_m56_samples.py (mock run makes 30 WAV clips, second run makes none, paid provider refused without --confirm-paid-run, route 404s and path traversal); real sample clips not made (owner-run test); ./check.sh on voice-choice 74a3a06: 775 passed, 1 skipped (review 1, 2026-11-18)"
   },
   {
     "id": "T-580",
@@ -1510,9 +1510,9 @@
     "starts_after": "T-577, T-576",
     "task": "Jobs: a chosen preset voice is passed to the provider",
     "acceptance": "Each preset reaches the provider with the right arguments; an unknown preset is refused",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged e724e74 (6c2bd52); tests/test_m56_preset_jobs.py (preset reaches the provider once with its provider voice, default flow unchanged, failure returns the charge without retry, unknown preset leaves nothing); real fal preset voice not verified; ./check.sh on voice-choice 74a3a06: 775 passed, 1 skipped (review 1, 2026-11-18)"
   },
   {
     "id": "T-581",
