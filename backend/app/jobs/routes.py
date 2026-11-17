@@ -144,6 +144,9 @@ def _public(request: Request, job: dict) -> JobOut:
         start_template=None,
         end_template=None,
         banners_applied=job["banners_applied"],  # D-019, D-066
+        # M5.6 columns arrive with T-572; absent until then.
+        voice_kind=job.get("voice_kind"),
+        voice_preset_id=job.get("voice_preset_id"),
         created_at=job["created_at"],
         updated_at=job["updated_at"],
     )
@@ -222,8 +225,26 @@ async def create_job(
     start_template_id: Annotated[str | None, Form()] = None,
     end_template_id: Annotated[str | None, Form()] = None,
     voice_from_job_id: Annotated[str | None, Form()] = None,
+    # M5.6 contract (T-571): the voice choice. Answers 501 until built (docs/M5.6-PLAN.md).
+    voice_kind: Annotated[str | None, Form()] = None,
+    voice_preset_id: Annotated[str | None, Form()] = None,
+    voice_recording: UploadFile | None = None,
+    voice_consent: Annotated[bool | None, Form()] = None,
+    voice_consent_version: Annotated[str | None, Form()] = None,
 ) -> JobOut:
-    if any(v is not None for v in (start_template_id, end_template_id, voice_from_job_id)):
+    if any(
+        v is not None
+        for v in (
+            start_template_id,
+            end_template_id,
+            voice_from_job_id,
+            voice_kind,
+            voice_preset_id,
+            voice_recording,
+            voice_consent,
+            voice_consent_version,
+        )
+    ):
         raise ApiError(501, "This is not built yet.", "not_implemented")
     settings = _settings(request)
     # R-14, D-045: no consent, no job. Checked after 401/403/402 and before the image is read, so
