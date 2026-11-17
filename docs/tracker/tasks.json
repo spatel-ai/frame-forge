@@ -1375,9 +1375,9 @@
     "starts_after": "T-570, T-500",
     "task": "Voice-choice API contract: schemas and 501 stubs. The frontend API types are not regenerated: the frontend is left untouched until the owner starts integration",
     "acceptance": "Routes, bodies and error codes are in the backend's OpenAPI document; contract test passes; no file under `frontend/` changes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged d6e87f1; contract tests in tests/test_m56_contract.py; ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-572",
@@ -1390,9 +1390,9 @@
     "starts_after": "T-571, T-157",
     "task": "Settings (preset catalogue, sample sentences, voice consent, recording limits), the `jobs` voice columns and their migration, router registration",
     "acceptance": "`./check.sh` passes; migration runs up and down",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged b20193c; migration 0015, single head; tests/test_m56_settings.py; ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-573",
@@ -1405,9 +1405,9 @@
     "starts_after": "T-570, T-508",
     "task": "Recording intake: check and convert a recorded audio file",
     "acceptance": "Wrong type, too long, too short, too big and no audio are refused; a browser recording becomes a WAV file",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Merged 1fbe5ef; tests/test_recording.py (Ogg case skipped: local ffmpeg has no Vorbis encoder; real browser recordings not tested); ./check.sh on voice-choice 0110b52: 717 passed, 1 skipped (Fable review 1, 2026-11-17)"
   },
   {
     "id": "T-574",
@@ -1420,9 +1420,9 @@
     "starts_after": "T-570",
     "task": "Design: gender and voice dropdowns with Play sample on Create",
     "acceptance": "Every state drawn at desktop width with existing tokens and components",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged f2b3d37; boards written, not rendered; review findings go to T-578"
   },
   {
     "id": "T-575",
@@ -1435,9 +1435,9 @@
     "starts_after": "T-570",
     "task": "Design: recording states, voice consent, spoken script, and the My voices screens for the later release",
     "acceptance": "Every state drawn at desktop width; later-release boards are labelled",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Merged 0110b52; boards written, not rendered; review findings go to T-578"
   },
   {
     "id": "T-576",
