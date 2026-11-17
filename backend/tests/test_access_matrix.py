@@ -143,6 +143,12 @@ ROWS: list[Row] = [
         for method, path in (("GET", "/api/v1/voices"),)
         for actor in ("owner", "other", "admin")
     ],
+    # M5.6 voice sample (T-571 stub, 501 today; T-579 replaces these rows when it is built).
+    *[
+        Row("GET", "/api/v1/voice-presets/{preset_id}/sample", actor, 501, "not_implemented")
+        for actor in ("owner", "other", "admin")
+    ],
+    Row("GET", "/api/v1/voice-presets/{preset_id}/sample", "anonymous", 401, "not_authenticated"),
     # M5 banner templates (T-506; R-44, R-46, R-47): the company's, so any logged-in caller gets
     # the list and the seeded template's preview; anonymous is 401.
     *[
@@ -473,6 +479,8 @@ def test_access_matrix(world: World, row: Row) -> None:
     # M5: the script id is the owner's real script (T-504); the template is the seeded one (T-506).
     path = path.replace("{script_id}", world.script).replace("{template_id}", world.template)
     path = path.replace("{banner_id}", world.banner)
+    # M5.6: the sample route needs a language (T-571 stub).
+    path = path.replace("{preset_id}/sample", "kore/sample?language=English")
     r = send(world.clients[row.actor], row.method, path, world.order)
     assert r.status_code == row.status, r.text
     if row.code is not None:
