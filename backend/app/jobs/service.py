@@ -28,6 +28,7 @@ from ..core import mail_templates
 from ..core.config import Settings
 from ..media import compose, measure
 from ..media.branding import render_brand_clips
+from ..media.recording import PreparedRecording
 from ..media.storage import VideoStorage, build_video_storage
 from ..providers import VIDEO_LIFETIME_SECONDS, Provider, ProviderError
 from ..scripts import service as script_library
@@ -307,6 +308,72 @@ class JobService:
                 raise NotEnoughCredits(_voice_shortfall(exc.required, exc.available)) from None
             raise
         self._spawn(self._generate_audio(job_id, script, language))
+        return job
+
+    def create_spoken_job(
+        self,
+        user_id: str,
+        image_bytes: bytes,
+        script: str,
+        language: str,
+        consent_version: str,
+        recording: PreparedRecording,
+        voice_consent_version: str,
+    ) -> dict:
+        """M5.6 (R-91, R-92; D-072, D-073): a job whose voice is the customer's own recording.
+        `recording` was already checked and converted by the route, so every input check has
+        passed before anything is written. In ONE transaction (`JobStore.create`) the job row is
+        inserted directly at `audio_ready` with the recording as its audio and the video price
+        from its measured length, and the voice is charged; if the charge fails (402) or anything
+        else raises, no row, no ledger entry and no file remain. No provider call, no task."""
+        script = self.check_script(script, language)
+        clean, extension = self._clean_image(image_bytes)
+        if not recording.duration_seconds > 0:
+            raise ValidationError("The recording is empty. Please record again.", "voice_recording")
+
+        job_id = uuid.uuid4().hex
+        folder = self.job_dir(job_id)
+        image_file = f"image.{extension}"
+        audio_file = f"audio.{recording.extension}"
+        price = self.settings.voice_price_credits
+
+        def save_script(conn: Connection) -> str:
+            return script_library.save_or_touch(conn, user_id, language, script)
+
+        def charge_voice(conn: Connection) -> None:
+            ledger.voice_charge(conn, user_id, job_id, price)
+
+        folder.mkdir(parents=True)
+        try:
+            (folder / image_file).write_bytes(clean)
+            (folder / audio_file).write_bytes(recording.data)
+            job = self.store.create(
+                job_id,
+                user_id,
+                language,
+                script,
+                image_file,
+                ledger=charge_voice,
+                consent_version=consent_version,
+                save_script=save_script,
+                status=db.AUDIO_READY,
+                extra={
+                    "voice_kind": "spoken",
+                    "voice_consent_version": voice_consent_version,
+                    "voice_consent_at": db.now_iso(),
+                    "audio_file": audio_file,
+                    "audio_duration_seconds": recording.duration_seconds,
+                    # Same price rule as `_generate_audio` (D-006).
+                    "price_credits": video_price(
+                        recording.duration_seconds, self.settings.credits_per_second
+                    ),
+                },
+            )
+        except BaseException as exc:
+            shutil.rmtree(folder, ignore_errors=True)
+            if isinstance(exc, ledger.InsufficientCredits):
+                raise NotEnoughCredits(_voice_shortfall(exc.required, exc.available)) from None
+            raise
         return job
 
     async def _generate_audio(self, job_id: str, script: str, language: str) -> None:

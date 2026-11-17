@@ -11,7 +11,9 @@ from ..auth.deps import CurrentUser, current_user
 from ..banners import service as banner_library
 from ..core.config import Settings
 from ..core.errors import ApiError, ErrorOut
+from ..media.recording import PreparedRecording, RecordingError, prepare_recording
 from ..scripts import service as script_library
+from ..voice_presets.schemas import SpokenVoiceOut, VoiceOptionsOut, VoicePresetOut
 from ..wallet import ledger
 from . import db
 from .schemas import (
@@ -169,6 +171,34 @@ def _load(request: Request, user: CurrentUser, job_id: str) -> dict:
     return job
 
 
+def _voice_options(settings: Settings) -> VoiceOptionsOut:
+    """M5.6 (R-89, R-91): the preset voices and the spoken-voice rules. A preset's
+    `sample_languages` are the languages whose clip exists on disk (T-579 makes the clips)."""
+    return VoiceOptionsOut(
+        presets=[
+            VoicePresetOut(
+                id=p.id,
+                name=p.name,
+                gender=p.gender,  # type: ignore[arg-type]  # Settings checks the value
+                languages=list(settings.languages),
+                sample_languages=[
+                    lang
+                    for lang in settings.languages
+                    if (settings.voice_samples_dir / p.id / f"{lang}.wav").is_file()
+                ],
+            )
+            for p in settings.voice_presets
+        ],
+        sample_texts=dict(settings.voice_sample_texts),
+        spoken=SpokenVoiceOut(
+            languages=list(settings.spoken_languages),
+            consent_text=settings.voice_consent_text,
+            consent_version=settings.voice_consent_version,
+            max_seconds=settings.max_audio_seconds,
+        ),
+    )
+
+
 @router.get("/config", response_model=ConfigOut)
 def get_config(request: Request) -> ConfigOut:
     settings = _settings(request)
@@ -193,7 +223,85 @@ def get_config(request: Request) -> ConfigOut:
         consent_text=settings.consent_text,
         daily_video_limit=settings.effective_daily_video_limit,
         banners_enabled=settings.banners_enabled,
+        voice_options=_voice_options(settings),
     )
+
+
+def _voice_error(status: int, code: str, field: str, message: str) -> ApiError:
+    return ApiError(status, message, code, {field: message})
+
+
+async def _check_voice_choice(
+    settings: Settings,
+    language: str,
+    *,
+    voice_kind: str | None,
+    voice_preset_id: str | None,
+    voice_recording: UploadFile | None,
+    voice_consent: bool | None,
+    voice_consent_version: str | None,
+    voice_from_job_id: str | None,
+) -> PreparedRecording | None:
+    """The M5.6 voice rules for `POST /jobs` (docs/M5.6-PLAN.md). Returns the prepared recording
+    for a spoken script, or None for the default voice. Everything that can refuse does so here,
+    before anything is charged or written."""
+    if voice_kind is None:
+        if any(
+            v is not None
+            for v in (voice_preset_id, voice_recording, voice_consent, voice_consent_version)
+        ):
+            raise _voice_error(422, "validation_error", "voice_kind", "Choose a voice kind.")
+        return None
+    if voice_from_job_id is not None or voice_kind not in ("preset", "spoken", "my_voice"):
+        raise _voice_error(
+            422, "validation_error", "voice_kind", "Choose one way to pick the voice."
+        )
+    if voice_kind == "my_voice":
+        raise ApiError(501, "This is not built yet.", "not_implemented")  # Release B
+    if voice_kind == "preset":
+        if voice_preset_id is None or settings.preset_by_id(voice_preset_id) is None:
+            raise _voice_error(
+                422, "voice_not_available", "voice_preset_id", "Choose one of the ready voices."
+            )
+        # T-580 builds preset voice generation; until then a valid preset starts no job.
+        raise ApiError(501, "This is not built yet.", "not_implemented")
+    # spoken (R-91, R-92; D-072, D-073)
+    if language not in settings.spoken_languages:
+        raise _voice_error(
+            422,
+            "voice_not_available",
+            "voice_kind",
+            "Recording your own voice is not available in this language yet.",
+        )
+    if voice_consent is not True:
+        raise _voice_error(
+            422,
+            "voice_consent_required",
+            "voice_consent",
+            "Confirm this is your own voice and you agree to it being sent to our video provider.",
+        )
+    if voice_consent_version != settings.voice_consent_version:
+        raise _voice_error(
+            422,
+            "voice_consent_outdated",
+            "voice_consent",
+            "The voice consent wording has changed. Reload the page and try again.",
+        )
+    if voice_recording is None:
+        raise _voice_error(
+            422, "validation_error", "voice_recording", "Record yourself reading the script."
+        )
+    max_bytes = settings.max_recording_mb * 1024 * 1024
+    data = await voice_recording.read(max_bytes + 1)  # never buffer more than the limit
+    try:
+        return await prepare_recording(
+            data,
+            min_seconds=settings.min_recording_seconds,
+            max_seconds=settings.max_audio_seconds,
+            max_bytes=max_bytes,
+        )
+    except RecordingError as exc:
+        raise _voice_error(422, exc.code, "voice_recording", exc.message) from None
 
 
 @router.post(
@@ -225,25 +333,19 @@ async def create_job(
     start_template_id: Annotated[str | None, Form()] = None,
     end_template_id: Annotated[str | None, Form()] = None,
     voice_from_job_id: Annotated[str | None, Form()] = None,
-    # M5.6 contract (T-571): the voice choice. Answers 501 until built (docs/M5.6-PLAN.md).
+    # M5.6 voice choice (T-577): rules in `_check_voice_choice`. Presets answer 501 until T-580.
     voice_kind: Annotated[str | None, Form()] = None,
     voice_preset_id: Annotated[str | None, Form()] = None,
     voice_recording: UploadFile | None = None,
     voice_consent: Annotated[bool | None, Form()] = None,
     voice_consent_version: Annotated[str | None, Form()] = None,
 ) -> JobOut:
-    if any(
-        v is not None
-        for v in (
-            start_template_id,
-            end_template_id,
-            voice_from_job_id,
-            voice_kind,
-            voice_preset_id,
-            voice_recording,
-            voice_consent,
-            voice_consent_version,
-        )
+    # Templates and a saved voice stay unbuilt. With `voice_kind` a `voice_from_job_id` is the
+    # 422 below, once the earlier checks have passed.
+    if (
+        start_template_id is not None
+        or end_template_id is not None
+        or (voice_from_job_id is not None and voice_kind is None)
     ):
         raise ApiError(501, "This is not built yet.", "not_implemented")
     settings = _settings(request)
@@ -277,8 +379,31 @@ async def create_job(
     if language is None:
         message = "Choose the language of the script."
         raise ApiError(422, message, "validation_error", {"language": message})
+    recording = await _check_voice_choice(
+        settings,
+        language,
+        voice_kind=voice_kind,
+        voice_preset_id=voice_preset_id,
+        voice_recording=voice_recording,
+        voice_consent=voice_consent,
+        voice_consent_version=voice_consent_version,
+        voice_from_job_id=voice_from_job_id,
+    )
     limit = settings.max_image_mb * 1024 * 1024
     raw = await image.read(limit + 1)  # never buffer more than the limit
+    if recording is not None:
+        # D-072, D-073: the spoken voice is the audio; the job starts at audio_ready, with the
+        # voice charge and the job row committed together. No provider call.
+        job = _service(request).create_spoken_job(
+            user.id,
+            raw,
+            script,
+            language,
+            consent_version,
+            recording,
+            voice_consent_version or "",
+        )
+        return _public(request, job)
     job = _service(request).create_job(user.id, raw, script, language or "", consent_version)
     return _public(request, job)
 
