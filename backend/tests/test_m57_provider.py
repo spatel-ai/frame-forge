@@ -8,11 +8,13 @@ import struct
 import wave
 from dataclasses import replace
 from io import BytesIO
+from types import SimpleNamespace
 
 import httpx
 import pytest
-from fal_client.client import FalClientHTTPError
+from fal_client.client import Completed, FalClientHTTPError, Queued
 
+from app import providers
 from app.core.config import Settings
 from app.providers import CloneLockInFailed, FalProvider, MockProvider, ProviderError, mock_tone_hz
 
@@ -37,22 +39,56 @@ def wav(path, seconds=2.0, silent=False):
 
 
 class FakeFal:
-    def __init__(self, clone_result=None, clone_error=None):
+    """Stands in for the fal_client module. The clone goes through submit_async, then
+    status_async until Completed, then result_async; speech goes through subscribe_async."""
+
+    def __init__(
+        self,
+        clone_result=None,
+        clone_error=None,
+        statuses=None,
+        status_error=None,
+        result_error=None,
+    ):
         self.calls: list[tuple[str, dict]] = []
         self.uploads: list = []
+        self.polls = 0
+        self.cancelled: list[str] = []
         self.clone_result = clone_result
         self.clone_error = clone_error
+        # Each poll pops the next status; the last one repeats.
+        self.statuses = list(statuses or [Completed(logs=None, metrics={})])
+        self.status_error = status_error
+        self.result_error = result_error
 
     async def upload_file_async(self, path):
         self.uploads.append(path)
         return "https://fal.example/sample.wav"
 
+    async def submit_async(self, model, arguments, start_timeout=None):
+        self.calls.append((model, arguments))
+        self.start_timeout = start_timeout
+        if self.clone_error:
+            raise self.clone_error
+        return SimpleNamespace(request_id="req-1")
+
+    async def status_async(self, model, request_id):
+        assert request_id == "req-1"
+        self.polls += 1
+        if self.status_error:
+            raise self.status_error
+        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+    async def result_async(self, model, request_id):
+        if self.result_error:
+            raise self.result_error
+        return self.clone_result
+
+    async def cancel_async(self, model, request_id):
+        self.cancelled.append(request_id)
+
     async def subscribe_async(self, model, arguments, client_timeout):
         self.calls.append((model, arguments))
-        if model == "fal-ai/minimax/voice-clone":
-            if self.clone_error:
-                raise self.clone_error
-            return self.clone_result
         raise RuntimeError("stop before any network call")
 
 
@@ -82,6 +118,7 @@ def test_fal_clone_sends_the_sheet_arguments_then_one_lock_in_call(settings, tmp
     assert not isinstance(caught.value, ProviderError)
     assert caught.value.provider_voice_id == "fal-voice-1"
     assert fake.uploads == [sample]
+    assert fake.start_timeout == settings.voice_timeout_seconds
     assert fake.calls == [
         (
             "fal-ai/minimax/voice-clone",
@@ -113,6 +150,76 @@ def test_fal_clone_4xx_is_a_clear_refusal_and_5xx_is_unknown(settings, tmp_path)
             asyncio.run(fal_with(settings, FakeFal(clone_error=error)).clone_voice(
                 sample, "Hello.", "English"))  # fmt: skip
         assert not isinstance(caught.value, ProviderError)
+
+
+def test_fal_clone_submit_4xx_is_a_clear_refusal_without_polling(settings, tmp_path):
+    """T-596: a 4xx on the submission means fal queued nothing, so the charge is returned."""
+    fake = FakeFal(clone_error=http_error(429))
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            fal_with(settings, fake).clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English")
+        )
+    assert fake.polls == 0
+
+
+@pytest.mark.parametrize("status", [408, 409, 429, 500])
+def test_fal_clone_poll_error_after_submit_is_an_unknown_outcome(settings, tmp_path, status):
+    """T-596 (money rule 5): once fal has queued the clone, a poll error (here a 408, 409, 429
+    or 5xx) may still end in a billed clone, so it is not a ProviderError (no refund)."""
+    fake = FakeFal(statuses=[Queued(position=0)], status_error=http_error(status))
+    with pytest.raises(Exception) as caught:
+        asyncio.run(
+            fal_with(settings, fake).clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English")
+        )
+    assert not isinstance(caught.value, (ProviderError, CloneLockInFailed))
+    assert fake.polls == 1
+    assert len(fake.calls) == 1  # never resubmitted
+
+
+def test_fal_clone_timeout_after_submit_is_an_unknown_outcome(settings, tmp_path, monkeypatch):
+    """T-596: a clone still queued when our timeout ends is an unknown outcome; we ask fal to
+    cancel it (best effort) and never resubmit."""
+    monkeypatch.setattr(providers, "CLONE_POLL_INTERVAL_SECONDS", 0.001)
+    fake = FakeFal(statuses=[Queued(position=0)])
+    quick = replace(settings, voice_timeout_seconds=0.05)
+    with pytest.raises(Exception) as caught:
+        asyncio.run(fal_with(quick, fake).clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English"))
+    assert not isinstance(caught.value, (ProviderError, CloneLockInFailed))
+    assert fake.polls > 1
+    assert fake.cancelled == ["req-1"]
+    assert len(fake.calls) == 1
+
+
+def test_fal_clone_polls_until_completed_then_fetches_the_result(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(providers, "CLONE_POLL_INTERVAL_SECONDS", 0)
+    fake = FakeFal(
+        clone_result={"custom_voice_id": "fal-voice-2"},
+        statuses=[Queued(position=1), Queued(position=0), Completed(logs=None, metrics={})],
+    )
+    with pytest.raises(CloneLockInFailed) as caught:  # the speech stub stops the lock-in
+        asyncio.run(
+            fal_with(settings, fake).clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English")
+        )
+    assert caught.value.provider_voice_id == "fal-voice-2"
+    assert fake.polls == 3
+
+
+def test_fal_clone_result_fetch_errors(settings, tmp_path):
+    """Not verified (R-94): a 4xx on the result of a completed clone stays a clear refusal,
+    except 408/409/429 and 5xx, which are unknown outcomes. A clone that completed with an
+    error is a clear failure, like poll_video."""
+    sample = wav(tmp_path / "s.wav")
+    with pytest.raises(ProviderError):
+        asyncio.run(fal_with(settings, FakeFal(result_error=http_error(422))).clone_voice(
+            sample, "Hello.", "English"))  # fmt: skip
+    for status in (408, 409, 429, 502):
+        with pytest.raises(Exception) as caught:
+            asyncio.run(fal_with(settings, FakeFal(result_error=http_error(status))).clone_voice(
+                sample, "Hello.", "English"))  # fmt: skip
+        assert not isinstance(caught.value, ProviderError)
+    failed = FakeFal(statuses=[Completed(logs=None, metrics={}, error="bad sample")])
+    with pytest.raises(ProviderError):
+        asyncio.run(fal_with(settings, failed).clone_voice(sample, "Hello.", "English"))
 
 
 def test_fal_clone_without_a_voice_id_is_an_unknown_outcome(settings, tmp_path):

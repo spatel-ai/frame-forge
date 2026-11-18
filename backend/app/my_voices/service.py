@@ -40,6 +40,7 @@ INTERRUPTED = (
     "Making this voice was interrupted by a server restart. It was not tried again, to avoid a "
     "double charge. We are checking it; contact support if this does not change within a day."
 )
+VOICE_BUSY = "This voice is still being made. You can delete it when it is ready or has failed."
 
 
 def _now() -> datetime:
@@ -261,6 +262,22 @@ class MyVoiceService:
         except Exception:
             log.exception("could not record the outcome of voice %s", voice_id)
 
+    async def wait_for_clones(self, timeout: float) -> None:
+        """At shutdown: wait up to `timeout` seconds for running clones to record their outcome,
+        then cancel the rest. A cancelled clone stays `cloning` and the next startup moves it to
+        needs_review (recover_interrupted); it is never cloned again."""
+        pending = set(self._tasks)
+        if not pending:
+            return
+        _, still_running = await asyncio.wait(pending, timeout=timeout)
+        if still_running:
+            log.warning(
+                "%d voice clone(s) still running at shutdown were cancelled", len(still_running)
+            )
+            for task in still_running:
+                task.cancel()
+            await asyncio.gather(*still_running, return_exceptions=True)
+
     # ---- restart recovery ------------------------------------------------------------------
 
     def recover_interrupted(self) -> int:
@@ -283,7 +300,8 @@ class MyVoiceService:
 
     def delete(self, user_id: str, voice_id: str) -> None:
         """Soft delete: sets `deleted_at` and removes our files. The provider's copy stays
-        (Q-23, D-079). No money moves."""
+        (Q-23, D-079). No money moves. A voice still `cloning` cannot be deleted (409): its paid
+        clone is running and needs the voice's row and sample folder (T-596)."""
         with self.engine.begin() as conn:
             row = conn.execute(
                 update(voices)
@@ -291,10 +309,14 @@ class MyVoiceService:
                     voices.c.id == voice_id,
                     voices.c.user_id == user_id,
                     voices.c.deleted_at.is_(None),
+                    voices.c.status != CLONING,
                 )
                 .values(deleted_at=_now(), updated_at=_now())
                 .returning(voices.c.id)
             ).first()
         if row is None:
+            existing = get_any_owned(self.engine, user_id, voice_id)
+            if existing is not None and existing["deleted_at"] is None:
+                raise ApiError(409, VOICE_BUSY, "voice_busy")
             raise ApiError(404, "We could not find that voice.", "voice_not_found")
         shutil.rmtree(self.voice_dir(voice_id), ignore_errors=True)

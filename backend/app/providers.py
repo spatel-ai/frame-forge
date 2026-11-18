@@ -38,6 +38,11 @@ class ClonedVoice:
     preview: Speech
 
 
+class CloneOutcomeUnknown(Exception):
+    """The clone was queued at fal but we could not learn how it ended (timeout). Not a
+    ProviderError: the caller keeps the charge and flags the voice (money rule 5)."""
+
+
 class CloneLockInFailed(Exception):
     """The clone was made (and paid for) but the lock-in speech call failed. Not a ProviderError:
     the outcome counts as unknown, so the charge is kept and staff review it (D-079)."""
@@ -52,6 +57,11 @@ class CloneLockInFailed(Exception):
 # "Media expiration", read 2026-11-17.
 VIDEO_LIFETIME_SECONDS = 2_592_000
 FAL_LIFECYCLE_HEADER = "X-Fal-Object-Lifecycle-Preference"
+# How often a queued clone is polled (fal_client's own DEFAULT_QUEUE_POLL_INTERVAL is 0.1 s).
+CLONE_POLL_INTERVAL_SECONDS = 1.0
+# Request timeout, conflict and rate limit: fal_client would retry these, so they are transient
+# and say nothing about the request itself. After a clone is queued they mean an unknown outcome.
+UNKNOWN_OUTCOME_4XX = frozenset({408, 409, 429})
 
 
 @dataclass
@@ -264,7 +274,11 @@ class FalProvider:
         `audio_url`, `noise_reduction` and `need_volume_normalization` inputs are from the
         sheet. Not verified (R-94): the response's `custom_voice_id` key, whether fal bills a
         refused clone, and the lock-in call's voice field. Requires an owner-approved live test
-        (D-076). One attempt only: fal_client's retries are off (see __init__)."""
+        (D-076). One attempt only: fal_client's retries are off (see __init__).
+
+        Submit, then poll (like submit_video/poll_video), so a refusal is only ever read from the
+        submission: once fal has queued the clone, a poll error or a timeout is an unknown
+        outcome, never a ProviderError (T-596)."""
         from fal_client.client import FalClientHTTPError
 
         try:
@@ -272,20 +286,38 @@ class FalProvider:
         except Exception as exc:
             # Nothing was cloned yet, so an upload failure is a clear failure.
             raise ProviderError(f"Uploading the voice sample failed: {exc}") from exc
+        model = self._settings.clone_model
         try:
-            result = await self._fal.subscribe_async(
-                self._settings.clone_model,
+            handle = await self._fal.submit_async(
+                model,
                 arguments={
                     "audio_url": audio_url,
                     "noise_reduction": True,
                     "need_volume_normalization": True,
                 },
-                client_timeout=self._settings.voice_timeout_seconds,
+                # Server-side bound on queue wait, as subscribe_async(client_timeout=...) set it.
+                start_timeout=self._settings.voice_timeout_seconds,
             )
         except FalClientHTTPError as exc:
             if 400 <= exc.status_code < 500:
+                # fal refused the submission, so nothing was queued (like submit_video).
                 raise ProviderError(self._explain("Voice cloning", exc)) from exc
             raise  # unknown outcome: the caller keeps the charge and flags the voice
+        # From here the clone is queued at fal and may be billed. Any error or timeout below is
+        # an unknown outcome (money rule 5): it is raised as a non-ProviderError so the caller
+        # keeps the charge and flags the voice for staff. It is never retried.
+        request_id = handle.request_id
+        try:
+            result = await asyncio.wait_for(
+                self._wait_for_clone(model, request_id),
+                timeout=self._settings.voice_timeout_seconds,
+            )
+        except TimeoutError as exc:
+            await self._cancel_quietly(model, request_id)
+            raise CloneOutcomeUnknown(
+                f"Voice cloning {request_id} did not finish within "
+                f"{self._settings.voice_timeout_seconds:.0f} seconds."
+            ) from exc
         voice_id = result.get("custom_voice_id") if isinstance(result, dict) else None
         if not voice_id:
             raise RuntimeError("The clone response had no custom_voice_id.")  # unknown outcome
@@ -296,6 +328,38 @@ class FalProvider:
         except Exception as exc:
             raise CloneLockInFailed(voice_id) from exc
         return ClonedVoice(provider_voice_id=voice_id, preview=preview)
+
+    async def _wait_for_clone(self, model: str, request_id: str) -> dict:
+        """Poll a queued clone until fal reports it completed, then fetch its result. A poll
+        error propagates as an unknown outcome (it is not a ProviderError)."""
+        from fal_client.client import Completed, FalClientHTTPError
+
+        status = await self._fal.status_async(model, request_id)
+        while not isinstance(status, Completed):
+            await asyncio.sleep(CLONE_POLL_INTERVAL_SECONDS)
+            status = await self._fal.status_async(model, request_id)
+        if status.error:
+            # Not verified (R-94): whether fal bills a clone that completed with an error.
+            # Treated like poll_video: fal's own verdict on a finished request is a failure.
+            raise ProviderError(f"Voice cloning failed: {status.error}")
+        try:
+            # result_async (handle.get) polls the status once more before fetching the result.
+            result = await self._fal.result_async(model, request_id)
+        except FalClientHTTPError as exc:
+            if 400 <= exc.status_code < 500 and exc.status_code not in UNKNOWN_OUTCOME_4XX:
+                # Not verified (R-94): a 4xx on the result of a request fal reported completed
+                # is taken as the model's verdict (for example a rejected sample), not a
+                # transient problem, so it stays a clear refusal.
+                raise ProviderError(self._explain("Voice cloning", exc)) from exc
+            raise
+        return result if isinstance(result, dict) else {}
+
+    async def _cancel_quietly(self, model: str, request_id: str) -> None:
+        """Best effort: ask fal to stop a clone we gave up on. The outcome stays unknown."""
+        try:
+            await asyncio.wait_for(self._fal.cancel_async(model, request_id), timeout=5)
+        except Exception:
+            pass
 
     async def upload_inputs(self, image: Path, audio: Path) -> tuple[str, str]:
         try:

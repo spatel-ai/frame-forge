@@ -34,6 +34,9 @@ from .wallet import routes as wallet_routes
 
 configure_logging()
 
+# How long shutdown waits for running voice clones before cancelling them (T-596).
+CLONE_SHUTDOWN_WAIT_SECONDS = 10.0
+
 
 def create_app(
     settings: Settings | None = None,
@@ -75,6 +78,10 @@ def create_app(
                     task.cancel()
                     with suppress(asyncio.CancelledError):
                         await task
+            # T-596: let a clone that is nearly done record its outcome before the database
+            # closes. One still running after the bound is cancelled and stays `cloning`;
+            # the next startup's recover_interrupted moves it to needs_review (never re-cloned).
+            await my_voices.wait_for_clones(CLONE_SHUTDOWN_WAIT_SECONDS)
             payments.gateway.close()
             store.close()
 
