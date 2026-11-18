@@ -222,6 +222,27 @@ test.describe('voice flows', () => {
     await reachVideo(page)
   })
 
+  test('3c clone: a double press on "Make this voice" sends one POST and takes 150 credits once @g-voice', { tag: ['@g-voice'] }, async ({ page, context }) => {
+    const a = await makeAccount(context, 3000)
+    const balance = async () => ((await (await fetch(`${BASE_URL}/api/v1/wallet`, { headers: authed(a) })).json()) as { balance_credits: number }).balance_credits
+    const before = await balance()
+    const posts: string[] = []
+    page.on('request', (r) => { if (r.url().endsWith('/api/v1/my-voices') && r.method() === 'POST') posts.push(r.url()) })
+    await openCreate(page)
+    await pickVoice(page, 'My voices')
+    await page.getByRole('button', { name: 'Record a new voice' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Name this voice').fill('Double voice')
+    await record(page, 11, dialog)
+    await dialog.getByRole('checkbox', { name: /my own voice/i }).check()
+    await dialog.getByRole('button', { name: /^Make this voice for/ }).dblclick()
+    await expect(dialog.getByText('Your voice is ready')).toBeVisible({ timeout: 40_000 })
+    await page.waitForTimeout(1000)
+    expect(posts, 'POST /my-voices count').toHaveLength(1)
+    expect((await listVoices(a)).used).toBe(1)
+    expect(before - (await balance()), 'credits taken').toBe(150)
+  })
+
   test('4 cap: five voices disable the record button with its reason @g-voice', { tag: ['@g-voice'] }, async ({ page, context }) => {
     test.setTimeout(180_000)
     const a = await makeAccount(context, 3000)
