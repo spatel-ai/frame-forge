@@ -1900,9 +1900,9 @@
     "starts_after": "T-596",
     "task": "Vercel preview deploy of the frontend",
     "acceptance": "Build passes; pages load; no Create run on the preview",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "In progress",
+    "verification": "IMPLEMENTED, UNVERIFIED",
+    "evidence": "Preview frame-forge-hwa6a1f3h-imshubhampatels-projects.vercel.app built and Ready (vercel@50, from git archive of voice-integration ba188da); behind Vercel Authentication so page render not checked by engineering; production waits for the backend deploy"
   },
   {
     "id": "T-600",
