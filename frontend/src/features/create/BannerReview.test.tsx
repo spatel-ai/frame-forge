@@ -145,3 +145,24 @@ describe('Review: choose a banner (D-067)', () => {
     expect(approveJob).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('Review: the chosen voice (M5.7)', () => {
+  it('R-89: shows the preset or saved voice name the server returns', async () => {
+    vi.mocked(getJob).mockResolvedValue(job({ voice_kind: 'my_voice', voice_name: 'Shop voice' }))
+    renderAt('/create/job-1')
+    expect(await screen.findByText('Shop voice')).toBeTruthy()
+    expect(screen.getByText('Voice')).toBeTruthy()
+  })
+
+  it('R-91: a spoken script says it is the customer recording', async () => {
+    vi.mocked(getJob).mockResolvedValue(job({ voice_kind: 'spoken', voice_name: null }))
+    renderAt('/create/job-1')
+    expect(await screen.findByText('Your own recording')).toBeTruthy()
+  })
+
+  it('R-89: the default voice shows no voice line', async () => {
+    renderAt('/create/job-1')
+    await screen.findByRole('button', { name: 'Approve and make video' })
+    expect(screen.queryByText('Voice', { selector: 'dt' })).toBeNull()
+  })
+})
