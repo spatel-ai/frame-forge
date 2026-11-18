@@ -295,6 +295,8 @@ class FalProvider:
                     "noise_reduction": True,
                     "need_volume_normalization": True,
                 },
+                # Server-side bound on queue wait, as subscribe_async(client_timeout=...) set it.
+                start_timeout=self._settings.voice_timeout_seconds,
             )
         except FalClientHTTPError as exc:
             if 400 <= exc.status_code < 500:
@@ -341,6 +343,7 @@ class FalProvider:
             # Treated like poll_video: fal's own verdict on a finished request is a failure.
             raise ProviderError(f"Voice cloning failed: {status.error}")
         try:
+            # result_async (handle.get) polls the status once more before fetching the result.
             result = await self._fal.result_async(model, request_id)
         except FalClientHTTPError as exc:
             if 400 <= exc.status_code < 500 and exc.status_code not in UNKNOWN_OUTCOME_4XX:

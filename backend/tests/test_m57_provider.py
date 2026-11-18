@@ -65,8 +65,9 @@ class FakeFal:
         self.uploads.append(path)
         return "https://fal.example/sample.wav"
 
-    async def submit_async(self, model, arguments):
+    async def submit_async(self, model, arguments, start_timeout=None):
         self.calls.append((model, arguments))
+        self.start_timeout = start_timeout
         if self.clone_error:
             raise self.clone_error
         return SimpleNamespace(request_id="req-1")
@@ -117,6 +118,7 @@ def test_fal_clone_sends_the_sheet_arguments_then_one_lock_in_call(settings, tmp
     assert not isinstance(caught.value, ProviderError)
     assert caught.value.provider_voice_id == "fal-voice-1"
     assert fake.uploads == [sample]
+    assert fake.start_timeout == settings.voice_timeout_seconds
     assert fake.calls == [
         (
             "fal-ai/minimax/voice-clone",
