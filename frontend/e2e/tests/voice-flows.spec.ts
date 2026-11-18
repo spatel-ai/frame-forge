@@ -190,6 +190,15 @@ test.describe('voice flows', () => {
     }
     await expect(ready, 'the mock clone should accept the fake-mic recording').toBeVisible()
     await dialog.getByRole('button', { name: 'Done' }).click()
+    // Reopening gives an empty form, not the old "ready" screen.
+    await page.getByRole('button', { name: 'Record a new voice' }).click()
+    const again = page.getByRole('dialog', { name: 'Make a copy of your voice' })
+    await expect(again.getByLabel('Name this voice')).toHaveValue('')
+    await expect(again.getByRole('button', { name: 'Start recording' })).toBeVisible()
+    await expect(again.getByText('Your voice is ready')).toHaveCount(0)
+    await expect(again.getByRole('checkbox')).not.toBeChecked()
+    await again.getByRole('button', { name: 'Cancel' }).click()
+    await expect(again).toHaveCount(0)
     const mine = await listVoices(a)
     expect(mine.voices.map((v) => v.status)).toEqual(['ready'])
     await expect(page.getByLabel('My voice', { exact: true })).toContainText('My test voice')
