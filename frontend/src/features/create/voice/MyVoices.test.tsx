@@ -219,24 +219,112 @@ describe('My voices (T-593)', () => {
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'new' }))
   }, 15000)
 
-  it('R-93 polling failed says the credits were returned and shows the reason', async () => {
+  it('R-93 polling failed shows the server reason and makes no claim about credits', async () => {
     const { user } = renderPicker()
     vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
     vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'failed', failure_reason: 'The recording was too noisy.' }))
     await submitClone(user)
     expect(await screen.findByText('We could not copy your voice')).not.toBeNull()
     expect(screen.getByText(/too noisy/)).not.toBeNull()
-    expect(screen.getByText(/Your 150 credits were returned/)).not.toBeNull()
+    expect(screen.queryByText(/credits were returned/)).toBeNull()
   }, 15000)
 
-  it('R-93 polling needs_review says staff will review and credits are safe', async () => {
+  it('R-93 polling failed without a reason uses neutral text and points to the wallet', async () => {
     const { user } = renderPicker()
     vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
-    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'needs_review' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'failed', failure_reason: null }))
+    await submitClone(user)
+    expect(await screen.findByText(/See your wallet for any credits returned/)).not.toBeNull()
+    expect(screen.queryByText(/were returned\./)).toBeNull()
+  }, 15000)
+
+  it('R-93 polling needs_review shows the server message, not a fixed credits claim', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'needs_review', failure_reason: 'Staff are checking it.' }))
     await submitClone(user)
     expect(await screen.findByText('We are checking this voice')).not.toBeNull()
-    expect(screen.getByText(/Your credits are safe; staff will review it/)).not.toBeNull()
+    expect(screen.getByText('Staff are checking it.')).not.toBeNull()
+    expect(screen.queryByText(/credits are safe/i)).toBeNull()
   }, 15000)
+
+  it('R-93 an unknown outcome (network error) never says nothing was charged and refreshes the voices', async () => {
+    const { NetworkError } = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValue(new NetworkError())
+    await submitClone(user)
+    expect(await screen.findByText(/could not confirm whether your voice copy started/)).not.toBeNull()
+    expect(screen.queryByText(/Nothing was charged/)).toBeNull()
+    expect(vi.mocked(listMyVoices).mock.calls.length).toBeGreaterThan(1)
+  }, 15000)
+
+  it('R-93 a 4xx refusal still says nothing was charged; a 500 does not', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValue(new ApiError(500, 'Server broke.', 'server_error'))
+    await submitClone(user)
+    expect(await screen.findByText(/could not confirm whether your voice copy started/)).not.toBeNull()
+    expect(screen.queryByText(/Nothing was charged/)).toBeNull()
+  }, 15000)
+
+  it('R-93 a 4xx refusal says nothing was charged', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValue(new ApiError(400, 'Bad thing.', 'other_refusal'))
+    await submitClone(user)
+    expect(await screen.findByText(/Bad thing\. Nothing was charged\./)).not.toBeNull()
+  }, 15000)
+
+  it('R-93 polling stops when getMyVoice errors, and a 404 says the voice is gone', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockRejectedValue(new ApiError(404, 'Not found.', 'not_found'))
+    await submitClone(user)
+    expect((await screen.findAllByText('This voice is no longer available.')).length).toBeGreaterThan(0)
+    const calls = vi.mocked(getMyVoice).mock.calls.length
+    await new Promise((r) => setTimeout(r, 2600))
+    expect(vi.mocked(getMyVoice).mock.calls.length).toBe(calls)
+  }, 15000)
+
+  it('R-93 reopening the dialog after success shows an empty form', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'ready' }))
+    await submitClone(user)
+    expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByText('Your voice is ready')).toBeNull())
+    await user.click(await screen.findByRole('button', { name: /Record a new voice/ }))
+    expect((screen.getByLabelText('Name this voice') as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText('Your voice is ready')).toBeNull()
+  }, 15000)
+
+  it('R-93 closing the dialog mid-recording stops the microphone tracks', async () => {
+    const stopTrack = vi.fn()
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream)
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await screen.findByRole('button', { name: 'Stop recording' })
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(stopTrack).toHaveBeenCalled())
+  })
+
+  it('R-93 a pending microphone request that resolves after the dialog closed does not record', async () => {
+    const stopTrack = vi.fn()
+    let resolve!: (s: MediaStream) => void
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockReturnValue(new Promise((r) => (resolve = r)))
+    const started = vi.spyOn(FakeRecorder.prototype, 'start')
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await act(async () => resolve({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream))
+    expect(stopTrack).toHaveBeenCalled()
+    expect(started).not.toHaveBeenCalled()
+  })
 
   it.each([
     ['402 insufficient_credits shows the shortfall and Add credits', new ApiError(402, 'You need 150 credits and have 20.', 'insufficient_credits'), /You need 150 credits and have 20/],

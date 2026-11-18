@@ -33,6 +33,8 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
   // Set before any await so a second press cannot open a second recording.
   const starting = useRef(false)
+  // Bumped by discard/reset/unmount: a getUserMedia that resolves after that must not start recording.
+  const generation = useRef(0)
 
   const release = useCallback(() => {
     if (timer.current) clearInterval(timer.current)
@@ -43,6 +45,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
 
   // Detaches and stops the recorder without producing a result.
   const discard = useCallback(() => {
+    generation.current += 1
     const r = recorder.current
     recorder.current = null
     if (r) {
@@ -76,12 +79,17 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
       return
     }
     starting.current = true
+    const mine = generation.current
     setError(null)
     setBlob(null)
     setSeconds(0)
     setState('requesting')
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (mine !== generation.current) {
+        media.getTracks().forEach((t) => t.stop())
+        return
+      }
       stream.current = media
       const mime = pickMime()
       const rec = new MediaRecorder(media, mime ? { mimeType: mime } : undefined)
@@ -106,6 +114,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
         if (elapsed >= maxSeconds) stop()
       }, 1000)
     } catch (err) {
+      if (mine !== generation.current) return
       release()
       starting.current = false
       setError(describe(err))

@@ -66,7 +66,7 @@ export function VoicePicker({
         : { kind: 'default' }
 
   // Tell the form only when the choice really changes.
-  const key = choice ? `${choice.kind}:${'presetId' in choice ? choice.presetId : 'myVoiceId' in choice ? choice.myVoiceId : ''}:${'recording' in choice ? 'r' : ''}` : 'none'
+  const key = choice ? `${choice.kind}:${'presetId' in choice ? choice.presetId : 'myVoiceId' in choice ? choice.myVoiceId : ''}:${'recording' in choice ? 'r' : ''}:${'consentVersion' in choice ? choice.consentVersion : ''}` : 'none'
   const blobKey = rec.blob
   const onChangeRef = useRef(onChange)
   useEffect(() => {
