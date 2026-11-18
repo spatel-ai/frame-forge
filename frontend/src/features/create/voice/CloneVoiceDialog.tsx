@@ -1,0 +1,317 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ApiError,
+  NetworkError,
+  createMyVoice,
+  getMyVoice,
+  meKey,
+  myVoiceKey,
+  myVoicesKey,
+  type MyVoice,
+} from '../../../api/client'
+import { Banner, Dialog, DialogActions } from '../../../components/feedback'
+import { Button, Checkbox, TextField } from '../../../components/form'
+import { invalidateWallet, useWallet } from '../../../lib/wallet'
+import { formatCredits } from '../credits'
+import { NotEnoughCredits } from '../NotEnoughCredits'
+import { clock } from './clock'
+import type { CloneOptions } from './types'
+import { useRecorder } from './useRecorder'
+import styles from './CloneVoiceDialog.module.css'
+
+const NAME_MAX = 40
+const NETWORK_MESSAGE = 'We could not reach Frameforge. Check your connection and try again. Nothing was charged.'
+const POLL_MS = 2000
+
+type Errors = { name?: string; sample?: string; consent?: string }
+type Failure = { title: string; message: string; credits?: boolean }
+
+/**
+ * Make a copy of the customer's own voice (T-593): name, read the paragraph aloud, consent, then the server
+ * clones it for the price it states. After the 202 the dialog polls the voice every 2 s and shows the outcome.
+ * The price and the balance are shown as the server returned them; nothing is calculated here.
+ */
+export function CloneVoiceDialog({
+  open,
+  onClose,
+  clone,
+  language,
+  onReady,
+}: {
+  open: boolean
+  onClose: () => void
+  clone: CloneOptions
+  language: string
+  /** The new voice is ready: the picker selects it. */
+  onReady: (voiceId: string) => void
+}) {
+  return (
+    <Dialog open={open} onClose={onClose} title="Make a copy of your voice">
+      <CloneForm clone={clone} language={language} onReady={onReady} onClose={onClose} />
+    </Dialog>
+  )
+}
+
+function CloneForm({
+  clone,
+  language,
+  onReady,
+  onClose,
+}: {
+  clone: CloneOptions
+  language: string
+  onReady: (voiceId: string) => void
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const { data: wallet } = useWallet()
+  const rec = useRecorder({ maxSeconds: clone.max_seconds })
+  const text = clone.sample_texts[language] ?? Object.values(clone.sample_texts)[0] ?? ''
+  const [name, setName] = useState('')
+  const [consent, setConsent] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+  const [serverErrors, setServerErrors] = useState<Errors>({})
+  const [failure, setFailure] = useState<Failure | null>(null)
+  const [started, setStarted] = useState<MyVoice | null>(null)
+  const sent = useRef(false)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const consentRef = useRef<HTMLInputElement>(null)
+
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!rec.blob) return
+    const u = URL.createObjectURL(rec.blob)
+    setPlaybackUrl(u)
+    return () => {
+      URL.revokeObjectURL(u)
+      setPlaybackUrl(null)
+    }
+  }, [rec.blob])
+
+  const tooShort = rec.state === 'recorded' && rec.seconds < clone.min_seconds
+  const tooShortMessage = `That recording is under ${clone.min_seconds} seconds. Record again and read the whole paragraph.`
+  const price = formatCredits(clone.price_credits)
+
+  const validate = (): Errors => {
+    const next: Errors = {}
+    const trimmed = name.trim()
+    if (trimmed.length < 1 || trimmed.length > NAME_MAX) next.name = `Give the voice a name of 1 to ${NAME_MAX} characters.`
+    if (!rec.blob) next.sample = 'Record your voice reading the paragraph.'
+    else if (tooShort) next.sample = tooShortMessage
+    if (!consent) next.consent = 'Tick the box to confirm this is your own voice.'
+    return next
+  }
+
+  const create = useMutation({
+    mutationFn: (blob: Blob) => createMyVoice(name.trim(), blob, clone.consent_version),
+    onSettled: () => {
+      sent.current = false
+      void invalidateWallet(queryClient)
+    },
+    onSuccess: (voice) => {
+      setStarted(voice)
+      void queryClient.invalidateQueries({ queryKey: myVoicesKey })
+    },
+    onError: (err) => {
+      if (err instanceof NetworkError) return setFailure({ title: 'We could not reach Frameforge', message: NETWORK_MESSAGE })
+      if (!(err instanceof ApiError))
+        return setFailure({ title: 'Something went wrong', message: 'Something went wrong. Try again. Nothing was charged.' })
+      if (err.status === 402) return setFailure({ title: 'Not enough credits', message: err.message, credits: true })
+      if (err.code === 'email_not_verified') {
+        void queryClient.invalidateQueries({ queryKey: meKey })
+        return setFailure({ title: 'Confirm your email first', message: err.message })
+      }
+      if (err.code === 'voice_limit_reached') {
+        void queryClient.invalidateQueries({ queryKey: myVoicesKey })
+        return setFailure({ title: 'You have the most voices an account can keep', message: err.message })
+      }
+      if (err.code === 'voice_consent_outdated') {
+        void queryClient.refetchQueries({ queryKey: ['config'] })
+        setConsent(false)
+        return setFailure({ title: 'The wording has changed', message: err.message })
+      }
+      if (err.code === 'voice_consent_required') {
+        setServerErrors({ consent: err.fields.consent ?? err.message })
+        return consentRef.current?.focus()
+      }
+      if (err.fields.name || err.fields.sample) {
+        setServerErrors({ name: err.fields.name, sample: err.fields.sample })
+        if (err.fields.name) nameRef.current?.focus()
+        return
+      }
+      if (err.code === 'sample_too_short' || err.code === 'sample_too_long' || err.code.startsWith('recording_')) {
+        return setServerErrors({ sample: err.message })
+      }
+      setFailure({ title: 'We could not start your voice copy', message: `${err.message} Nothing was charged.` })
+    },
+  })
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (sent.current || create.isPending) return
+    setSubmitted(true)
+    const next = validate()
+    if (next.name) return nameRef.current?.focus()
+    if (next.sample) return
+    if (next.consent) return consentRef.current?.focus()
+    if (!rec.blob) return
+    sent.current = true
+    setFailure(null)
+    setServerErrors({})
+    create.mutate(rec.blob)
+  }
+
+  const live: Errors = submitted ? { ...serverErrors, ...validate() } : {}
+  // A server message about a field stays until the customer changes that field's input.
+  const messages: Errors = submitted ? { ...serverErrors, ...live } : {}
+
+  if (started) {
+    return (
+      <Progress
+        initial={started}
+        price={price}
+        onReady={onReady}
+        onClose={onClose}
+        onRetry={() => {
+          setStarted(null)
+          rec.reset()
+        }}
+      />
+    )
+  }
+
+  return (
+    <form className={styles.form} onSubmit={onSubmit} noValidate>
+      <p className={styles.note}>Only record your own voice. Someone else's voice cannot be copied here.</p>
+      <TextField
+        ref={nameRef}
+        label="Name this voice"
+        hint={`1 to ${NAME_MAX} characters.`}
+        value={name}
+        maxLength={NAME_MAX}
+        error={messages.name}
+        onChange={(e) => setName(e.target.value)}
+        autoComplete="off"
+      />
+
+      <section className={styles.section} aria-labelledby="h-clone-read">
+        <h3 id="h-clone-read" className={styles.heading}>Read the text below for at least {clone.min_seconds} seconds</h3>
+        <p className={styles.script}>{text}</p>
+        {rec.state === 'error' && rec.error && <Banner tone="warning" title="We could not record">{rec.error}</Banner>}
+        {(rec.state === 'idle' || rec.state === 'error') && (
+          <Button variant="secondary" onClick={() => void rec.start()}>
+            {rec.state === 'error' ? 'Try again' : 'Start recording'}
+          </Button>
+        )}
+        {rec.state === 'requesting' && <p className={styles.note} role="status">Waiting for your microphone…</p>}
+        {rec.state === 'recording' && (
+          <div className={styles.stack}>
+            <p className={styles.timer} role="timer" aria-label="Recording time">
+              {clock(rec.seconds)} / {clock(clone.max_seconds)}
+            </p>
+            <Button variant="danger" onClick={rec.stop}>Stop recording</Button>
+          </div>
+        )}
+        {rec.state === 'recorded' && (
+          <div className={styles.stack}>
+            <p className={styles.note}>Your recording, {rec.seconds} seconds.</p>
+            {playbackUrl && <audio className={styles.audio} controls src={playbackUrl} aria-label="Your recording" />}
+            <Button variant="secondary" onClick={rec.reset}>Record again</Button>
+          </div>
+        )}
+        {tooShort && <p className={styles.error} role="alert">{tooShortMessage}</p>}
+        {messages.sample && !tooShort && <p className={styles.error} role="alert">{messages.sample}</p>}
+      </section>
+
+      <Checkbox
+        ref={consentRef}
+        label={clone.consent_text}
+        hint="Required. We keep a record of this agreement with your voice."
+        checked={consent}
+        error={messages.consent}
+        onChange={(e) => setConsent(e.target.checked)}
+      />
+
+      <p className={styles.price}>Making a copy of your voice costs {price} credits.</p>
+      {wallet && <p className={styles.note}>Your balance: {formatCredits(wallet.available_credits)} credits.</p>}
+
+      {failure &&
+        (failure.credits ? (
+          <NotEnoughCredits>{failure.message}</NotEnoughCredits>
+        ) : (
+          <Banner tone="danger" title={failure.title}>{failure.message}</Banner>
+        ))}
+
+      <DialogActions>
+        <Button type="submit" busy={create.isPending} busyLabel="Starting…">
+          {`Make this voice for ${price} credits`}
+        </Button>
+        <Button variant="quiet" onClick={onClose}>Cancel</Button>
+      </DialogActions>
+    </form>
+  )
+}
+
+function Progress({
+  initial,
+  price,
+  onReady,
+  onClose,
+  onRetry,
+}: {
+  initial: MyVoice
+  price: string
+  onReady: (voiceId: string) => void
+  onClose: () => void
+  onRetry: () => void
+}) {
+  const queryClient = useQueryClient()
+  const { data } = useQuery({
+    queryKey: myVoiceKey(initial.id),
+    queryFn: () => getMyVoice(initial.id),
+    placeholderData: initial,
+    refetchInterval: (q) => (q.state.data && q.state.data.status !== 'cloning' ? false : POLL_MS),
+  })
+  const voice = data ?? initial
+  const done = useRef(false)
+  useEffect(() => {
+    if (voice.status === 'cloning' || done.current) return
+    done.current = true
+    void invalidateWallet(queryClient)
+    void queryClient.invalidateQueries({ queryKey: myVoicesKey })
+    if (voice.status === 'ready') onReady(voice.id)
+  }, [voice.status, voice.id, queryClient, onReady])
+
+  return (
+    <div className={styles.form}>
+      {voice.status === 'cloning' && (
+        <>
+          <p className={styles.heading} role="status">Making "{voice.name}"</p>
+          <p className={styles.note}>This can take a minute. You can leave this page.</p>
+        </>
+      )}
+      {voice.status === 'ready' && (
+        <Banner tone="success" title="Your voice is ready">
+          "{voice.name}" is now chosen for your video.
+        </Banner>
+      )}
+      {voice.status === 'failed' && (
+        <Banner tone="danger" title="We could not copy your voice">
+          {voice.failure_reason ? `${voice.failure_reason} ` : ''}Your {price} credits were returned. Record again in a quiet place.
+        </Banner>
+      )}
+      {voice.status === 'needs_review' && (
+        <Banner tone="info" title="We are checking this voice">
+          Your credits are safe; staff will review it. You do not need to do anything.
+        </Banner>
+      )}
+      <DialogActions>
+        {voice.status === 'failed' && <Button onClick={onRetry}>Record again</Button>}
+        <Button variant={voice.status === 'failed' ? 'quiet' : 'primary'} onClick={onClose}>
+          {voice.status === 'cloning' ? 'Close' : 'Done'}
+        </Button>
+      </DialogActions>
+    </div>
+  )
+}

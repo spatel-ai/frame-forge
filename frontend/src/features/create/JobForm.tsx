@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, createJob, getScript, meKey, NetworkError, scriptKey, scriptsKey } from '../../api/client'
+import { ApiError, createJob, getScript, meKey, myVoicesKey, NetworkError, scriptKey, scriptsKey } from '../../api/client'
 import type { Config, Job, SavedScript, User } from '../../api/client'
 import { Banner } from '../../components/feedback'
 import { Button, countChars, FileDropZone, Select, SelectableCard, SelectableCardGroup, TextArea } from '../../components/form'
@@ -216,6 +216,12 @@ export function JobForm({
           }
           if (err instanceof ApiError && (err.code === 'voice_consent_outdated' || err.code === 'voice_consent_required')) {
             if (err.code === 'voice_consent_outdated') void queryClient.refetchQueries({ queryKey: ['config'] })
+            setVoiceError(err.message)
+            return
+          }
+          if (err instanceof ApiError && err.code === 'voice_not_found') {
+            // The chosen voice was deleted meanwhile: refresh the list so the picker drops it.
+            void queryClient.invalidateQueries({ queryKey: myVoicesKey })
             setVoiceError(err.message)
             return
           }

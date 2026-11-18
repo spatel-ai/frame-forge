@@ -1,0 +1,293 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ApiError,
+  createMyVoice,
+  deleteMyVoice,
+  getMyVoice,
+  getWallet,
+  listMyVoices,
+  type MyVoice,
+  type MyVoices,
+} from '../../../api/client'
+import type { VoiceChoice, VoiceOptions } from './types'
+import { VoicePicker } from './VoicePicker'
+
+vi.mock('../../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/client')>()),
+  listMyVoices: vi.fn(),
+  createMyVoice: vi.fn(),
+  getMyVoice: vi.fn(),
+  deleteMyVoice: vi.fn(),
+  getWallet: vi.fn(),
+}))
+
+const clone = {
+  consent_text: 'This is my own voice and I agree.',
+  consent_version: 'cv1',
+  languages: ['English', 'Hindi'],
+  max_seconds: 30,
+  max_voices: 5,
+  min_seconds: 2,
+  price_credits: 150,
+  sample_texts: { English: 'Welcome to our store.' },
+}
+const options: VoiceOptions = {
+  presets: [],
+  sample_texts: {},
+  spoken: { languages: [], consent_text: 'x', consent_version: 'v1', max_seconds: 3 },
+  clone,
+}
+
+const voice = (over: Partial<MyVoice>): MyVoice => ({
+  id: 'v1',
+  name: 'Shop voice',
+  status: 'ready',
+  languages: ['English', 'Hindi'],
+  failure_reason: null,
+  created_at: '2026-11-18T00:00:00Z',
+  ...over,
+})
+const list = (voices: MyVoice[], used = voices.length): MyVoices => ({ voices, max_voices: 5, used })
+
+class FakeRecorder {
+  static isTypeSupported = (m: string) => m === 'audio/webm'
+  state = 'inactive'
+  mimeType = 'audio/webm'
+  ondataavailable: ((e: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  start() {
+    this.state = 'recording'
+  }
+  stop() {
+    this.state = 'inactive'
+    this.ondataavailable?.({ data: new Blob(['abc'], { type: 'audio/webm' }) })
+    this.onstop?.()
+  }
+}
+const play = vi.fn().mockResolvedValue(undefined)
+
+function renderPicker(opts: VoiceOptions = options, language = 'English', onChoice: (c: VoiceChoice | null) => void = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <VoicePicker options={opts} language={language} script="My script" onChange={onChoice} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { client, onChoice, user: userEvent.setup() }
+}
+
+const chooseMine = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('radio', { name: /My voices/ }))
+
+/** Records for `seconds` of fake time, then stops. */
+async function record(user: ReturnType<typeof userEvent.setup>, seconds: number) {
+  await user.click(screen.getByRole('button', { name: 'Start recording' }))
+  await screen.findByRole('timer')
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, seconds * 1000 + 100))
+  })
+  if (screen.queryByRole('button', { name: 'Stop recording' })) await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+  await screen.findByRole('button', { name: 'Record again' })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('MediaRecorder', FakeRecorder)
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+  })
+  vi.stubGlobal('Audio', class { play = play; pause = vi.fn(); onended = null })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, blob: async () => new Blob(['wav']) }))
+  vi.mocked(getWallet).mockResolvedValue({ available_credits: 500, reserved_credits: 0, balance_credits: 500 })
+  vi.mocked(listMyVoices).mockResolvedValue(list([voice({})]))
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe('My voices (T-593)', () => {
+  it('R-93 hidden when clone is null', () => {
+    renderPicker({ ...options, clone: null })
+    expect(screen.queryByRole('radio', { name: /My voices/ })).toBeNull()
+    expect(listMyVoices).not.toHaveBeenCalled()
+  })
+
+  it('R-93 shown only for clone languages', () => {
+    renderPicker({ ...options, clone: { ...clone, languages: ['English'] } }, 'Hindi')
+    expect(screen.queryByRole('radio', { name: /My voices/ })).toBeNull()
+  })
+
+  it('R-93 the option is shown for a clone language and a ready voice is chosen', async () => {
+    const { user, onChoice } = renderPicker()
+    await chooseMine(user)
+    expect(await screen.findByRole('option', { name: 'Shop voice' })).not.toBeNull()
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v1' }))
+    await user.click(screen.getAllByRole('button', { name: 'Play the Shop voice preview' })[0])
+    await waitFor(() => expect(play).toHaveBeenCalled())
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/my-voices/v1/preview')
+  })
+
+  it('R-93 the list renders each status and only ready voices can be chosen', async () => {
+    vi.mocked(listMyVoices).mockResolvedValue(
+      list([
+        voice({ id: 'a', name: 'Ready one' }),
+        voice({ id: 'b', name: 'Busy one', status: 'cloning' }),
+        voice({ id: 'c', name: 'Broken one', status: 'failed', failure_reason: 'Too noisy.' }),
+        voice({ id: 'd', name: 'Review one', status: 'needs_review' }),
+      ]),
+    )
+    const { user } = renderPicker()
+    await chooseMine(user)
+    const items = await screen.findAllByRole('listitem')
+    expect(items).toHaveLength(4)
+    expect(within(items[0]).getByText('Ready')).not.toBeNull()
+    expect(within(items[1]).getByText('Being made')).not.toBeNull()
+    expect(within(items[2]).getByText('Could not be made')).not.toBeNull()
+    expect(within(items[3]).getByText('Being checked')).not.toBeNull()
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+  })
+
+  it('R-93 empty state with the record action when no voice is ready', async () => {
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    expect(await screen.findByText('Make a copy of your voice')).not.toBeNull()
+    expect((screen.getByRole('button', { name: 'Record a new voice' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('R-93 the record button is disabled at the cap, using max_voices from the server', async () => {
+    vi.mocked(listMyVoices).mockResolvedValue(list([voice({})], 5))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    const btn = (await screen.findByRole('button', { name: 'Record a new voice' })) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+    expect(screen.getByText(/the most an account can keep/)).not.toBeNull()
+  })
+
+  it('R-93 the dialog blocks submit without a name, a long enough sample and consent', async () => {
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    expect(screen.getByText('Making a copy of your voice costs 150 credits.')).not.toBeNull()
+    expect(await screen.findByText('Your balance: 500 credits.')).not.toBeNull()
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+    const submit = screen.getByRole('button', { name: /Make this voice for 150 credits/ })
+    await user.click(submit)
+    expect(createMyVoice).not.toHaveBeenCalled()
+    expect(screen.getByText(/Give the voice a name/)).not.toBeNull()
+    expect(screen.getByText(/Record your voice reading the paragraph/)).not.toBeNull()
+    expect(screen.getByText(/Tick the box to confirm/)).not.toBeNull()
+    // Too short: stopped at once, under min_seconds.
+    await user.type(screen.getByLabelText('Name this voice'), 'Mine')
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(await screen.findByRole('button', { name: 'Stop recording' }))
+    expect((await screen.findAllByText(/under 2 seconds/)).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(submit)
+    expect(createMyVoice).not.toHaveBeenCalled()
+  })
+
+  async function submitClone(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.type(screen.getByLabelText('Name this voice'), 'Mine')
+    await record(user, 2)
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+  }
+
+  it('R-93 polling ready selects the voice and refreshes the wallet and the list', async () => {
+    const { user, onChoice } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValueOnce(voice({ id: 'new', name: 'Mine', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'ready' }))
+    await submitClone(user)
+    expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1')
+    expect(await screen.findByText(/This can take a minute/)).not.toBeNull()
+    expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
+    expect(getMyVoice).toHaveBeenCalledWith('new')
+    expect(vi.mocked(getWallet).mock.calls.length).toBeGreaterThan(1)
+    vi.mocked(listMyVoices).mockResolvedValue(list([voice({ id: 'new', name: 'Mine' })]))
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'new' }))
+  }, 15000)
+
+  it('R-93 polling failed says the credits were returned and shows the reason', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'failed', failure_reason: 'The recording was too noisy.' }))
+    await submitClone(user)
+    expect(await screen.findByText('We could not copy your voice')).not.toBeNull()
+    expect(screen.getByText(/too noisy/)).not.toBeNull()
+    expect(screen.getByText(/Your 150 credits were returned/)).not.toBeNull()
+  }, 15000)
+
+  it('R-93 polling needs_review says staff will review and credits are safe', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockResolvedValue(voice({ id: 'new', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', status: 'needs_review' }))
+    await submitClone(user)
+    expect(await screen.findByText('We are checking this voice')).not.toBeNull()
+    expect(screen.getByText(/Your credits are safe; staff will review it/)).not.toBeNull()
+  }, 15000)
+
+  it.each([
+    ['402 insufficient_credits shows the shortfall and Add credits', new ApiError(402, 'You need 150 credits and have 20.', 'insufficient_credits'), /You need 150 credits and have 20/],
+    ['403 email_not_verified', new ApiError(403, 'Confirm your email first.', 'email_not_verified'), /Confirm your email first\./],
+    ['422 voice_limit_reached', new ApiError(422, 'You already have 5 voices.', 'voice_limit_reached'), /You already have 5 voices/],
+  ])('R-93 %s', async (_t, err, text) => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValue(err)
+    await submitClone(user)
+    expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
+    if (err.status === 402) expect(screen.getByRole('link')).not.toBeNull()
+  }, 15000)
+
+  it('R-93 delete asks first, then calls DELETE and refreshes the list', async () => {
+    const { user } = renderPicker()
+    await chooseMine(user)
+    vi.mocked(deleteMyVoice).mockResolvedValue(undefined)
+    await user.click(await screen.findByRole('button', { name: 'Delete Shop voice' }))
+    expect(screen.getByText(/Deleting removes your copy here. Our voice provider may keep its copy/)).not.toBeNull()
+    expect(deleteMyVoice).not.toHaveBeenCalled()
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    await waitFor(() => expect(vi.mocked(deleteMyVoice).mock.calls[0][0]).toBe('v1'))
+    await waitFor(() => expect(vi.mocked(listMyVoices).mock.calls.length).toBeGreaterThan(1))
+  })
+})
+
+describe('My voices requests (T-593)', () => {
+  it('R-93 createMyVoice sends the right FormData', async () => {
+    const real = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
+    const f = vi.fn().mockResolvedValue({ ok: true, status: 202, json: async () => ({}) })
+    vi.stubGlobal('fetch', f)
+    await real.createMyVoice('Mine', new Blob(['a'], { type: 'audio/webm' }), 'cv1')
+    const [url, init] = f.mock.calls[0]
+    expect(url).toBe('/api/v1/my-voices')
+    expect(init.method).toBe('POST')
+    const body = init.body as FormData
+    expect(body.get('name')).toBe('Mine')
+    expect(body.get('voice_consent')).toBe('true')
+    expect(body.get('voice_consent_version')).toBe('cv1')
+    expect((body.get('sample') as File).name).toBe('sample.webm')
+  })
+
+  it('R-93 createJob sends voice_kind=my_voice and my_voice_id for a chosen voice', async () => {
+    const real = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
+    const f = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
+    vi.stubGlobal('fetch', f)
+    await real.createJob(new File(['x'], 'a.jpg'), 'Hello', 'English', undefined, { consent: true, version: 'c' }, { kind: 'my_voice', myVoiceId: 'v1' })
+    const body = f.mock.calls[0][1].body as FormData
+    expect(body.get('voice_kind')).toBe('my_voice')
+    expect(body.get('my_voice_id')).toBe('v1')
+    expect(body.get('voice_recording')).toBeNull()
+  })
+})
