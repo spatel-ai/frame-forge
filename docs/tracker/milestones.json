@@ -80,8 +80,16 @@
     "status": "Planned"
   },
   {
-    "id": "M6",
+    "id": "M5.7",
     "order": 10,
+    "milestone": "Voice integration and cloning",
+    "outcome": "Create offers preset voices with samples, the Punjabi spoken script, and \"My voices\" (cloning, up to 5); tested on mock data; frontend preview on Vercel",
+    "depends_on": "M5.6 (T-582), owner request of 2026-11-18 (D-078, D-079)",
+    "status": "Planned"
+  },
+  {
+    "id": "M6",
+    "order": 11,
     "milestone": "Admin and operations",
     "outcome": "Staff can see, correct and reconcile money, and manage templates",
     "depends_on": "M5, Q-05, Q-09",
@@ -89,7 +97,7 @@
   },
   {
     "id": "M7",
-    "order": 11,
+    "order": 12,
     "milestone": "Hardening and launch",
     "outcome": "Deployed, secured, verified live with real money",
     "depends_on": "M6, Q-03, Q-07, Q-12, Q-13, Q-18",

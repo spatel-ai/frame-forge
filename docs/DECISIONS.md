@@ -1251,3 +1251,35 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** One more dev dependency and about 7 minutes per full run; emulated engines are not real devices.
 
 **Validation:** The suite's mock-mode guard was shown to abort on a non-mock backend; the full matrix reports per-check fault counts.
+
+---
+
+## D-078 — Frontend integration of voice choice starts
+
+**Status:** Confirmed (owner, 2026-11-18) · 2026-11-18 · Area: frontend
+
+**Choice:** The voice choice built in M5.6 (preset voices with sample playback, and the Punjabi spoken script) is added to the Create screen, together with voice cloning (D-079), as milestone M5.7 on the `voice-integration` branch. The `responsive` rebuild is already merged into `development`, so `frontend/` is open again and the generated API types are regenerated.
+
+**Alternatives:** Keeping the frontend frozen until a later milestone.
+
+**Why:** The owner asked for the voice choice to be built on the frontend and the backend, end to end.
+
+**Trade-off:** The live backend at `api.sptel.in` has to be deployed with the voice routes before the new frontend goes to production. The frontend hides the voice picker when `/config` has no `voice_options`, so an old backend keeps today's default voice.
+
+**Validation:** Vitest and Playwright on the mock stack (D-076, D-077); a Vercel preview build check.
+
+---
+
+## D-079 — Voice cloning ("My voices") is brought forward: up to 5 voices per account
+
+**Status:** Confirmed (owner, 2026-11-18; reverses D-075) · 2026-11-18 · Area: backend
+
+**Choice:** Cloning is built now in M5.7 on the mock provider. A customer records a sample of their own voice (at least 10 seconds) in the browser; `fal-ai/minimax/voice-clone` makes a voice, and one short speech call follows at once so the provider keeps it. Up to 5 voices per account; 150 credits once per voice, then 10 credits per video's voice; 150 returned on a clear failure, kept until staff review when the outcome is unclear; never retried automatically. Clone languages are English and Hindi (MiniMax `language_boost` has no Punjabi). Q-23 is accepted: deleting a voice deletes our copy only.
+
+**Alternatives:** Keeping the deferral (D-075); a cap of 3 voices.
+
+**Why:** Owner request, 2026-11-18.
+
+**Trade-off:** How a `custom_voice_id` is passed to the speech model is still not shown on any fal.ai page (`voice_setting.voice_id` is the likely field). Until a live test passes, cloning is MOCK-VERIFIED only and may fail live.
+
+**Validation:** Mock tests of the cap, consent, ownership, charges and refunds. One owner-approved live test (about $1.60: one clone, one English and one Hindi speech call) before launch (D-076). Not verified — requires documentation review, execution, or live integration testing.

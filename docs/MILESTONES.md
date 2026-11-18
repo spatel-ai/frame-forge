@@ -48,6 +48,7 @@ simpler way exists, change the plan before building.
 | M5 | Product completeness | Scripts, banners, history, consent: a product a customer can use unaided | M4, Q-11, Q-15, Q-17 |
 | M5.5 | First customer release (R1) | One stable real flow, deployed: sign up with a Gmail-sent link, buy credits, script, real 10–12 s voice and video, play from the fal.ai link, history, video-ready email | M5 Create flow (T-502, T-505, T-513), M3.5 before go-live (T-558), owner inputs |
 | M5.6 | Voice choice | The backend lets a customer choose a gender and a preset voice, play a sample, or record a spoken script; designs for every device, including cloning | M5.5 job code (T-553), owner answers of 2026-11-17 |
+| M5.7 | Voice integration and cloning | Create offers preset voices with samples, the Punjabi spoken script, and "My voices" (cloning, up to 5); tested on mock data; frontend preview on Vercel | M5.6 (T-582), owner request of 2026-11-18 (D-078, D-079) |
 | M6 | Admin and operations | Staff can see, correct and reconcile money, and manage templates | M5, Q-05, Q-09 |
 | M7 | Hardening and launch | Deployed, secured, verified live with real money | M6, Q-03, Q-07, Q-12, Q-13, Q-18 |
 
@@ -313,6 +314,32 @@ requests behave as before; the designs are on the canvas for desktop, tablet and
 | T-581 | DOC | Haiku | Acceptance | R-89 | Describe the voice choice in HLD.md from the merged code | Matches the code; no new claims |
 | T-582 | BE | Fable | Correctness | R-89, R-95 | Final review of the merged milestone; Gate B and D report | Mock checks pass; report lists what stays unverified |
 
+## M5.7 — Voice integration and cloning
+
+Plan: the M5.6 plan's "Release B interface sheet" ([M5.6-PLAN.md](M5.6-PLAN.md)). Owner request of
+2026-11-18: build the voice choice on the frontend and the backend, bring cloning forward with up
+to 5 voices (D-078, D-079), test on mock data only, and deploy the frontend to Vercel. Branch
+`voice-integration`; Opus merges and reviews; merging into `development` needs the owner's yes.
+
+**Testing:** mock provider only (D-076). **Gate C:** none run by engineering; one live clone test
+(about $1.60) waits for the owner's approval.
+
+**Exit evidence:** in mock mode a customer picks a preset voice, plays its sample, makes a video
+with it; records a Punjabi script; clones a voice, then makes a video with it; the cap of 5, a
+failed clone's refund and missing credits are handled; Vitest, pytest and Playwright pass.
+
+| ID | Area | Owner | Need | Traces to | Task | Accepted when |
+| --- | --- | --- | --- | --- | --- | --- |
+| T-589 | DOC | Opus | Correctness | R-89, R-93 | Decisions D-078 and D-079, M5.7 tasks, the Release B interface sheet, regenerated API types | Every shared name is written down; the tracker cross-check passes |
+| T-590 | FE | Sonnet | Acceptance | R-89, R-90, R-91, R-92 | Create: gender and voice dropdowns, Play sample, the Punjabi spoken script with mic recording and voice consent | Picker hidden without `voice_options`; the chosen voice reaches `POST /jobs`; Vitest passes |
+| T-591 | BE | Opus | Correctness | R-93, R-94 | Cloning backend: `my-voices` routes, table, charge and refund, lock-in call, restart recovery, staff command, `my_voice` jobs | `./check.sh` passes; cap, consent, ownership, refund and restart tests |
+| T-592 | FE | Haiku | Acceptance | R-89, R-91 | Playwright helpers with a fake microphone | A test can record N seconds in Chromium without a real device |
+| T-593 | FE | Sonnet | Acceptance | R-93 | Create: "My voices" group, record-to-clone dialog, voice list with delete | Matches the boards; cap and failures shown plainly; Vitest passes |
+| T-594 | DOC | Haiku | Acceptance | R-93 | HLD, tracker, My-Voices board and DEPLOY.md from the merged code | Matches the code; no new claims |
+| T-595 | FE | Sonnet | Acceptance | R-89, R-93 | End-to-end voice flows in Playwright on the mock stack, phone, tablet and desktop | Every flow in the exit evidence passes |
+| T-596 | BE | Opus | Correctness | R-89, R-93, R-95 | Final review of the merged milestone; Gate B and D report | Mock checks pass; report lists what stays unverified |
+| T-597 | OPS | Opus | Acceptance | R-89 | Vercel preview deploy of the frontend | Build passes; pages load; no Create run on the preview |
+
 ## M6 — Admin and operations
 
 **Gate A needs:** Q-05, Q-09 answered. **Gate C:** none.
@@ -382,6 +409,10 @@ parallel once the tasks they start after are done. Two tasks in the same lane ne
 | BE-Media | `backend/app/media/` | ffmpeg joining and recording intake; depends on nothing else |
 | BE-Provider | `backend/app/providers.py` | Money-critical; one owner at a time |
 | BE-Presets | `backend/app/voice_presets/` | Preset voice samples (M5.6) |
+| BE-Voices | `backend/app/my_voices/` | Cloned voices (M5.7) |
+| FE-Voice | `frontend/src/features/create/voice/` | Voice picker, recorder, cloning dialog (M5.7) |
+| FE-VoiceE2E | `frontend/e2e/voice*` | Voice browser tests (M5.7) |
+| Ops-Vercel | `frontend/vercel.json` | Frontend preview deploy (M5.7) |
 | BE-Admin | `backend/app/admin/` | |
 | FE-Shell | `frontend/src/routes.tsx`, `frontend/src/api/`, `frontend/src/styles/`, `frontend/package.json`, `frontend/index.html`, `frontend/vite.config.ts`, the Playwright config and `frontend/e2e/` | The frontend integrator |
 | FE-Frame | `frontend/src/components/AppShell.*`, `frontend/src/components/shell/`, `frontend/src/components/NotFound.*` | The frame around every logged-in screen (from M3.5) |
@@ -549,6 +580,15 @@ its lane free, can start.
 | T-580 | BE-Jobs | T-577, T-576 |
 | T-581 | Docs | T-579, T-580 |
 | T-582 | Review | T-581 |
+| T-589 | Docs | T-582 |
+| T-590 | FE-Voice | T-589 |
+| T-591 | BE-Voices | T-589 |
+| T-592 | FE-VoiceE2E | T-589 |
+| T-593 | FE-Voice | T-590, T-591 |
+| T-594 | Docs | T-591, T-593 |
+| T-595 | FE-VoiceE2E | T-592, T-593 |
+| T-596 | Review | T-594, T-595 |
+| T-597 | Ops-Vercel | T-596 |
 | T-600 | Contract | T-500, T-571 |
 | T-601 | BE-Admin | T-202, T-600 |
 | T-602 | BE-Admin | T-601, T-302 |

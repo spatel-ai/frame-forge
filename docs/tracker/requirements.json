@@ -633,10 +633,10 @@
   },
   {
     "id": "R-93",
-    "class": "Deferred",
+    "class": "Confirmed",
     "area": "Create",
-    "requirement": "A customer can clone their own voice and save up to 3 voices: 150 credits once per voice, then 10 credits per video; 150 returned on a clear failure, kept until staff review when the outcome is unclear.",
-    "source": "Owner request, 2026-11-17 (D-075)",
+    "requirement": "A customer can clone their own voice and save up to 5 voices: 150 credits once per voice, then 10 credits per video; 150 returned on a clear failure, kept until staff review when the outcome is unclear.",
+    "source": "Owner request, 2026-11-17 (D-075); cap 5 and brought forward, 2026-11-18 (D-079)",
     "discovery_item": ""
   },
   {

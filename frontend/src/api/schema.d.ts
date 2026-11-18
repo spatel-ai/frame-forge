@@ -507,6 +507,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/voice-presets/{preset_id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A preset voice's stored sample clip; never calls the provider */
+        get: operations["get_sample_api_v1_voice_presets__preset_id__sample_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voices": {
         parameters: {
             query?: never;
@@ -646,8 +663,18 @@ export interface components {
             script_id?: string | null;
             /** Start Template Id */
             start_template_id?: string | null;
+            /** Voice Consent */
+            voice_consent?: boolean | null;
+            /** Voice Consent Version */
+            voice_consent_version?: string | null;
             /** Voice From Job Id */
             voice_from_job_id?: string | null;
+            /** Voice Kind */
+            voice_kind?: string | null;
+            /** Voice Preset Id */
+            voice_preset_id?: string | null;
+            /** Voice Recording */
+            voice_recording?: string | null;
         };
         /** ChangePasswordIn */
         ChangePasswordIn: {
@@ -698,6 +725,7 @@ export interface components {
             razorpay_key_id: string | null;
             /** Support Email */
             support_email: string | null;
+            voice_options?: components["schemas"]["VoiceOptionsOut"] | null;
             /** Voice Price Credits */
             voice_price_credits: number;
         };
@@ -776,6 +804,10 @@ export interface components {
             voice_credits: number;
             /** Voice From Job Id */
             voice_from_job_id: string | null;
+            /** Voice Kind */
+            voice_kind?: string | null;
+            /** Voice Preset Id */
+            voice_preset_id?: string | null;
             /** Voice Reusable */
             voice_reusable: boolean;
         };
@@ -1007,6 +1039,20 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * SpokenVoiceOut
+         * @description The customer's own recorded voice (Punjabi first).
+         */
+        SpokenVoiceOut: {
+            /** Consent Text */
+            consent_text: string;
+            /** Consent Version */
+            consent_version: string;
+            /** Languages */
+            languages: string[];
+            /** Max Seconds */
+            max_seconds: number;
+        };
         /** TemplateOut */
         TemplateOut: {
             /** Duration Ms */
@@ -1095,6 +1141,32 @@ export interface components {
              */
             status: "created" | "paid" | "failed";
             wallet: components["schemas"]["WalletOut"];
+        };
+        /** VoiceOptionsOut */
+        VoiceOptionsOut: {
+            /** Presets */
+            presets: components["schemas"]["VoicePresetOut"][];
+            /** Sample Texts */
+            sample_texts: {
+                [key: string]: string;
+            };
+            spoken: components["schemas"]["SpokenVoiceOut"];
+        };
+        /** VoicePresetOut */
+        VoicePresetOut: {
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "female" | "male";
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** Name */
+            name: string;
+            /** Sample Languages */
+            sample_languages: string[];
         };
         /** WalletOut */
         WalletOut: {
@@ -1836,6 +1908,15 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2598,6 +2679,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_sample_api_v1_voice_presets__preset_id__sample_get: {
+        parameters: {
+            query: {
+                language: string;
+            };
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored sample clip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": unknown;
+                };
             };
             /** @description Unauthorized */
             401: {

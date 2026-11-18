@@ -247,8 +247,8 @@
     "escalation": "Privacy and consent",
     "handling": "Needs your answer",
     "blocks": "Voice cloning (R-93)",
-    "status": "Open",
-    "answer": ""
+    "status": "Answered",
+    "answer": "Accepted (owner, 2026-11-18): deleting a voice deletes our copy only; the customer is told so. D-079."
   },
   {
     "id": "Q-24",
@@ -258,7 +258,7 @@
     "escalation": "Cost",
     "handling": "Default applies unless you object",
     "blocks": "Voice cloning (R-93)",
-    "status": "Open",
-    "answer": ""
+    "status": "Answered",
+    "answer": "Up to 5 voices per account, 150 credits each (owner, 2026-11-18). D-079."
   }
 ]

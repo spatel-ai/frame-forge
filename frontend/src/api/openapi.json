@@ -166,6 +166,28 @@
             ],
             "title": "Start Template Id"
           },
+          "voice_consent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent"
+          },
+          "voice_consent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent Version"
+          },
           "voice_from_job_id": {
             "anyOf": [
               {
@@ -176,6 +198,40 @@
               }
             ],
             "title": "Voice From Job Id"
+          },
+          "voice_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Kind"
+          },
+          "voice_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Preset Id"
+          },
+          "voice_recording": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Recording"
           }
         },
         "required": [
@@ -303,6 +359,16 @@
               }
             ],
             "title": "Support Email"
+          },
+          "voice_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceOptionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "voice_price_credits": {
             "title": "Voice Price Credits",
@@ -594,6 +660,28 @@
               }
             ],
             "title": "Voice From Job Id"
+          },
+          "voice_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Kind"
+          },
+          "voice_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Preset Id"
           },
           "voice_reusable": {
             "title": "Voice Reusable",
@@ -1197,6 +1285,38 @@
         "title": "SignupIn",
         "type": "object"
       },
+      "SpokenVoiceOut": {
+        "description": "The customer's own recorded voice (Punjabi first).",
+        "properties": {
+          "consent_text": {
+            "title": "Consent Text",
+            "type": "string"
+          },
+          "consent_version": {
+            "title": "Consent Version",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "max_seconds": {
+            "title": "Max Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "languages",
+          "consent_text",
+          "consent_version",
+          "max_seconds"
+        ],
+        "title": "SpokenVoiceOut",
+        "type": "object"
+      },
       "TemplateOut": {
         "properties": {
           "duration_ms": {
@@ -1417,6 +1537,77 @@
           "wallet"
         ],
         "title": "VerifyOut",
+        "type": "object"
+      },
+      "VoiceOptionsOut": {
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/VoicePresetOut"
+            },
+            "title": "Presets",
+            "type": "array"
+          },
+          "sample_texts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sample Texts",
+            "type": "object"
+          },
+          "spoken": {
+            "$ref": "#/components/schemas/SpokenVoiceOut"
+          }
+        },
+        "required": [
+          "presets",
+          "sample_texts",
+          "spoken"
+        ],
+        "title": "VoiceOptionsOut",
+        "type": "object"
+      },
+      "VoicePresetOut": {
+        "properties": {
+          "gender": {
+            "enum": [
+              "female",
+              "male"
+            ],
+            "title": "Gender",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "gender",
+          "languages",
+          "sample_languages"
+        ],
+        "title": "VoicePresetOut",
         "type": "object"
       },
       "WalletOut": {
@@ -2302,6 +2493,16 @@
               }
             },
             "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "summary": "Create Job"
@@ -3284,6 +3485,73 @@
         "summary": "A template's preview clip (video/mp4)",
         "tags": [
           "templates"
+        ]
+      }
+    },
+    "/api/v1/voice-presets/{preset_id}/sample": {
+      "get": {
+        "operationId": "get_sample_api_v1_voice_presets__preset_id__sample_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "title": "Language",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/wav": {}
+            },
+            "description": "The stored sample clip."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "A preset voice's stored sample clip; never calls the provider",
+        "tags": [
+          "voice-presets"
         ]
       }
     },
