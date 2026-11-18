@@ -167,7 +167,8 @@ def test_default_flow_is_unchanged(funded):
         ({"voice_preset_id": "kore"}, 422, "validation_error", "voice_kind"),
         ({"voice_consent": "true"}, 422, "validation_error", "voice_kind"),
         ({"voice_consent_version": VERSION}, 422, "validation_error", "voice_kind"),
-        ({"voice_kind": "my_voice"}, 501, "not_implemented", None),
+        # M5.7 (T-591): built; without my_voice_id it is refused.
+        ({"voice_kind": "my_voice"}, 422, "validation_error", "my_voice_id"),
         ({"voice_kind": "preset"}, 422, "voice_not_available", "voice_preset_id"),
         (
             {"voice_kind": "preset", "voice_preset_id": "nobody"},

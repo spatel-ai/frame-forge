@@ -229,6 +229,44 @@ class Settings:
     # The longest recording is the existing `max_audio_seconds`.
     min_recording_seconds: float = 2.0
 
+    # M5.7 voice cloning, "My voices" (T-591; D-079; docs/M5.6-PLAN.md "Release B interface
+    # sheet"). Voice consent reuses `voice_consent_text` and `voice_consent_version` (D-073).
+    # False: `voice_options.clone` is null and the /my-voices routes answer 404.
+    cloning_enabled: bool = True
+    # Voices not deleted, in any status except `failed`.
+    max_cloned_voices: int = 5
+    clone_price_credits: int = 150
+    # MiniMax `language_boost` has no Punjabi (D-079).
+    clone_languages: tuple[str, ...] = ("English", "Hindi")
+    min_clone_seconds: float = 10.0
+    max_clone_seconds: float = 60.0
+    clone_model: str = "fal-ai/minimax/voice-clone"
+    # The paragraph (about 20 seconds) the customer reads aloud as the sample (owner may reword).
+    clone_sample_texts: dict[str, str] = field(
+        default_factory=lambda: {
+            "English": (
+                "Hello! I am recording this short sample so that my videos can speak in my own "
+                "voice. I am reading clearly and at my normal pace, in a quiet room, without "
+                "music or other voices in the background. Thank you for listening, and I look "
+                "forward to sharing my videos with you soon."
+            ),
+            "Hindi": (
+                "नमस्ते! मैं यह छोटा सा नमूना इसलिए रिकॉर्ड कर रहा हूँ ताकि मेरे वीडियो मेरी अपनी "
+                "आवाज़ में बोल सकें। मैं एक शांत कमरे में, बिना संगीत या दूसरी आवाज़ों के, साफ़ और "
+                "अपनी सामान्य गति से पढ़ रहा हूँ। सुनने के लिए धन्यवाद, जल्द ही मैं अपने वीडियो "
+                "आपके साथ साझा करूँगा।"
+            ),
+        }
+    )
+    # Spoken in the new voice straight after cloning so the provider keeps it (fal deletes an
+    # unused clone after 7 days); the clip is kept as the voice's preview.
+    clone_lock_in_text: dict[str, str] = field(
+        default_factory=lambda: {
+            "English": "Hello! This is how my own voice will sound in my videos.",
+            "Hindi": "नमस्ते! मेरी अपनी आवाज़ मेरे वीडियो में ऐसी सुनाई देगी।",
+        }
+    )
+
     def preset_by_id(self, preset_id: str) -> VoicePreset | None:
         for preset in self.voice_presets:
             if preset.id == preset_id:
@@ -305,6 +343,11 @@ class Settings:
         unknown = [lang for lang in self.spoken_languages if lang not in self.languages]
         if unknown:
             raise ValueError(f"spoken_languages must be among languages; not: {unknown}.")
+        for language in self.clone_languages:
+            if language not in self.languages:
+                raise ValueError(f"clone_languages must be among languages; not: {language!r}.")
+            if language not in self.clone_sample_texts or language not in self.clone_lock_in_text:
+                raise ValueError(f"The clone texts have no entry for {language!r}.")
 
     @property
     def effective_daily_video_limit(self) -> int | None:
@@ -318,3 +361,13 @@ class Settings:
     @property
     def voice_samples_dir(self) -> Path:
         return self.data_dir / "voice-samples"
+
+    @property
+    def cloned_voices_dir(self) -> Path:
+        """`<data dir>/my-voices`: one folder per cloned voice (sample while cloning, preview)."""
+        return self.data_dir / "my-voices"
+
+    @property
+    def clone_tts_model(self) -> str:
+        """The speech model that speaks in a cloned voice: the existing MiniMax model."""
+        return self.minimax_model

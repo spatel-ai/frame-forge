@@ -30,6 +30,23 @@ class Speech:
     duration_seconds: float
 
 
+@dataclass
+class ClonedVoice:
+    """A cloned voice (M5.7, D-079): the provider's id for it and the lock-in clip."""
+
+    provider_voice_id: str
+    preview: Speech
+
+
+class CloneLockInFailed(Exception):
+    """The clone was made (and paid for) but the lock-in speech call failed. Not a ProviderError:
+    the outcome counts as unknown, so the charge is kept and staff review it (D-079)."""
+
+    def __init__(self, provider_voice_id: str):
+        super().__init__("The voice was cloned but the first speech in it failed.")
+        self.provider_voice_id = provider_voice_id
+
+
 # D-065 (R-24, R-74): how long fal keeps the finished video. Sent with the video submission so
 # the link the job stores stays playable this long (30 days, matching D-054). Source: fal docs
 # "Media expiration", read 2026-11-17.
@@ -87,14 +104,40 @@ def mock_tone_hz(preset_voice: str | None) -> float:
     return float(300 + zlib.crc32(preset_voice.encode()) % 1000)
 
 
+def _first_second_silent(wav_bytes: bytes, threshold: int = 200) -> bool:
+    """True when the first second of a 16-bit WAV never rises above `threshold` (out of 32767).
+    Used by the mock only. A file that is not 16-bit WAV counts as silent."""
+    try:
+        with wave.open(BytesIO(wav_bytes), "rb") as wav:
+            if wav.getsampwidth() != 2:
+                return True
+            frames = wav.readframes(wav.getframerate())
+    except (wave.Error, EOFError):
+        return True
+    samples = struct.unpack(f"<{len(frames) // 2}h", frames[: len(frames) // 2 * 2])
+    return not samples or max(abs(s) for s in samples) <= threshold
+
+
 class Provider(Protocol):
     name: str
 
     async def synthesize_speech(
-        self, text: str, language: str, preset_voice: str | None = None
+        self,
+        text: str,
+        language: str,
+        preset_voice: str | None = None,
+        custom_voice_id: str | None = None,
     ) -> Speech:
         """Make the voice for `text`. `preset_voice` is a `VoicePreset.provider_voice` value
-        (M5.6, R-89); None keeps today's voice for the language."""
+        (M5.6, R-89); `custom_voice_id` is a cloned voice's provider id (M5.7, D-079). None for
+        both keeps today's voice for the language."""
+        ...
+
+    async def clone_voice(self, sample: Path, lock_in_text: str, language: str) -> ClonedVoice:
+        """Clone the voice in `sample` (paid), then speak `lock_in_text` in it once so the
+        provider keeps it. Raise ProviderError only when the provider definitely refused the
+        clone; CloneLockInFailed when the clone exists but the lock-in failed; any other error
+        means the outcome is unknown."""
         ...
 
     async def upload_inputs(self, image: Path, audio: Path) -> tuple[str, str]:
@@ -152,10 +195,27 @@ class FalProvider:
         return f"{action} failed: {text}"
 
     async def synthesize_speech(
-        self, text: str, language: str, preset_voice: str | None = None
+        self,
+        text: str,
+        language: str,
+        preset_voice: str | None = None,
+        custom_voice_id: str | None = None,
     ) -> Speech:
         settings = self._settings
-        if preset_voice is not None:
+        if preset_voice is not None and custom_voice_id is not None:
+            raise ValueError("Give a preset voice or a cloned voice, not both.")
+        if custom_voice_id is not None:
+            # M5.7 cloned voice (D-079): the MiniMax speech model with the clone's id.
+            # Not verified (R-94): no fal.ai page shows how a cloned voice id is passed to the
+            # speech model; `voice_setting.voice_id` is the likely field (interface sheet).
+            model = settings.clone_tts_model
+            arguments = {
+                "text": text,
+                "voice_setting": {"voice_id": custom_voice_id},
+                "language_boost": language,
+                "output_format": "url",
+            }
+        elif preset_voice is not None:
             # M5.6 preset voice (R-89, D-071): spoken by Gemini TTS in every language, built
             # exactly like the Punjabi call below with only the voice and language code changed.
             # Field names, the 30 voice names and the "English (India)", "Hindi (India)",
@@ -198,6 +258,44 @@ class FalProvider:
         if extension not in {"mp3", "wav", "flac"}:
             extension = "mp3" if model == settings.minimax_model else "wav"
         return Speech(data=data, extension=extension, duration_seconds=duration)
+
+    async def clone_voice(self, sample: Path, lock_in_text: str, language: str) -> ClonedVoice:
+        """M5.7 (D-079), written from the interface sheet (docs/M5.6-PLAN.md). The model and its
+        `audio_url`, `noise_reduction` and `need_volume_normalization` inputs are from the
+        sheet. Not verified (R-94): the response's `custom_voice_id` key, whether fal bills a
+        refused clone, and the lock-in call's voice field. Requires an owner-approved live test
+        (D-076). One attempt only: fal_client's retries are off (see __init__)."""
+        from fal_client.client import FalClientHTTPError
+
+        try:
+            audio_url = await self._fal.upload_file_async(sample)
+        except Exception as exc:
+            # Nothing was cloned yet, so an upload failure is a clear failure.
+            raise ProviderError(f"Uploading the voice sample failed: {exc}") from exc
+        try:
+            result = await self._fal.subscribe_async(
+                self._settings.clone_model,
+                arguments={
+                    "audio_url": audio_url,
+                    "noise_reduction": True,
+                    "need_volume_normalization": True,
+                },
+                client_timeout=self._settings.voice_timeout_seconds,
+            )
+        except FalClientHTTPError as exc:
+            if 400 <= exc.status_code < 500:
+                raise ProviderError(self._explain("Voice cloning", exc)) from exc
+            raise  # unknown outcome: the caller keeps the charge and flags the voice
+        voice_id = result.get("custom_voice_id") if isinstance(result, dict) else None
+        if not voice_id:
+            raise RuntimeError("The clone response had no custom_voice_id.")  # unknown outcome
+        try:
+            # The lock-in: one speech call in the new voice, so fal keeps it (fal deletes an
+            # unused clone after 7 days).
+            preview = await self.synthesize_speech(lock_in_text, language, custom_voice_id=voice_id)
+        except Exception as exc:
+            raise CloneLockInFailed(voice_id) from exc
+        return ClonedVoice(provider_voice_id=voice_id, preview=preview)
 
     async def upload_inputs(self, image: Path, audio: Path) -> tuple[str, str]:
         try:
@@ -266,13 +364,36 @@ class MockProvider:
         self._settings = settings
         self._videos: dict[str, dict] = {}
         self.submit_count = 0
+        self.clone_count = 0
+        # The `custom_voice_id` of every speech call, in order (None for other voices).
+        self.custom_voice_calls: list[str | None] = []
+
+    async def clone_voice(self, sample: Path, lock_in_text: str, language: str) -> ClonedVoice:
+        """`mock-clone-<crc32 of the sample>`. A sample whose first second is silent is a clear
+        refusal (ProviderError), so tests can make one."""
+        self.clone_count += 1
+        data = sample.read_bytes()
+        if _first_second_silent(data):
+            raise ProviderError(
+                "The voice sample is silent. Please record again, speaking clearly."
+            )
+        voice_id = f"mock-clone-{zlib.crc32(data):08x}"
+        preview = await self.synthesize_speech(lock_in_text, language, custom_voice_id=voice_id)
+        return ClonedVoice(provider_voice_id=voice_id, preview=preview)
 
     async def synthesize_speech(
-        self, text: str, language: str, preset_voice: str | None = None
+        self,
+        text: str,
+        language: str,
+        preset_voice: str | None = None,
+        custom_voice_id: str | None = None,
     ) -> Speech:
+        if preset_voice is not None and custom_voice_id is not None:
+            raise ValueError("Give a preset voice or a cloned voice, not both.")
         if preset_voice is not None:
             _preset_language_code(self._settings, language)  # same refusal as the fal provider
-        frequency = mock_tone_hz(preset_voice)
+        self.custom_voice_calls.append(custom_voice_id)
+        frequency = mock_tone_hz(custom_voice_id or preset_voice)
         duration = max(1.0, len(text) / self.chars_per_second)
         rate = 16000
         buffer = BytesIO()

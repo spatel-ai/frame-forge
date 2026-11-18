@@ -143,6 +143,36 @@ ROWS: list[Row] = [
         for method, path in (("GET", "/api/v1/voices"),)
         for actor in ("owner", "other", "admin")
     ],
+    # M5.7 My voices (T-591, D-079): login only; the owner's voice ({voice_id}, seeded ready
+    # with a preview) is 404 voice_not_found to everyone else, admin included. The owner's empty
+    # POST is refused for missing voice consent.
+    *[
+        Row("GET", "/api/v1/my-voices", actor, 200)
+        for actor in ("owner", "other", "admin", "unconfirmed")
+    ],
+    Row("POST", "/api/v1/my-voices", "owner", 422, "voice_consent_required"),
+    Row("GET", "/api/v1/my-voices/{voice_id}", "owner", 200),
+    Row("GET", "/api/v1/my-voices/{voice_id}/preview", "owner", 200),
+    Row("DELETE", "/api/v1/my-voices/{voice_id}", "owner", 204),
+    *[
+        Row(method, path, actor, 404, "voice_not_found")
+        for method, path in (
+            ("GET", "/api/v1/my-voices/{voice_id}"),
+            ("GET", "/api/v1/my-voices/{voice_id}/preview"),
+            ("DELETE", "/api/v1/my-voices/{voice_id}"),
+        )
+        for actor in ("other", "admin")
+    ],
+    *[
+        Row(method, path, "anonymous", 401, "not_authenticated")
+        for method, path in (
+            ("GET", "/api/v1/my-voices"),
+            ("POST", "/api/v1/my-voices"),
+            ("GET", "/api/v1/my-voices/{voice_id}"),
+            ("GET", "/api/v1/my-voices/{voice_id}/preview"),
+            ("DELETE", "/api/v1/my-voices/{voice_id}"),
+        )
+    ],
     # M5.6 voice sample (T-579; D-074): not personal data, so any logged-in caller gets the clip
     # (the world makes kore/English); anonymous is 401.
     *[
@@ -393,6 +423,24 @@ def seed_template(client: TestClient, settings: Settings) -> str:
     return "t0"
 
 
+def seed_voice(client: TestClient, settings: Settings, owner_id: str) -> str:
+    """A ready cloned voice of the owner with a stand-in preview file (no clone, no ffmpeg)."""
+    voice_id = "v" * 32
+    run_sql(
+        client,
+        "INSERT INTO cloned_voices (id, user_id, name, status, provider_voice_id, languages, "
+        "sample_seconds, preview_file, consent_version, consent_at, created_at, updated_at) "
+        "VALUES (:i, :u, 'Mine', 'ready', 'mock-clone-1', 'English,Hindi', 12, 'preview.wav', "
+        "'2026-11-17', now(), now(), now())",
+        i=voice_id,
+        u=owner_id,
+    )
+    folder = settings.cloned_voices_dir / voice_id
+    folder.mkdir(parents=True)
+    (folder / "preview.wav").write_bytes(b"RIFF")
+    return voice_id
+
+
 @dataclass
 class World:
     clients: dict[Actor, TestClient]
@@ -401,6 +449,7 @@ class World:
     script: str = ""  # the owner's saved script (M5, T-504)
     banner: str = ""  # the owner's saved banner (D-067)
     template: str = ""  # a seeded active banner template (M5, T-506)
+    voice: str = ""  # the owner's seeded ready cloned voice (M5.7, T-591)
     emails: dict[str, str] = field(default_factory=lambda: dict(EMAILS))
 
 
@@ -447,7 +496,9 @@ def world(settings, make_user, grant) -> Iterator[World]:
         clip.write_bytes(b"RIFF")  # the sample route serves the stored file as it is
         made = send(owner, "POST", "/api/v1/banners")
         assert made.status_code == 201, made.text
+        voice = seed_voice(anon, settings, owner.user_id)
         yield World(
+            voice=voice,
             banner=made.json()["id"],
             order=r.json()["order_id"],
             script=script,
@@ -482,7 +533,7 @@ def test_access_matrix(world: World, row: Row) -> None:
         path = path.format(order_id=world.order)
     # M5: the script id is the owner's real script (T-504); the template is the seeded one (T-506).
     path = path.replace("{script_id}", world.script).replace("{template_id}", world.template)
-    path = path.replace("{banner_id}", world.banner)
+    path = path.replace("{banner_id}", world.banner).replace("{voice_id}", world.voice)
     # M5.6: the sample route needs a language.
     path = path.replace("{preset_id}/sample", "kore/sample?language=English")
     r = send(world.clients[row.actor], row.method, path, world.order)

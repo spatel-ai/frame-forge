@@ -32,6 +32,7 @@ _entries: Table = LedgerEntry.__table__  # type: ignore[assignment]
 JOB = "job"
 GRANT = "grant"
 PAYMENT = "payment"
+CLONED_VOICE = "cloned_voice"
 
 
 class InsufficientCredits(Exception):
@@ -257,6 +258,34 @@ def voice_return(conn: Connection, user_id: str, job_id: str) -> Entry:
     if charge is None:
         raise LedgerConflict(f"no voice charge to return for job {job_id}")
     return _write(conn, user_id, "voice_return", JOB, job_id, -charge.credits, 0)
+
+
+def clone_charge(conn: Connection, user_id: str, voice_id: str, credits: int) -> Entry:
+    """Take `credits` from the balance for cloning a voice (M5.7, D-079). Reference
+    ('cloned_voice', <voice id>). Raises InsufficientCredits if fewer are available. It locks the
+    user's wallet row, so the caller may count the user's voices after it without a race."""
+    credits = _amount(credits)
+    _require_transaction(conn)
+    current = _lock(conn, user_id)
+    existing = _find(conn, user_id, "clone_charge", CLONED_VOICE, voice_id)
+    if existing:
+        return _same_or_conflict(existing, -credits, 0)
+    _ensure_available(current, credits)
+    return _write(conn, user_id, "clone_charge", CLONED_VOICE, voice_id, -credits, 0)
+
+
+def clone_return(conn: Connection, user_id: str, voice_id: str) -> Entry:
+    """Return a voice's clone charge, by the amount recorded on it; a repeat returns the existing
+    entry (rule 9). Raises LedgerConflict if the voice has no clone charge."""
+    _require_transaction(conn)
+    _lock(conn, user_id)
+    existing = _find(conn, user_id, "clone_return", CLONED_VOICE, voice_id)
+    if existing:
+        return existing
+    charge = _find(conn, user_id, "clone_charge", CLONED_VOICE, voice_id)
+    if charge is None:
+        raise LedgerConflict(f"no clone charge to return for voice {voice_id}")
+    return _write(conn, user_id, "clone_return", CLONED_VOICE, voice_id, -charge.credits, 0)
 
 
 def hold(conn: Connection, user_id: str, job_id: str, credits: int, attempt: int) -> Entry:

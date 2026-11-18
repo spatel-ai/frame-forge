@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from ..my_voices.schemas import CloneOptionsOut
+
 
 class VoicePresetOut(BaseModel):
     id: str
@@ -28,3 +30,5 @@ class VoiceOptionsOut(BaseModel):
     # Language -> the sentence each sample clip speaks.
     sample_texts: dict[str, str]
     spoken: SpokenVoiceOut
+    # M5.7 (D-079): cloning your own voice; null when cloning is turned off.
+    clone: CloneOptionsOut | None = None
