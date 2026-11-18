@@ -21,6 +21,8 @@ from .jobs import routes as job_routes
 from .jobs.db import JobStore
 from .jobs.errors import register_job_error_handlers
 from .jobs.service import JobService
+from .my_voices import routes as my_voice_routes
+from .my_voices.service import MyVoiceService
 from .payments import routes as payment_routes
 from .payments.gateway import build_gateway
 from .payments.service import PaymentService
@@ -51,11 +53,14 @@ def create_app(
         except DatabaseNotReady:
             store.close()
             raise
-        service = JobService(
-            settings, store, provider or build_provider(settings), email_sender=sender
-        )
+        the_provider = provider or build_provider(settings)
+        service = JobService(settings, store, the_provider, email_sender=sender)
         service.recover_interrupted()
         app.state.service = service
+        # M5.7 (D-079): a voice cut off mid-clone goes to needs_review; it is never cloned again.
+        my_voices = MyVoiceService(settings, store.engine, the_provider)
+        my_voices.recover_interrupted()
+        app.state.my_voices = my_voices
         app.state.auth_service = AuthService(settings, AuthStore(store.engine), sender)
         payments = PaymentService(settings, store.engine, build_gateway(settings))
         app.state.payments = payments
@@ -87,6 +92,7 @@ def create_app(
     app.include_router(banner_routes.router)
     app.include_router(template_routes.router)
     app.include_router(voice_preset_routes.router)
+    app.include_router(my_voice_routes.router)
     app.include_router(payment_routes.router)
     app.include_router(payment_routes.webhook_router)
     # D-042: the stand-in for Razorpay Checkout exists only in mock mode during development.

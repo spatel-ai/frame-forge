@@ -17,6 +17,8 @@ LedgerKind = Literal[
     "release",  # D-005: the held price returned on a clear failure
     "adjustment",  # M6: an audited admin correction
     "refund",  # M4/M6: a Razorpay refund
+    "clone_charge",  # M5.7 (D-079): 150 credits when a voice is cloned; ref ('cloned_voice', id)
+    "clone_return",  # M5.7 (D-079): the clone charge returned on a clear failure or by staff
 ]
 
 

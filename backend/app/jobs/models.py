@@ -73,3 +73,6 @@ class Job(Base):
     voice_preset_id: Mapped[str | None] = mapped_column(Text)
     voice_consent_version: Mapped[str | None] = mapped_column(Text)
     voice_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Migration 0016 (T-591, D-079): the customer's cloned voice when `voice_kind` is "my_voice".
+    # No foreign key, as the interface sheet states; the voice row is never hard-deleted.
+    my_voice_id: Mapped[str | None] = mapped_column(Text)

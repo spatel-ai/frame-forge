@@ -51,7 +51,12 @@ def test_shapes():
     schemas = _openapi()["components"]["schemas"]
     assert {"voice_kind", "voice_preset_id"} <= set(schemas["JobOut"]["properties"])
     assert "voice_options" in schemas["ConfigOut"]["properties"]
-    assert set(schemas["VoiceOptionsOut"]["properties"]) == {"presets", "sample_texts", "spoken"}
+    assert set(schemas["VoiceOptionsOut"]["properties"]) == {
+        "presets",
+        "sample_texts",
+        "spoken",
+        "clone",  # M5.7 (T-591, D-079)
+    }
     assert set(schemas["VoicePresetOut"]["properties"]) == {
         "id",
         "name",
@@ -86,8 +91,7 @@ def test_sample_needs_a_session_then_says_the_clip_is_not_ready(client, sign_up)
 @pytest.mark.parametrize(
     "extra",
     [
-        {"voice_kind": "my_voice"},  # Release B
-        {"voice_from_job_id": "abc"},  # a saved voice (M5)
+        {"voice_from_job_id": "abc"},  # a saved voice (M5); my_voice is built in M5.7
     ],
 )
 def test_unbuilt_voice_choices_answer_501_and_charge_nothing(client, sign_up, grant, extra):
