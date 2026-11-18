@@ -88,3 +88,29 @@ talks to the real backend: accounts, videos and payments are real.
 
 **Not verified:** Vercel's size limit for forwarded requests is not documented; test a photo of
 about 10 MB on the deployed site.
+
+## Voice choice and My voices (M5.6/M5.7)
+
+1. **Deploy the backend first.** The new frontend must not reach production before the backend
+   has these routes. The frontend hides the voice picker when `GET /config` has no `voice_options`,
+   so an old backend keeps today's default voice. My voices calls `/api/v1/my-voices` only when
+   `voice_options.clone` is set.
+2. **Migrations:** `0015_add_jobs_voice_columns.py` (M5.6 job voice columns) and
+   `0016_create_cloned_voices_table.py` (the `cloned_voices` table, `jobs.my_voice_id`, and the
+   clone ledger kinds). The API runs `alembic upgrade head` at start (`backend/docker-entrypoint.sh`).
+   Migration 0016 cannot be downgraded while clone ledger entries exist.
+3. **`AVATAR_CLONING_ENABLED`** (new): `true` or `false`. Unset, it is on only when
+   `AVATAR_PROVIDER` is `mock`. With `AVATAR_PROVIDER=fal` it is off until it is set to `true`,
+   which the owner does after the live clone test (R-94). Any other value stops the backend from
+   starting. When it is off, the My voices routes answer 404 and `voice_options.clone` is null.
+   The name is not yet in `backend/.env.example`.
+4. **ffmpeg and ffprobe on the server:** recording intake (the My voices sample) needs both. The
+   backend image installs `ffmpeg` in `backend/Dockerfile`. Without them the sample upload answers
+   503 `recording_unavailable`. A backend run outside that image must have them installed.
+5. **Sample clips (owner only, once, paid):**
+   `uv run python -m app.voice_presets.make_samples --confirm-paid-run`, run with the real provider.
+   It makes about 30 short Gemini TTS sentences (10 voices in 3 languages, one call each). It refuses
+   to run without `--confirm-paid-run`, and it refuses while clips already exist unless `--replace`
+   is given, because mock clips are tones. Engineering does not run it (D-076).
+6. **Website address:** the Vercel site's exact address must be in `AVATAR_ALLOWED_ORIGINS` (and
+   `AVATAR_APP_URL`), as in the section above. Otherwise form posts return 403 `origin_refused`.
