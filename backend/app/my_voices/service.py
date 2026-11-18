@@ -33,8 +33,8 @@ CLEAR_FAILURE = (
     "Please record again in a quiet room, speaking clearly."
 )
 UNKNOWN_OUTCOME = (
-    "Something went wrong while making this voice. We are checking it; the {price} credits are "
-    "on hold until then. Contact support if this does not change within a day."
+    "Something went wrong while making this voice. We are checking it, and if no voice was made "
+    "the {price} credits will be returned. Contact support if this does not change within a day."
 )
 INTERRUPTED = (
     "Making this voice was interrupted by a server restart. It was not tried again, to avoid a "
@@ -204,33 +204,46 @@ class MyVoiceService:
         sample = folder / SAMPLE_FILE
         # The lock-in is spoken in the first clone language; the voice serves all of them.
         language = self.settings.clone_languages[0]
+        unknown = UNKNOWN_OUTCOME.format(price=price)
         try:
-            cloned = await self.provider.clone_voice(
-                sample, self.settings.clone_lock_in_text[language], language
-            )
-            preview_file = f"preview.{cloned.preview.extension}"
-            (folder / preview_file).write_bytes(cloned.preview.data)
-        except ProviderError:
-            # A clear refusal: nothing was cloned, so the charge is returned (D-079).
-            log.exception("cloning voice %s failed", voice_id)
-            self._finish_logged(
-                voice_id, FAILED, refund=True, failure_reason=CLEAR_FAILURE.format(price=price)
-            )
-        except CloneLockInFailed as exc:
-            log.exception("voice %s was cloned but its lock-in failed", voice_id)
-            self._finish_logged(
-                voice_id,
-                NEEDS_REVIEW,
-                provider_voice_id=exc.provider_voice_id,
-                failure_reason=UNKNOWN_OUTCOME.format(price=price),
-            )
-        except Exception:
-            # Unknown outcome: the provider may have made (and billed) the clone. Kept for staff.
-            log.exception("cloning voice %s ended with an unknown outcome", voice_id)
-            self._finish_logged(
-                voice_id, NEEDS_REVIEW, failure_reason=UNKNOWN_OUTCOME.format(price=price)
-            )
-        else:
+            try:
+                cloned = await self.provider.clone_voice(
+                    sample, self.settings.clone_lock_in_text[language], language
+                )
+            except ProviderError:
+                # A clear refusal: nothing was cloned, so the charge is returned (D-079).
+                log.exception("cloning voice %s failed", voice_id)
+                self._finish_logged(
+                    voice_id, FAILED, refund=True, failure_reason=CLEAR_FAILURE.format(price=price)
+                )
+                return
+            except CloneLockInFailed as exc:
+                log.exception("voice %s was cloned but its lock-in failed", voice_id)
+                self._finish_logged(
+                    voice_id,
+                    NEEDS_REVIEW,
+                    provider_voice_id=exc.provider_voice_id,
+                    failure_reason=unknown,
+                )
+                return
+            except Exception:
+                # Unknown outcome: the provider may have made (and billed) the clone. For staff.
+                log.exception("cloning voice %s ended with an unknown outcome", voice_id)
+                self._finish_logged(voice_id, NEEDS_REVIEW, failure_reason=unknown)
+                return
+            try:
+                preview_file = f"preview.{cloned.preview.extension}"
+                (folder / preview_file).write_bytes(cloned.preview.data)
+            except Exception:
+                # The paid clone succeeded; keep its id so staff can mark it ready.
+                log.exception("could not store the preview of voice %s", voice_id)
+                self._finish_logged(
+                    voice_id,
+                    NEEDS_REVIEW,
+                    provider_voice_id=cloned.provider_voice_id,
+                    failure_reason=unknown,
+                )
+                return
             self._finish_logged(
                 voice_id,
                 READY,

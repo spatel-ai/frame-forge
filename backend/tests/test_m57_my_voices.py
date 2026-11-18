@@ -81,6 +81,16 @@ class LockInFails(MockProvider):
         raise CloneLockInFailed("fal-voice-123")
 
 
+class FolderGone(MockProvider):
+    """The clone succeeds, but the voice's folder disappears meanwhile (as a DELETE would do),
+    so the preview cannot be stored."""
+
+    async def clone_voice(self, sample, lock_in_text, language):
+        cloned = await super().clone_voice(sample, lock_in_text, language)
+        shutil.rmtree(sample.parent)
+        return cloned
+
+
 def start(settings, provider=None):
     return TestClient(
         create_app(settings, provider=provider or MockProvider(settings), start_poller=False),
@@ -297,7 +307,7 @@ def test_silent_sample_is_a_clear_failure_with_150_returned(owner, samples):
     assert r.status_code == 404 and r.json()["code"] == "preview_not_found"
 
 
-@pytest.mark.parametrize("provider_class", [UnknownOutcome, LockInFails])
+@pytest.mark.parametrize("provider_class", [UnknownOutcome, LockInFails, FolderGone])
 def test_unknown_outcome_goes_to_needs_review_with_the_charge_kept(
     settings, sign_up, grant, samples, provider_class
 ):
@@ -315,7 +325,12 @@ def test_unknown_outcome_goes_to_needs_review_with_the_charge_kept(
         stored = scalar(
             c, "SELECT provider_voice_id FROM cloned_voices WHERE id = :i", i=voice["id"]
         )
-        assert stored == ("fal-voice-123" if provider_class is LockInFails else None)
+        if provider_class is LockInFails:
+            assert stored == "fal-voice-123"
+        elif provider_class is FolderGone:
+            assert stored.startswith("mock-clone-")  # the paid clone's id is kept for staff
+        else:
+            assert stored is None
 
 
 def test_two_requests_at_once_cannot_pass_the_cap(owner, samples, settings):

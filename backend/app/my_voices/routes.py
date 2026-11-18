@@ -3,6 +3,7 @@ caller only ever sees their own voices, and another user's id is 404 `voice_not_
 When `cloning_enabled` is False every route answers 404."""
 
 import logging
+from datetime import timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
@@ -52,7 +53,7 @@ def _out(voice: dict) -> MyVoiceOut:
         status=voice["status"],
         languages=[lang for lang in voice["languages"].split(",") if lang],
         failure_reason=voice["failure_reason"],
-        created_at=voice["created_at"].isoformat(timespec="seconds"),
+        created_at=voice["created_at"].astimezone(timezone.utc).isoformat(timespec="seconds"),
     )
 
 
