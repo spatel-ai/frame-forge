@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 HTTPS = "https://testserver"
-VERSION = Settings().voice_consent_version
+VERSION = Settings().clone_consent_version  # the clone's own consent (not the M5.6 voice one)
 CONSENT = {"voice_consent": "true", "voice_consent_version": VERSION}
 CREDITS = 1000
 
@@ -194,6 +194,57 @@ def test_consent_missing_entirely(owner, samples):
         files={"sample": ("v.wav", samples["good"], "audio/wav")},
     )
     assert r.status_code == 422 and r.json()["code"] == "voice_consent_required"
+
+
+def test_the_m56_voice_consent_version_is_not_the_clone_consent(owner, samples, settings):
+    """The clone has its own consent wording and version; the M5.6 one is refused as outdated,
+    and a created voice stores the clone version."""
+    assert settings.clone_consent_version != settings.voice_consent_version
+    old = post(owner, samples["good"], voice_consent_version=settings.voice_consent_version)
+    assert old.status_code == 422 and old.json()["code"] == "voice_consent_outdated"
+    r = post(owner, samples["good"])
+    assert r.status_code == 202, r.text
+    stored = scalar(
+        owner, "SELECT consent_version FROM cloned_voices WHERE id = :i", i=r.json()["id"]
+    )
+    assert stored == settings.clone_consent_version == "2026-11-18"
+
+
+def test_unconfirmed_email_is_403_and_charges_nothing(client, sign_up, grant, samples):
+    """Same rule as POST /jobs: a confirmed email is needed, checked right after consent."""
+    user = sign_up(client, confirmed=False)
+    grant(client, user, CREDITS)
+    r = post(client, samples["good"])
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "email_not_verified"
+    assert nothing_written(client) == (0, 0)
+    assert balance(client, user) == CREDITS
+
+
+@pytest.mark.parametrize(
+    "env, provider, expected",
+    [
+        ({}, "mock", True),
+        ({}, "fal", False),
+        ({"AVATAR_CLONING_ENABLED": "true"}, "fal", True),
+        ({"AVATAR_CLONING_ENABLED": "false"}, "mock", False),
+        ({"AVATAR_CLONING_ENABLED": " TRUE "}, "mock", True),
+    ],
+)
+def test_cloning_switch_default_rule(monkeypatch, env, provider, expected):
+    """R-94: unset, cloning is on only with the mock provider; AVATAR_CLONING_ENABLED decides
+    otherwise. No provider is built, so nothing reaches fal."""
+    monkeypatch.delenv("AVATAR_CLONING_ENABLED", raising=False)
+    monkeypatch.setenv("AVATAR_PROVIDER", provider)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert Settings().cloning_enabled is expected
+
+
+def test_cloning_switch_refuses_other_values(monkeypatch):
+    monkeypatch.setenv("AVATAR_CLONING_ENABLED", "yes")
+    with pytest.raises(ValueError, match="AVATAR_CLONING_ENABLED"):
+        Settings()
 
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 41, None])

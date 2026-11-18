@@ -31,6 +31,17 @@ _VOICE_PRESETS = (
 )
 
 
+def _cloning_enabled_from_env() -> bool:
+    """AVATAR_CLONING_ENABLED as "true" or "false". Unset (or empty): True only when the
+    provider (AVATAR_PROVIDER, default "mock") is the mock."""
+    value = os.getenv("AVATAR_CLONING_ENABLED", "").strip().lower()
+    if not value:
+        return os.getenv("AVATAR_PROVIDER", "mock") == "mock"
+    if value not in ("true", "false"):
+        raise ValueError(f"AVATAR_CLONING_ENABLED must be 'true' or 'false', not {value!r}.")
+    return value == "true"
+
+
 @dataclass(frozen=True)
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
@@ -230,9 +241,16 @@ class Settings:
     min_recording_seconds: float = 2.0
 
     # M5.7 voice cloning, "My voices" (T-591; D-079; docs/M5.6-PLAN.md "Release B interface
-    # sheet"). Voice consent reuses `voice_consent_text` and `voice_consent_version` (D-073).
-    # False: `voice_options.clone` is null and the /my-voices routes answer 404.
-    cloning_enabled: bool = True
+    # sheet"). False: `voice_options.clone` is null and the /my-voices routes answer 404.
+    # AVATAR_CLONING_ENABLED=true|false; unset, it is on only with the mock provider, so real
+    # cloning stays off until the owner turns it on after the live test (R-94).
+    cloning_enabled: bool = field(default_factory=lambda: _cloning_enabled_from_env())
+    # Cloning has its own consent (D-073 applies; the copy outlives a delete here, Q-23).
+    clone_consent_text: str = (
+        "This is my own voice. I agree to it being sent to our voice provider to make a copy of "
+        "my voice for my videos. The provider may keep that copy even after I delete it here."
+    )
+    clone_consent_version: str = "2026-11-18"
     # Voices not deleted, in any status except `failed`.
     max_cloned_voices: int = 5
     clone_price_credits: int = 150

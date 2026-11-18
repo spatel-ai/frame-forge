@@ -184,8 +184,8 @@ def test_config_lists_the_clone_options(client, settings):
         "min_seconds": 10.0,
         "max_seconds": 60.0,
         "sample_texts": settings.clone_sample_texts,
-        "consent_text": settings.voice_consent_text,
-        "consent_version": settings.voice_consent_version,
+        "consent_text": settings.clone_consent_text,
+        "consent_version": "2026-11-18",
     }
     assert set(clone["sample_texts"]) == {"English", "Hindi"}
 

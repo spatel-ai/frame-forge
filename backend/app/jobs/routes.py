@@ -224,8 +224,8 @@ def _voice_options(settings: Settings) -> VoiceOptionsOut:
                 min_seconds=settings.min_clone_seconds,
                 max_seconds=settings.max_clone_seconds,
                 sample_texts=dict(settings.clone_sample_texts),
-                consent_text=settings.voice_consent_text,
-                consent_version=settings.voice_consent_version,
+                consent_text=settings.clone_consent_text,
+                consent_version=settings.clone_consent_version,
             )
             if settings.cloning_enabled
             else None
