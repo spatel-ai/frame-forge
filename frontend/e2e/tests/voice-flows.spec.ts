@@ -5,7 +5,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
-import { call, json, login, SESSION_COOKIE } from '../support/api.ts'
+import { login, SESSION_COOKIE } from '../support/api.ts'
 import { BACKEND_DIR, BASE_URL, RESULTS_DIR } from '../support/env.ts'
 import { makePng } from '../support/png.ts'
 
@@ -53,7 +53,13 @@ test.describe('voice flows', () => {
   const authed = (a: Account) => ({ cookie: `${SESSION_COOKIE}=${a.cookie}` })
 
   /** Opens /create and checks the mock guard and that the voice picker exists. */
+  const formWarnings = new WeakMap<Page, string[]>()
   async function openCreate(page: Page) {
+    const seen: string[] = []
+    formWarnings.set(page, seen)
+    page.on('console', (m) => {
+      if (/cannot be a descendant of|cannot contain a nested/.test(m.text())) seen.push(m.text().slice(0, 120))
+    })
     await page.goto('/create')
     await expect(page.getByText(/Mock mode/).first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByRole('heading', { name: 'Voice', exact: true })).toBeVisible()
@@ -193,6 +199,7 @@ test.describe('voice flows', () => {
     await page.getByRole('button', { name: /^Make my voice/ }).click()
     expect((await (await jobRes).json()).voice_kind).toBe('my_voice')
     await reachVideo(page)
+    expect(formWarnings.get(page), 'nested form console warnings').toEqual([])
   })
 
   // Same as 3 from "voice is ready" on: the voice is made through the API, because the dialog's own submit is broken (see test 3).
@@ -244,6 +251,7 @@ test.describe('voice flows', () => {
     await expect(dialog.getByText(/credits/i).filter({ hasText: /100|150|enough/i }).first()).toBeVisible()
     expect((await listVoices(a)).used).toBe(0)
     await shot(page, 'clone-402', page.viewportSize()!.width)
+    expect(formWarnings.get(page), 'nested form console warnings').toEqual([])
   })
 
   test('5b fewer than 150 credits: the server answers 402 with its message (API) @g-voice', { tag: ['@g-voice'] }, async ({ context }) => {
@@ -307,6 +315,7 @@ test.describe('voice flows', () => {
     expect.soft(s.sw, `page scrollWidth ${s.sw} vs clientWidth ${s.cw}`).toBeLessThanOrEqual(s.cw)
     const dialogOverflow = await dialog.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }))
     expect.soft(dialogOverflow.sw, `dialog scrollWidth ${dialogOverflow.sw} vs clientWidth ${dialogOverflow.cw}`).toBeLessThanOrEqual(dialogOverflow.cw)
+    expect.soft(formWarnings.get(page), 'nested form console warnings').toEqual([])
     expect.soft(presetSmall, 'controls under 44 px in the picker (preset)').toEqual([])
     expect.soft(dialogSmall, 'controls under 44 px in the clone dialog').toEqual([])
   })

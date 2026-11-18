@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteMyVoice, fetchMyVoicePreview, myVoicesKey, type MyVoice } from '../../../api/client'
 import { Banner, Dialog, DialogActions, EmptyState, Pill, Skeleton } from '../../../components/feedback'
@@ -166,6 +167,7 @@ export function MyVoicesPanel({
         onReady={onSelect}
       />
 
+      {createPortal(
       <Dialog
         open={!!confirming}
         onClose={() => {
@@ -184,7 +186,9 @@ export function MyVoicesPanel({
             <Button variant="quiet" onClick={() => setConfirming(null)}>Keep voice</Button>
           </DialogActions>
         </div>
-      </Dialog>
+      </Dialog>,
+      document.body,
+      )}
     </div>
   )
 }

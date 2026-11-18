@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError,
@@ -46,10 +47,13 @@ export function CloneVoiceDialog({
   /** The new voice is ready: the picker selects it. */
   onReady: (voiceId: string) => void
 }) {
-  return (
+  // In the page body, not inside JobForm's <form>: a form in a form is invalid HTML and the dialog's submit then
+  // reloaded the page instead of reaching onSubmit.
+  return createPortal(
     <Dialog open={open} onClose={onClose} title="Make a copy of your voice">
       <CloneForm clone={clone} language={language} onReady={onReady} onClose={onClose} />
-    </Dialog>
+    </Dialog>,
+    document.body,
   )
 }
 
@@ -149,6 +153,8 @@ function CloneForm({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault()
+    // React bubbles a submit through the component tree, even across a portal: keep it from the job form.
+    event.stopPropagation()
     if (sent.current || create.isPending) return
     setSubmitted(true)
     const next = validate()
