@@ -1,7 +1,7 @@
 // Voice features end to end (T-595): ready-made voice, "Read it myself", voice cloning, the cap, 402, delete and layout.
 // Real browser, real backend in MOCK mode. Chromium only (the fake microphone). Each test makes its own account so
 // parallel workers never share a cap or a wallet.
-// Run: npm run e2e -- --grep @g-voice --project=chromium-390
+// Run: see "Voice flows" in e2e/README.md (E2E_VOICE=1 npm run e2e -- --grep @g-voice --project=chromium-390)
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
@@ -12,6 +12,8 @@ import { makePng } from '../support/png.ts'
 test.describe('voice flows', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
   test.skip(({ browserName }) => browserName !== 'chromium', 'the fake microphone flags are Chromium only')
+  // Opt-in: these flows need the voice backend recipe in e2e/README.md (sample clips, fast polling), not the layout seed.
+  test.skip(!process.env.E2E_VOICE, 'set E2E_VOICE=1 and follow "Voice flows" in e2e/README.md')
 
   const DB_CONTAINER = process.env.E2E_DB_CONTAINER ?? 'avatar-db-1'
   const DB_NAME = process.env.E2E_DB_NAME ?? 'frameforge_e2e'

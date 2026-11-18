@@ -81,6 +81,12 @@ case "${1:-}" in
     node "$HERE/seed/seed.ts" late
     echo "e2e backend running on port $PORT (pid $(cat "$PIDFILE"))"
     ;;
+  voice) # after `up`: the voice flows (E2E_VOICE=1) need preset sample clips and a backend that finishes videos
+    (cd "$BACKEND" && env -u FAL_KEY AVATAR_PROVIDER=mock AVATAR_DATA_DIR="$STATE/data" uv run python -m app.voice_presets.make_samples)
+    stop_backend
+    start_backend 1
+    echo "e2e backend running for the voice flows on port $PORT (pid $(cat "$PIDFILE"))"
+    ;;
   down) stop_backend ;;
   reset) # drop the e2e database and data folder; the next `up` seeds from scratch
     stop_backend
@@ -88,5 +94,5 @@ case "${1:-}" in
     rm -rf "$STATE/data" "$STATE/login.json" "$STATE/seed-state.json" "$E2E_BACKEND_LOG"
     ;;
   status) [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && echo "running, pid $(cat "$PIDFILE"), port $PORT" || echo "not running" ;;
-  *) echo "Usage: $0 up|down|status|reset" >&2; exit 2 ;;
+  *) echo "Usage: $0 up|voice|down|status|reset" >&2; exit 2 ;;
 esac

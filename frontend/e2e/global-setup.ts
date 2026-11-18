@@ -54,12 +54,14 @@ export default async function globalSetup() {
   const pick = (status: string) => jobs.find((j) => j.status === status)?.id
   const reviewJobId = pick('audio_ready'), progressJobId = pick('video_generating')
   const finishedJobId = pick('completed'), failedJobId = pick('failed')
-  if (!reviewJobId || !progressJobId || !finishedJobId || !failedJobId) {
+  // The voice flows (E2E_VOICE=1) run on a backend that finishes videos, so the in-progress video may be done.
+  const voiceRun = !!process.env.E2E_VOICE
+  if (!reviewJobId || (!progressJobId && !voiceRun) || !finishedJobId || !failedJobId) {
     abort(`the account is missing seeded videos (found: ${jobs.map((j) => j.status).join(', ') || 'none'}). Run e2e/scripts/e2e-backend.sh up.`)
   }
 
   // 4. Seed state. (The reset-password-form screen needs no token from the backend: see config/screens.ts.)
-  const seed: SeedState = { reviewJobId, progressJobId, finishedJobId, failedJobId }
+  const seed: SeedState = { reviewJobId, progressJobId: progressJobId ?? '', finishedJobId, failedJobId }
   writeFileSync(SEED_STATE, JSON.stringify(seed))
 
   // 5. The "Mock mode" pill must be on screen for the logged-in account (frontend/CLAUDE.md).
