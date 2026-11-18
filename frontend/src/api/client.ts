@@ -107,6 +107,9 @@ export function createJob(
     body.append('voice_recording', voice.recording, voice.recording.type.includes('mp4') ? 'recording.m4a' : 'recording.webm')
     body.append('voice_consent', 'true')
     body.append('voice_consent_version', voice.consentVersion)
+  } else if (voice?.kind === 'my_voice') {
+    body.append('voice_kind', 'my_voice')
+    body.append('my_voice_id', voice.myVoiceId)
   }
   return request<Job>('/api/v1/jobs', { method: 'POST', body })
 }
@@ -251,3 +254,38 @@ export function createBanner(name: string, file: File): Promise<Banner> {
 }
 export const deleteBanner = (id: string) =>
   request<void>(`/api/v1/banners/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+// My voices (T-593, D-079): the customer's own cloned voices. The server decides the price, the cap and every status.
+export type MyVoice = components['schemas']['MyVoiceOut']
+export type MyVoices = components['schemas']['MyVoicesOut']
+export type MyVoiceStatus = MyVoice['status']
+
+/** Prefix of every My voices query: invalidate it after a clone, a delete or a status change. */
+export const myVoicesKey = ['my-voices'] as const
+export const myVoiceKey = (id: string) => ['my-voices', 'one', id] as const
+
+export const listMyVoices = () => request<MyVoices>('/api/v1/my-voices')
+export const getMyVoice = (id: string) => request<MyVoice>(`/api/v1/my-voices/${encodeURIComponent(id)}`)
+/** Starts the copy (202, status `cloning`; poll `getMyVoice`). `consentVersion` is the wording the customer saw. */
+export function createMyVoice(name: string, sample: Blob, consentVersion: string): Promise<MyVoice> {
+  const body = new FormData()
+  body.append('name', name)
+  body.append('sample', sample, sample.type.includes('mp4') ? 'sample.m4a' : 'sample.webm')
+  body.append('voice_consent', 'true')
+  body.append('voice_consent_version', consentVersion)
+  return request<MyVoice>('/api/v1/my-voices', { method: 'POST', body })
+}
+export const deleteMyVoice = (id: string) =>
+  request<void>(`/api/v1/my-voices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/** A ready voice's preview clip. Needs the login cookie, so it is fetched, not linked. */
+export async function fetchMyVoicePreview(id: string): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(`/api/v1/my-voices/${encodeURIComponent(id)}/preview`, { credentials: 'same-origin' })
+  } catch {
+    throw new NetworkError('Network error')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'Preview not available', 'preview_not_found')
+  return res.blob()
+}

@@ -1,59 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchSample } from '../../../api/client'
 import { Banner } from '../../../components/feedback'
 import { Button, Checkbox, Select, SelectableCard, SelectableCardGroup } from '../../../components/form'
+import { clock } from './clock'
+import { MyVoicesPanel } from './MyVoicesPanel'
+import { useSamplePlayer } from './useSamplePlayer'
 import { recorderSupported, useRecorder } from './useRecorder'
 import type { VoiceChoice, VoiceOptions } from './types'
 import styles from './VoicePicker.module.css'
 
-type Mode = 'default' | 'preset' | 'spoken'
+type Mode = 'default' | 'preset' | 'spoken' | 'mine'
 type Gender = 'female' | 'male'
-type SampleState = 'idle' | 'loading' | 'playing' | 'missing' | 'error'
-
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-
-/** Plays a preset's stored sample. The blob URL and the audio are released on stop, on a new choice and on unmount. */
-function useSamplePlayer() {
-  const [state, setState] = useState<SampleState>('idle')
-  const audio = useRef<HTMLAudioElement | null>(null)
-  const url = useRef<string | null>(null)
-  const token = useRef(0)
-
-  const stop = useCallback(() => {
-    token.current += 1
-    audio.current?.pause()
-    audio.current = null
-    if (url.current) URL.revokeObjectURL(url.current)
-    url.current = null
-    setState('idle')
-  }, [])
-  useEffect(() => stop, [stop])
-
-  const play = async (presetId: string, language: string) => {
-    stop()
-    const mine = token.current
-    setState('loading')
-    try {
-      const blob = await fetchSample(presetId, language)
-      if (mine !== token.current) return
-      url.current = URL.createObjectURL(blob)
-      const el = new Audio(url.current)
-      audio.current = el
-      el.onended = () => {
-        if (mine === token.current) stop()
-      }
-      await el.play()
-      if (mine === token.current) setState('playing')
-    } catch (err) {
-      if (mine !== token.current) return
-      const missing = (err as { status?: number } | null)?.status === 404
-      stop()
-      setState(missing ? 'missing' : 'error')
-    }
-  }
-  return { state, play, stop }
-}
-
 /**
  * Choose the voice before it is made: the default, a ready-made voice (gender, then voice, with a sample to
  * play), or, for the languages the server lists, the customer's own recording. `onChange` gets the choice, or
@@ -73,7 +30,9 @@ export function VoicePicker({
   onChange: (choice: VoiceChoice | null) => void
   error?: string
 }) {
-  const { spoken } = options
+  const { spoken, clone } = options
+  const canClone = !!clone && clone.languages.includes(language)
+  const [myVoiceId, setMyVoiceId] = useState<string | undefined>()
   const canSpeak = spoken.languages.includes(language)
   const supported = recorderSupported()
   const [chosen, setChosen] = useState<Mode>('default')
@@ -83,7 +42,8 @@ export function VoicePicker({
   const sample = useSamplePlayer()
   const rec = useRecorder({ maxSeconds: spoken.max_seconds })
 
-  const mode: Mode = chosen === 'spoken' && !(canSpeak && supported) ? 'default' : chosen
+  const mode: Mode =
+    chosen === 'spoken' && !(canSpeak && supported) ? 'default' : chosen === 'mine' && !canClone ? 'default' : chosen
   const voices = useMemo(
     () => options.presets.filter((p) => p.gender === gender && p.languages.includes(language)),
     [options.presets, gender, language],
@@ -95,14 +55,18 @@ export function VoicePicker({
   const choice: VoiceChoice | null =
     mode === 'preset' && preset
       ? { kind: 'preset', presetId: preset.id }
-      : mode === 'spoken'
+      : mode === 'mine'
+        ? myVoiceId
+          ? { kind: 'my_voice', myVoiceId }
+          : null
+        : mode === 'spoken'
         ? rec.blob && consent
           ? { kind: 'spoken', recording: rec.blob, consent: true, consentVersion: spoken.consent_version }
           : null
         : { kind: 'default' }
 
   // Tell the form only when the choice really changes.
-  const key = choice ? `${choice.kind}:${'presetId' in choice ? choice.presetId : ''}:${'recording' in choice ? 'r' : ''}` : 'none'
+  const key = choice ? `${choice.kind}:${'presetId' in choice ? choice.presetId : 'myVoiceId' in choice ? choice.myVoiceId : ''}:${'recording' in choice ? 'r' : ''}` : 'none'
   const blobKey = rec.blob
   const onChangeRef = useRef(onChange)
   useEffect(() => {
@@ -153,6 +117,14 @@ export function VoicePicker({
           description={hasAnyForLanguage ? undefined : `No ready-made voices in ${language} yet.`}
           onChange={() => setChosen('preset')}
         />
+        {clone && canClone && (
+          <SelectableCard
+            label="My voices"
+            description="A copy of your own voice."
+            checked={mode === 'mine'}
+            onChange={() => setChosen('mine')}
+          />
+        )}
         {spoken.languages.length > 0 && (
           <SelectableCard
             label="Read it myself"
@@ -189,7 +161,7 @@ export function VoicePicker({
                   busy={sample.state === 'loading'}
                   busyLabel="Loading sample…"
                   aria-label={`Play the ${preset.name} sample`}
-                  onClick={() => void sample.play(preset.id, language)}
+                  onClick={() => void sample.play(() => fetchSample(preset.id, language))}
                 >
                   Play sample
                 </Button>
@@ -203,6 +175,13 @@ export function VoicePicker({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {mode === 'mine' && clone && (
+        <div className={styles.panel}>
+          <MyVoicesPanel clone={clone} language={language} selectedId={myVoiceId} onSelect={(id) => { setMyVoiceId(id || undefined); if (id) setChosen('mine') }} />
+          {!choice && <p className={styles.note}>Choose one of your ready voices to continue.</p>}
         </div>
       )}
 

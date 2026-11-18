@@ -12,3 +12,4 @@ export type VoiceChoice =
   | { kind: 'preset'; presetId: string }
   | { kind: 'spoken'; recording: Blob; consent: true; consentVersion: string }
   | { kind: 'my_voice'; myVoiceId: string }
+export type CloneOptions = NonNullable<VoiceOptions['clone']>
