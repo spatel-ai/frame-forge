@@ -1,4 +1,5 @@
 import type { components } from './schema'
+import type { VoiceChoice } from '../features/create/voice/types'
 
 export type Config = components['schemas']['ConfigOut']
 export type Job = components['schemas']['JobOut']
@@ -86,6 +87,7 @@ export function createJob(
   language: string,
   scriptId?: string,
   consent?: { consent: boolean; version: string },
+  voice?: VoiceChoice,
 ): Promise<Job> {
   const body = new FormData()
   body.append('image', image)
@@ -96,7 +98,32 @@ export function createJob(
     body.append('consent', 'true')
     body.append('consent_version', consent.version)
   }
+  // The default voice sends no voice field at all, so the request is the same as before voices existed.
+  if (voice?.kind === 'preset') {
+    body.append('voice_kind', 'preset')
+    body.append('voice_preset_id', voice.presetId)
+  } else if (voice?.kind === 'spoken') {
+    body.append('voice_kind', 'spoken')
+    body.append('voice_recording', voice.recording, voice.recording.type.includes('mp4') ? 'recording.m4a' : 'recording.webm')
+    body.append('voice_consent', 'true')
+    body.append('voice_consent_version', voice.consentVersion)
+  }
   return request<Job>('/api/v1/jobs', { method: 'POST', body })
+}
+
+/** A preset voice's stored sample clip (audio/wav). Needs the login cookie, so it is fetched, not linked. */
+export async function fetchSample(presetId: string, language: string): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(
+      `/api/v1/voice-presets/${encodeURIComponent(presetId)}/sample?language=${encodeURIComponent(language)}`,
+      { credentials: 'same-origin' },
+    )
+  } catch {
+    throw new NetworkError('Network error')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'Sample not available', 'sample_not_found')
+  return res.blob()
 }
 
 const json = (body: unknown): RequestInit => ({
