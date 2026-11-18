@@ -35,8 +35,8 @@ class FakeRecorder {
   }
 }
 
-function Harness({ language = 'English', onChoice }: { language?: string; onChoice: (c: VoiceChoice | null) => void }) {
-  return <VoicePicker options={options} language={language} script="My script" onChange={onChoice} />
+function Harness({ language = 'English', onChoice, opts = options }: { language?: string; onChoice: (c: VoiceChoice | null) => void; opts?: VoiceOptions }) {
+  return <VoicePicker options={opts} language={language} script="My script" onChange={onChoice} />
 }
 
 const play = vi.fn().mockResolvedValue(undefined)
@@ -145,6 +145,20 @@ describe('VoicePicker (T-590)', () => {
     await user.click(screen.getByRole('radio', { name: /Read it myself/ }))
     await user.click(screen.getByRole('button', { name: 'Start recording' }))
     expect(await screen.findByText(/Allow microphone access/)).not.toBeNull()
+  })
+
+  it('R-93 a new consent version is reported to the form without any other change', async () => {
+    const user = userEvent.setup()
+    const onChoice = vi.fn()
+    const { rerender } = render(<Harness language="Punjabi" onChoice={onChoice} />)
+    await user.click(screen.getByRole('radio', { name: /Read it myself/ }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(await screen.findByRole('button', { name: 'Stop recording' }))
+    await user.click(await screen.findByLabelText('This is my own voice.'))
+    expect(onChoice.mock.calls.at(-1)?.[0]).toMatchObject({ consentVersion: 'v1' })
+    const next = { ...options, spoken: { ...options.spoken, consent_version: 'v2' } }
+    rerender(<Harness language="Punjabi" onChoice={onChoice} opts={next} />)
+    await waitFor(() => expect(onChoice.mock.calls.at(-1)?.[0]).toMatchObject({ kind: 'spoken', consentVersion: 'v2' }))
   })
 
   it('spoken is disabled with a reason when MediaRecorder is missing', () => {

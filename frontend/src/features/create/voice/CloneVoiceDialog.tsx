@@ -22,7 +22,7 @@ import { useRecorder } from './useRecorder'
 import styles from './CloneVoiceDialog.module.css'
 
 const NAME_MAX = 40
-const NETWORK_MESSAGE = 'We could not reach Frameforge. Check your connection and try again. Nothing was charged.'
+const UNCONFIRMED = 'We could not confirm whether your voice copy started. Check your voices below before trying again.'
 const POLL_MS = 2000
 
 type Errors = { name?: string; sample?: string; consent?: string }
@@ -51,7 +51,7 @@ export function CloneVoiceDialog({
   // reloaded the page instead of reaching onSubmit.
   return createPortal(
     <Dialog open={open} onClose={onClose} title="Make a copy of your voice">
-      <CloneForm clone={clone} language={language} onReady={onReady} onClose={onClose} />
+      {open && <CloneForm clone={clone} language={language} onReady={onReady} onClose={onClose} />}
     </Dialog>,
     document.body,
   )
@@ -112,15 +112,16 @@ function CloneForm({
     onSettled: () => {
       sent.current = false
       void invalidateWallet(queryClient)
+      void queryClient.invalidateQueries({ queryKey: myVoicesKey })
     },
     onSuccess: (voice) => {
       setStarted(voice)
       void queryClient.invalidateQueries({ queryKey: myVoicesKey })
     },
     onError: (err) => {
-      if (err instanceof NetworkError) return setFailure({ title: 'We could not reach Frameforge', message: NETWORK_MESSAGE })
+      if (err instanceof NetworkError) return setFailure({ title: 'We could not reach Frameforge', message: UNCONFIRMED })
       if (!(err instanceof ApiError))
-        return setFailure({ title: 'Something went wrong', message: 'Something went wrong. Try again. Nothing was charged.' })
+        return setFailure({ title: 'Something went wrong', message: UNCONFIRMED })
       if (err.status === 402) return setFailure({ title: 'Not enough credits', message: err.message, credits: true })
       if (err.code === 'email_not_verified') {
         void queryClient.invalidateQueries({ queryKey: meKey })
@@ -147,7 +148,10 @@ function CloneForm({
       if (err.code === 'sample_too_short' || err.code === 'sample_too_long' || err.code.startsWith('recording_')) {
         return setServerErrors({ sample: err.message })
       }
-      setFailure({ title: 'We could not start your voice copy', message: `${err.message} Nothing was charged.` })
+      // A 4xx the server refused before charging says so; anything else (5xx, unknown) may have charged.
+      if (err.status >= 400 && err.status < 500)
+        return setFailure({ title: 'We could not start your voice copy', message: `${err.message} Nothing was charged.` })
+      setFailure({ title: 'We could not start your voice copy', message: UNCONFIRMED })
     },
   })
 
@@ -176,7 +180,6 @@ function CloneForm({
     return (
       <Progress
         initial={started}
-        price={price}
         onReady={onReady}
         onClose={onClose}
         onRetry={() => {
@@ -261,23 +264,22 @@ function CloneForm({
 
 function Progress({
   initial,
-  price,
   onReady,
   onClose,
   onRetry,
 }: {
   initial: MyVoice
-  price: string
   onReady: (voiceId: string) => void
   onClose: () => void
   onRetry: () => void
 }) {
   const queryClient = useQueryClient()
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: myVoiceKey(initial.id),
     queryFn: () => getMyVoice(initial.id),
     placeholderData: initial,
-    refetchInterval: (q) => (q.state.data && q.state.data.status !== 'cloning' ? false : POLL_MS),
+    retry: false,
+    refetchInterval: (q) => (q.state.status === 'error' || (q.state.data && q.state.data.status !== 'cloning') ? false : POLL_MS),
   })
   const voice = data ?? initial
   const done = useRef(false)
@@ -289,27 +291,34 @@ function Progress({
     if (voice.status === 'ready') onReady(voice.id)
   }, [voice.status, voice.id, queryClient, onReady])
 
+  const gone = error instanceof ApiError && error.status === 404
   return (
     <div className={styles.form}>
-      {voice.status === 'cloning' && (
+      {gone && (
+        <Banner tone="warning" title="This voice is no longer available">
+          This voice is no longer available.
+        </Banner>
+      )}
+      {!gone && voice.status === 'cloning' && (
         <>
           <p className={styles.heading} role="status">Making "{voice.name}"</p>
           <p className={styles.note}>This can take a minute. You can leave this page.</p>
         </>
       )}
-      {voice.status === 'ready' && (
+      {!gone && voice.status === 'ready' && (
         <Banner tone="success" title="Your voice is ready">
           "{voice.name}" is now chosen for your video.
         </Banner>
       )}
-      {voice.status === 'failed' && (
+      {!gone && voice.status === 'failed' && (
         <Banner tone="danger" title="We could not copy your voice">
-          {voice.failure_reason ? `${voice.failure_reason} ` : ''}Your {price} credits were returned. Record again in a quiet place.
+          {voice.failure_reason ?? 'The copy did not finish.'}
+          {voice.failure_reason ? '' : ' See your wallet for any credits returned.'}
         </Banner>
       )}
-      {voice.status === 'needs_review' && (
+      {!gone && voice.status === 'needs_review' && (
         <Banner tone="info" title="We are checking this voice">
-          Your credits are safe; staff will review it. You do not need to do anything.
+          {voice.failure_reason ?? 'Staff will review it. You do not need to do anything. See your wallet for any credits returned.'}
         </Banner>
       )}
       <DialogActions>

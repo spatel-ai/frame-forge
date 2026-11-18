@@ -146,7 +146,9 @@ export function MyVoicesPanel({
                 </div>
                 {v.status === 'failed' && v.failure_reason && <p className={styles.note}>{v.failure_reason}</p>}
                 {v.status === 'needs_review' && (
-                  <p className={styles.note}>We are checking this voice. Your credits are safe; staff will review it.</p>
+                  <p className={styles.note}>
+                    {v.failure_reason ?? 'We are checking this voice. Staff will review it. See your wallet for any credits returned.'}
+                  </p>
                 )}
                 <div className={styles.actions}>
                   {isReady(v) && playButton(v)}
