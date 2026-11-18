@@ -1780,9 +1780,9 @@
     "starts_after": "T-582",
     "task": "Decisions D-078 and D-079, M5.7 tasks, the Release B interface sheet, regenerated API types",
     "acceptance": "Every shared name is written down; the tracker cross-check passes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commit f86ea2d: D-078, D-079, Release B interface sheet, M5.7 tasks, regenerated API types; sync cross-check passed"
   },
   {
     "id": "T-590",
@@ -1795,9 +1795,9 @@
     "starts_after": "T-589",
     "task": "Create: gender and voice dropdowns, Play sample, the Punjabi spoken script with mic recording and voice consent",
     "acceptance": "Picker hidden without `voice_options`; the chosen voice reaches `POST /jobs`; Vitest passes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commit 440f79b: VoicePicker, useRecorder, createJob voice fields; Vitest; browser flows 1-2 pass at 13 Chromium widths (T-595)"
   },
   {
     "id": "T-591",
@@ -1810,9 +1810,9 @@
     "starts_after": "T-589",
     "task": "Cloning backend: `my-voices` routes, table, charge and refund, lock-in call, restart recovery, staff command, `my_voice` jobs",
     "acceptance": "`./check.sh` passes; cap, consent, ownership, refund and restart tests",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commits 460f3e0..b834d2a: my_voices package, migration 0016, clone ledger kinds, my_voice jobs, email gate, clone consent, AVATAR_CLONING_ENABLED; check.sh 854 passed"
   },
   {
     "id": "T-592",
@@ -1825,9 +1825,9 @@
     "starts_after": "T-589",
     "task": "Playwright helpers with a fake microphone",
     "acceptance": "A test can record N seconds in Chromium without a real device",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commit e1801f5: Chromium fake-mic flags, voice-helpers.ts, voice-mic.spec.ts"
   },
   {
     "id": "T-593",
@@ -1840,9 +1840,9 @@
     "starts_after": "T-590, T-591",
     "task": "Create: \"My voices\" group, record-to-clone dialog, voice list with delete",
     "acceptance": "Matches the boards; cap and failures shown plainly; Vitest passes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commit bf0b0ce: My voices panel, clone dialog, list and delete; Vitest 646 passed"
   },
   {
     "id": "T-594",
@@ -1855,9 +1855,9 @@
     "starts_after": "T-591, T-593",
     "task": "HLD, tracker, My-Voices board and DEPLOY.md from the merged code",
     "acceptance": "Matches the code; no new claims",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commit cc96cf5 plus 8ef5982: HLD §5.6/§5.7, DEPLOY section, My-Voices board, as-built note"
   },
   {
     "id": "T-595",
@@ -1870,9 +1870,9 @@
     "starts_after": "T-592, T-593",
     "task": "End-to-end voice flows in Playwright on the mock stack, phone, tablet and desktop",
     "acceptance": "Every flow in the exit evidence passes",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commits bb41c9f..db06295: voice-flows.spec.ts; found and closed nested-form bug and 202-body bug; all flows pass at 13 Chromium widths incl. double-submit"
   },
   {
     "id": "T-596",
@@ -1885,9 +1885,9 @@
     "starts_after": "T-594, T-595",
     "task": "Final review of the merged milestone; Gate B and D report",
     "acceptance": "Mock checks pass; report lists what stays unverified",
-    "status": "To do",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Opus review: no critical/high; 9 findings fixed (3ecab77, ac4fd44, 6e748b7); one deferred (R-96); backend 865 passed, frontend 658 passed"
   },
   {
     "id": "T-597",

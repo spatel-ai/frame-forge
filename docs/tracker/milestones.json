@@ -77,7 +77,7 @@
     "milestone": "Voice choice",
     "outcome": "The backend lets a customer choose a gender and a preset voice, play a sample, or record a spoken script; designs for every device, including cloning",
     "depends_on": "M5.5 job code (T-553), owner answers of 2026-11-17",
-    "status": "Planned"
+    "status": "Done"
   },
   {
     "id": "M5.7",
@@ -85,7 +85,7 @@
     "milestone": "Voice integration and cloning",
     "outcome": "Create offers preset voices with samples, the Punjabi spoken script, and \"My voices\" (cloning, up to 5); tested on mock data; frontend preview on Vercel",
     "depends_on": "M5.6 (T-582), owner request of 2026-11-18 (D-078, D-079)",
-    "status": "Planned"
+    "status": "In progress"
   },
   {
     "id": "M6",
