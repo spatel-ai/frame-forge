@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from ..auth.deps import CurrentUser, current_user
 from ..core.config import Settings
 from ..core.errors import ApiError, ErrorOut
+from ..jobs.routes import _require_confirmed_email as require_confirmed_email
 from ..media.recording import RecordingError, RecordingToolMissing, prepare_recording
 from .models import READY
 from .schemas import MyVoiceOut, MyVoicesOut
@@ -75,7 +76,7 @@ def list_my_voices(request: Request, user: User) -> MyVoicesOut:
     "",
     status_code=202,
     response_model=MyVoiceOut,
-    responses={401: _ERR, 402: _ERR, 404: _ERR, 422: _ERR, 503: _ERR},
+    responses={401: _ERR, 402: _ERR, 403: _ERR, 404: _ERR, 422: _ERR, 503: _ERR},
     summary="Clone a voice from a recorded sample (150 credits); the clone runs in the background",
 )
 async def create_my_voice(
@@ -89,19 +90,22 @@ async def create_my_voice(
 ) -> MyVoiceOut:
     settings = _settings(request)
     service = _service(request)
-    # D-073: own voice only, with its own consent.
+    # D-073: own voice only, with the clone consent (its own wording and version). The form
+    # fields keep the interface sheet's names.
     if voice_consent is not True:
         raise _invalid(
             "voice_consent_required",
             "voice_consent",
-            "Confirm this is your own voice and you agree to it being sent to our voice provider.",
+            "Confirm this is your own voice and you agree to a copy of it being made.",
         )
-    if voice_consent_version != settings.voice_consent_version:
+    if voice_consent_version != settings.clone_consent_version:
         raise _invalid(
             "voice_consent_outdated",
             "voice_consent",
             "The voice consent wording has changed. Reload the page and try again.",
         )
+    # Same rule as making a video: a confirmed email (403 email_not_verified).
+    require_confirmed_email(user)
     clean_name = (name or "").strip()
     if not 1 <= len(clean_name) <= MAX_NAME:
         raise _invalid(
@@ -138,7 +142,7 @@ async def create_my_voice(
             "Making a voice is not available right now. Please try again later.",
             "recording_unavailable",
         ) from None
-    voice = service.create(user.id, clean_name, recording, settings.voice_consent_version)
+    voice = service.create(user.id, clean_name, recording, settings.clone_consent_version)
     return _out(voice)
 
 
