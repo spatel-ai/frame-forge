@@ -405,7 +405,7 @@ export function JobForm({
           {`Make my voice · ${formatCredits(config.voice_price_credits)} credits`}
         </Button>
         {!consent && <p className={styles.unconfirmed}>Tick the box above to continue.</p>}
-        {!voice && <p className={styles.unconfirmed}>Finish the voice recording and its box above to continue.</p>}
+        {!voice && <p className={styles.unconfirmed}>Finish choosing the voice above to continue.</p>}
       </div>
     </form>
   )
