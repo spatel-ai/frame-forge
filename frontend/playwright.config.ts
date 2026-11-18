@@ -27,7 +27,14 @@ export default defineConfig({
     DEVICES.map((device) => ({
       name: `${engine}-${device.id}`,
       metadata: { engine, device },
-      use: { browserName: engine, viewport: { width: device.width, height: device.height } },
+      use: {
+        browserName: engine,
+        viewport: { width: device.width, height: device.height },
+        // Chromium only: a fake microphone for voice tests (e2e/voice-helpers.ts). WebKit has no such flags.
+        ...(engine === 'chromium'
+          ? { launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }, permissions: ['microphone'] }
+          : {}),
+      },
     })),
   ),
 })
