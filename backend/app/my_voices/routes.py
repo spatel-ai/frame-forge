@@ -173,7 +173,13 @@ def get_my_voice_preview(request: Request, user: User, voice_id: str) -> FileRes
     return FileResponse(path, media_type=_MEDIA_TYPES.get(extension, "application/octet-stream"))
 
 
-@router.delete("/{voice_id}", status_code=204, response_class=Response, responses=_OWNED)
+@router.delete(
+    "/{voice_id}",
+    status_code=204,
+    response_class=Response,
+    # 409 voice_busy: the voice is still cloning (T-596).
+    responses={**_OWNED, 409: _ERR},
+)
 def delete_my_voice(request: Request, user: User, voice_id: str) -> Response:
     _service(request).delete(user.id, voice_id)
     return Response(status_code=204)

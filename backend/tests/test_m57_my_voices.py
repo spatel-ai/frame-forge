@@ -91,6 +91,18 @@ class FolderGone(MockProvider):
         return cloned
 
 
+class SlowClone(MockProvider):
+    """The clone takes `seconds` before it returns (to be still running at shutdown)."""
+
+    def __init__(self, settings, seconds):
+        super().__init__(settings)
+        self.seconds = seconds
+
+    async def clone_voice(self, sample, lock_in_text, language):
+        await asyncio.sleep(self.seconds)
+        return await super().clone_voice(sample, lock_in_text, language)
+
+
 def start(settings, provider=None):
     return TestClient(
         create_app(settings, provider=provider or MockProvider(settings), start_poller=False),
@@ -511,6 +523,63 @@ def test_delete_hides_the_voice_removes_files_and_frees_a_slot(owner, settings, 
     assert owner.delete(f"/api/v1/my-voices/{voice_id}").status_code == 404
     assert balance(owner, owner.user_id) == before
     assert post(owner, samples["good"]).status_code == 202
+
+
+def test_delete_while_cloning_is_409_voice_busy_and_changes_nothing(owner, settings):
+    """T-596: a voice whose paid clone is running cannot be deleted; nothing changes."""
+    voice_id = seed_voice(owner, owner.user_id, "cloning")
+    folder = settings.cloned_voices_dir / voice_id
+    folder.mkdir(parents=True)
+    (folder / "sample.wav").write_bytes(b"RIFF")
+    before = balance(owner, owner.user_id)
+    r = owner.delete(f"/api/v1/my-voices/{voice_id}")
+    assert r.status_code == 409
+    assert r.json() == {
+        "detail": "This voice is still being made. You can delete it when it is ready or has "
+        "failed.",
+        "code": "voice_busy",
+    }
+    row = sql(owner, "SELECT status, deleted_at FROM cloned_voices WHERE id = :i", i=voice_id)[0]
+    assert tuple(row) == ("cloning", None)
+    assert (folder / "sample.wav").exists()
+    assert balance(owner, owner.user_id) == before
+    listed = owner.get("/api/v1/my-voices").json()
+    assert voice_id in [v["id"] for v in listed["voices"]]
+
+
+def test_shutdown_waits_for_a_clone_that_finishes_in_time(settings, sign_up, grant, samples):
+    """T-596: shutdown waits (bounded) for a running clone, so its outcome is recorded."""
+    with start(settings, SlowClone(settings, 0.5)) as c:
+        user = sign_up(c)
+        grant(c, user, CREDITS)
+        r = post(c, samples["good"])
+        assert r.status_code == 202, r.text
+        voice_id = r.json()["id"]
+    with start(settings) as c:
+        voice = c.app.state.my_voices.get_owned(user, voice_id)
+        assert voice["status"] == "ready" and voice["provider_voice_id"]
+        assert balance(c, user) == CREDITS - 150
+
+
+def test_shutdown_cancels_a_clone_past_the_bound(settings, sign_up, grant, samples, monkeypatch):
+    """T-596: a clone still running after the bound is cancelled; the next startup moves it to
+    needs_review with the charge kept, and it is never cloned again."""
+    monkeypatch.setattr("app.main.CLONE_SHUTDOWN_WAIT_SECONDS", 0.1)
+    slow = SlowClone(settings, 30)
+    with start(settings, slow) as c:
+        user = sign_up(c)
+        grant(c, user, CREDITS)
+        r = post(c, samples["good"])
+        assert r.status_code == 202, r.text
+        voice_id = r.json()["id"]
+        began = time.monotonic()
+    assert time.monotonic() - began < 5
+    fresh = MockProvider(settings)
+    with start(settings, fresh) as c:
+        voice = c.app.state.my_voices.get_owned(user, voice_id)
+        assert voice["status"] == "needs_review" and "restart" in voice["failure_reason"]
+        assert balance(c, user) == CREDITS - 150
+        assert fresh.clone_count == 0
 
 
 def test_preview_not_found_until_ready(owner):
