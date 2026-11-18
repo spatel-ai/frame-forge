@@ -1283,3 +1283,35 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** How a `custom_voice_id` is passed to the speech model is still not shown on any fal.ai page (`voice_setting.voice_id` is the likely field). Until a live test passes, cloning is MOCK-VERIFIED only and may fail live.
 
 **Validation:** Mock tests of the cap, consent, ownership, charges and refunds. One owner-approved live test (about $1.60: one clone, one English and one Hindi speech call) before launch (D-076). Not verified — requires documentation review, execution, or live integration testing.
+
+---
+
+## D-080 — Cloning has its own consent, needs a confirmed email, and is off with the real provider until switched on
+
+**Status:** Assumed (engineering default taken while the owner was away, 2026-11-18; owner to confirm) · 2026-11-18 · Area: backend
+
+**Choice:** `POST /my-voices` needs a confirmed email (403 `email_not_verified`), as making a video does. Cloning has its own consent wording and version (`clone_consent_text`, "2026-11-18"): "This is my own voice. I agree to it being sent to our voice provider to make a copy of my voice for my videos. The provider may keep that copy even after I delete it here." `AVATAR_CLONING_ENABLED` switches cloning; unset, it is on with the mock provider and off with fal.
+
+**Alternatives:** Reusing the M5.6 voice consent ("to make this video"); cloning on by default everywhere.
+
+**Why:** A clone charges 150 credits and keeps a biometric copy at the provider after our delete (Q-23), so the consent must say so; the live clone contract is unverified (R-94), so customers must not be charged for it before the owner's live test.
+
+**Trade-off:** Production shows no "My voices" until the owner sets the switch. The consent wording needs the owner's (and possibly legal) review.
+
+**Validation:** Mock tests for the 403, the consent version and the switch's default rule (T-591 round 1).
+
+---
+
+## D-081 — Which clone failures return the 150 credits
+
+**Status:** Assumed (engineering default from the T-596 review, 2026-11-18; owner to confirm) · 2026-11-18 · Area: backend
+
+**Choice:** The clone is submitted once and its status polled, as videos are. A refusal at submit (4xx), a finished-with-error request, or a 4xx result other than 408/409/429 returns the credits (`failed`). Any error after submission while checking status, a 408/409/429/5xx result, or a timeout keeps the charge for staff review (`needs_review`). Never resubmitted. A voice still being made cannot be deleted (409 `voice_busy`); shutdown waits up to 10 s for clones.
+
+**Alternatives:** One call that submits and waits (`subscribe_async`), where any 4xx on a status check refunded although fal may still finish and bill the clone.
+
+**Why:** backend/CLAUDE.md money rule 5: never retry a paid call with an unknown outcome; return credits only on a clear failure.
+
+**Trade-off:** Some customers wait for staff after a provider hiccup instead of an instant refund.
+
+**Validation:** Mock tests per error class (test_m57_provider.py). How fal reports and bills each case: Not verified — requires documentation review, execution, or live integration testing (R-94).

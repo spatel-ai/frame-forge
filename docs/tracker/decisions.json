@@ -867,5 +867,27 @@
     "trade_off": "How a `custom_voice_id` is passed to the speech model is still not shown on any fal.ai page (`voice_setting.voice_id` is the likely field). Until a live test passes, cloning is MOCK-VERIFIED only and may fail live.",
     "validation": "Mock tests of the cap, consent, ownership, charges and refunds. One owner-approved live test (about $1.60: one clone, one English and one Hindi speech call) before launch (D-076). Not verified — requires documentation review, execution, or live integration testing.",
     "date": "2026-11-18"
+  },
+  {
+    "id": "D-080",
+    "decision": "Cloning has its own consent, needs a confirmed email, and is off with the real provider until switched on",
+    "status": "Assumed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "`POST /my-voices` needs a confirmed email (403 `email_not_verified`), as making a video does. Cloning has its own consent wording and version (`clone_consent_text`, \"2026-11-18\"): \"This is my own voice. I agree to it being sent to our voice provider to make a copy of my voice for my videos. The provider may keep that copy even after I delete it here.\" `AVATAR_CLONING_ENABLED` switches cloning; unset, it is on with the mock provider and off with fal.",
+    "trade_off": "Production shows no \"My voices\" until the owner sets the switch. The consent wording needs the owner's (and possibly legal) review.",
+    "validation": "Mock tests for the 403, the consent version and the switch's default rule (T-591 round 1).",
+    "date": "2026-11-18"
+  },
+  {
+    "id": "D-081",
+    "decision": "Which clone failures return the 150 credits",
+    "status": "Assumed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "The clone is submitted once and its status polled, as videos are. A refusal at submit (4xx), a finished-with-error request, or a 4xx result other than 408/409/429 returns the credits (`failed`). Any error after submission while checking status, a 408/409/429/5xx result, or a timeout keeps the charge for staff review (`needs_review`). Never resubmitted. A voice still being made cannot be deleted (409 `voice_busy`); shutdown waits up to 10 s for clones.",
+    "trade_off": "Some customers wait for staff after a provider hiccup instead of an instant refund.",
+    "validation": "Mock tests per error class (test_m57_provider.py). How fal reports and bills each case: Not verified — requires documentation review, execution, or live integration testing (R-94).",
+    "date": "2026-11-18"
   }
 ]

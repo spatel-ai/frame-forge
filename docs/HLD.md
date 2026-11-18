@@ -410,15 +410,22 @@ voice can be used only in a job whose language it was made for; otherwise 422
 - The charge is 150 credits (`clone_price_credits`), taken in the same transaction that inserts
   the voice row. If the balance is short, nothing is stored and the answer is 402
   `insufficient_credits`.
-- A clear failure (`ProviderError`: the upload fails, or the provider answers with a 4xx) moves the
-  voice to `failed`. The 150 credits are returned in the same transaction.
+- A clear failure (`ProviderError`) moves the voice to `failed`, and the 150 credits are returned in
+  the same transaction. A clear failure is: the upload fails, the clone request is refused with a 4xx
+  when it is submitted, or fal reports the submitted request as finished with an error or refuses the
+  result with a 4xx other than 408/409/429 (T-596; whether fal bills these is Not verified, R-94).
+- After the request is submitted, any error while checking its status, a 408/409/429/5xx on the
+  result, or the timeout (`voice_timeout_seconds`, with a best-effort cancel) is an unknown outcome.
 - An unknown outcome (any other error, or a clone answer with no voice id), a failed lock-in, or a
   failed preview write moves the voice to `needs_review`. The charge is kept. A voice id that came
   back is stored for staff.
 - A clone is never retried automatically. The clone and return ledger entries are each written
   once per voice.
 - A job that uses a ready voice pays the usual 10-credit voice charge, as every voice does (D-038).
-- Deleting a voice moves no money.
+- Deleting a voice moves no money. A voice still `cloning` cannot be deleted: 409 `voice_busy` (T-596).
+
+**Shutdown.** Before the database closes, shutdown waits up to 10 s for clones in progress, then
+cancels the rest; recovery below handles them (T-596).
 
 **Restart recovery.** At startup (`main.py`), every voice still at `cloning` moves to
 `needs_review` with a message that making it was interrupted. Its charge is kept, and it is not
