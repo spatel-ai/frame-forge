@@ -102,6 +102,8 @@ E2E_VOICE=1 npm run e2e -- --grep @g-voice --project=chromium-390   # or every c
 npm run e2e:backend -- up        # afterwards, before a layout run: restores the in-progress video
 ```
 
+A layout run straight after `voice` aborts with "missing seeded videos" until `up` is run again.
+
 Each test makes its own confirmed account by SQL in the e2e database (a copy of the seeded one) and grants
 credits with the development grant command, so parallel workers never share a wallet or the voice cap.
 
