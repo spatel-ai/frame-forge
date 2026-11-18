@@ -24,6 +24,8 @@ const DESCRIPTIONS: Record<LedgerEntry['kind'], string> = {
   purchase: 'Credits bought',
   voice_charge: 'Voice generated',
   voice_return: 'Voice failed, credits returned',
+  clone_charge: 'Voice copy made',
+  clone_return: 'Voice copy failed, credits returned',
   hold: 'Reserved for a video',
   capture: 'Video delivered',
   release: 'Video failed, credits returned',
