@@ -133,6 +133,17 @@
             ],
             "title": "Language"
           },
+          "my_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Voice Id"
+          },
           "script": {
             "anyOf": [
               {
@@ -166,6 +177,28 @@
             ],
             "title": "Start Template Id"
           },
+          "voice_consent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent"
+          },
+          "voice_consent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent Version"
+          },
           "voice_from_job_id": {
             "anyOf": [
               {
@@ -176,12 +209,97 @@
               }
             ],
             "title": "Voice From Job Id"
+          },
+          "voice_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Kind"
+          },
+          "voice_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Preset Id"
+          },
+          "voice_recording": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Recording"
           }
         },
         "required": [
           "image"
         ],
         "title": "Body_create_job_api_v1_jobs_post",
+        "type": "object"
+      },
+      "Body_create_my_voice_api_v1_my_voices_post": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "sample": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample"
+          },
+          "voice_consent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent"
+          },
+          "voice_consent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Consent Version"
+          }
+        },
+        "title": "Body_create_my_voice_api_v1_my_voices_post",
         "type": "object"
       },
       "ChangePasswordIn": {
@@ -200,6 +318,61 @@
           "new_password"
         ],
         "title": "ChangePasswordIn",
+        "type": "object"
+      },
+      "CloneOptionsOut": {
+        "description": "`/config` `voice_options.clone`; null when cloning is turned off.",
+        "properties": {
+          "consent_text": {
+            "title": "Consent Text",
+            "type": "string"
+          },
+          "consent_version": {
+            "title": "Consent Version",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "max_seconds": {
+            "title": "Max Seconds",
+            "type": "number"
+          },
+          "max_voices": {
+            "title": "Max Voices",
+            "type": "integer"
+          },
+          "min_seconds": {
+            "title": "Min Seconds",
+            "type": "number"
+          },
+          "price_credits": {
+            "title": "Price Credits",
+            "type": "integer"
+          },
+          "sample_texts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sample Texts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "languages",
+          "price_credits",
+          "max_voices",
+          "min_seconds",
+          "max_seconds",
+          "sample_texts",
+          "consent_text",
+          "consent_version"
+        ],
+        "title": "CloneOptionsOut",
         "type": "object"
       },
       "ConfigOut": {
@@ -303,6 +476,16 @@
               }
             ],
             "title": "Support Email"
+          },
+          "voice_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceOptionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "voice_price_credits": {
             "title": "Voice Price Credits",
@@ -504,6 +687,17 @@
             "title": "Language",
             "type": "string"
           },
+          "my_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Voice Id"
+          },
           "needs_review": {
             "title": "Needs Review",
             "type": "boolean"
@@ -594,6 +788,39 @@
               }
             ],
             "title": "Voice From Job Id"
+          },
+          "voice_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Kind"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          },
+          "voice_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Preset Id"
           },
           "voice_reusable": {
             "title": "Voice Reusable",
@@ -783,7 +1010,9 @@
               "capture",
               "release",
               "adjustment",
-              "refund"
+              "refund",
+              "clone_charge",
+              "clone_return"
             ],
             "title": "Kind",
             "type": "string"
@@ -872,6 +1101,86 @@
           "razorpay_signature"
         ],
         "title": "MockCompleteOut",
+        "type": "object"
+      },
+      "MyVoiceOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "cloning",
+              "ready",
+              "failed",
+              "needs_review"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "languages",
+          "failure_reason",
+          "created_at"
+        ],
+        "title": "MyVoiceOut",
+        "type": "object"
+      },
+      "MyVoicesOut": {
+        "properties": {
+          "max_voices": {
+            "title": "Max Voices",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          },
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/MyVoiceOut"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices",
+          "max_voices",
+          "used"
+        ],
+        "title": "MyVoicesOut",
         "type": "object"
       },
       "OrderOut": {
@@ -1197,6 +1506,38 @@
         "title": "SignupIn",
         "type": "object"
       },
+      "SpokenVoiceOut": {
+        "description": "The customer's own recorded voice (Punjabi first).",
+        "properties": {
+          "consent_text": {
+            "title": "Consent Text",
+            "type": "string"
+          },
+          "consent_version": {
+            "title": "Consent Version",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "max_seconds": {
+            "title": "Max Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "languages",
+          "consent_text",
+          "consent_version",
+          "max_seconds"
+        ],
+        "title": "SpokenVoiceOut",
+        "type": "object"
+      },
       "TemplateOut": {
         "properties": {
           "duration_ms": {
@@ -1417,6 +1758,87 @@
           "wallet"
         ],
         "title": "VerifyOut",
+        "type": "object"
+      },
+      "VoiceOptionsOut": {
+        "properties": {
+          "clone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloneOptionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/VoicePresetOut"
+            },
+            "title": "Presets",
+            "type": "array"
+          },
+          "sample_texts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sample Texts",
+            "type": "object"
+          },
+          "spoken": {
+            "$ref": "#/components/schemas/SpokenVoiceOut"
+          }
+        },
+        "required": [
+          "presets",
+          "sample_texts",
+          "spoken"
+        ],
+        "title": "VoiceOptionsOut",
+        "type": "object"
+      },
+      "VoicePresetOut": {
+        "properties": {
+          "gender": {
+            "enum": [
+              "female",
+              "male"
+            ],
+            "title": "Gender",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sample_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "gender",
+          "languages",
+          "sample_languages"
+        ],
+        "title": "VoicePresetOut",
         "type": "object"
       },
       "WalletOut": {
@@ -2302,6 +2724,16 @@
               }
             },
             "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "summary": "Create Job"
@@ -2598,6 +3030,318 @@
           }
         },
         "summary": "Get Video"
+      }
+    },
+    "/api/v1/my-voices": {
+      "get": {
+        "operationId": "list_my_voices_api_v1_my_voices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoicesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "List My Voices",
+        "tags": [
+          "my-voices"
+        ]
+      },
+      "post": {
+        "operationId": "create_my_voice_api_v1_my_voices_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_my_voice_api_v1_my_voices_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Clone a voice from a recorded sample (150 credits); the clone runs in the background",
+        "tags": [
+          "my-voices"
+        ]
+      }
+    },
+    "/api/v1/my-voices/{voice_id}": {
+      "delete": {
+        "operationId": "delete_my_voice_api_v1_my_voices__voice_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "voice_id",
+            "required": true,
+            "schema": {
+              "title": "Voice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete My Voice",
+        "tags": [
+          "my-voices"
+        ]
+      },
+      "get": {
+        "operationId": "get_my_voice_api_v1_my_voices__voice_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "voice_id",
+            "required": true,
+            "schema": {
+              "title": "Voice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get My Voice",
+        "tags": [
+          "my-voices"
+        ]
+      }
+    },
+    "/api/v1/my-voices/{voice_id}/preview": {
+      "get": {
+        "operationId": "get_my_voice_preview_api_v1_my_voices__voice_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "voice_id",
+            "required": true,
+            "schema": {
+              "title": "Voice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/wav": {}
+            },
+            "description": "The clip spoken right after cloning."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get My Voice Preview",
+        "tags": [
+          "my-voices"
+        ]
       }
     },
     "/api/v1/payments/mock/complete": {
@@ -3284,6 +4028,73 @@
         "summary": "A template's preview clip (video/mp4)",
         "tags": [
           "templates"
+        ]
+      }
+    },
+    "/api/v1/voice-presets/{preset_id}/sample": {
+      "get": {
+        "operationId": "get_sample_api_v1_voice_presets__preset_id__sample_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "title": "Language",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/wav": {}
+            },
+            "description": "The stored sample clip."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "A preset voice's stored sample clip; never calls the provider",
+        "tags": [
+          "voice-presets"
         ]
       }
     },

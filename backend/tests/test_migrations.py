@@ -46,6 +46,7 @@ EXPECTED_COLUMNS = {
     "voice_preset_id",
     "voice_consent_version",
     "voice_consent_at",
+    "my_voice_id",  # 0016 (T-591, M5.7)
 }
 
 
@@ -58,7 +59,7 @@ def test_upgrade_and_downgrade_in_throwaway_schema(empty_schema, admin_engine):
     assert insp.has_table("jobs", schema=schema)
     columns = insp.get_columns("jobs", schema=schema)
     assert {c["name"] for c in columns} == EXPECTED_COLUMNS
-    assert len(columns) == 33
+    assert len(columns) == 34
     assert insp.get_pk_constraint("jobs", schema=schema)["constrained_columns"] == ["id"]
     assert any(i["column_names"] == ["status"] for i in insp.get_indexes("jobs", schema=schema))
 

@@ -88,6 +88,25 @@ E2E_WORKERS=2 npm run e2e                            # default 3 parallel browse
 
 Project names: `chromium-320`, `webkit-1920`, `chromium-667x375`, `webkit-1180x820`, and so on.
 
+## Voice flows (M5.7, opt-in)
+
+`e2e/tests/voice-flows.spec.ts` (tag `@g-voice`) drives preset voices, "Read it myself", cloning, the cap,
+402 and delete in Chromium with a fake microphone. It is skipped unless `E2E_VOICE=1`, because it needs a
+backend that finishes videos and has preset sample clips (mock tones), unlike the layout seed. Mock only.
+
+```bash
+cd frontend
+npm run e2e:backend -- up        # the normal seed first
+npm run e2e:backend -- voice     # mock sample clips, then restart with 1 s polling
+E2E_VOICE=1 npm run e2e -- --grep @g-voice --project=chromium-390   # or every chromium-* project
+npm run e2e:backend -- up        # afterwards, before a layout run: restores the in-progress video
+```
+
+A layout run straight after `voice` aborts with "missing seeded videos" until `up` is run again.
+
+Each test makes its own confirmed account by SQL in the e2e database (a copy of the seeded one) and grants
+credits with the development grant command, so parallel workers never share a wallet or the voice cap.
+
 ## Results
 
 Written to `e2e/results/` (git-ignored): `summary.md` (counts per screen and check, per width, top offenders),

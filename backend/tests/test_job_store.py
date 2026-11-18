@@ -188,6 +188,7 @@ def test_timestamps_round_trip_as_now_iso_text(database_url, owner):
             "voice_preset_id",
             "voice_consent_version",
             "voice_consent_at",
+            "my_voice_id",  # 0016 (T-591, M5.7)
         ]
         assert (job["price_credits"], job["approve_attempt"], job["needs_review"]) == (
             None,

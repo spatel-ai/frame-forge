@@ -1,4 +1,5 @@
 import type { components } from './schema'
+import type { VoiceChoice } from '../features/create/voice/types'
 
 export type Config = components['schemas']['ConfigOut']
 export type Job = components['schemas']['JobOut']
@@ -58,8 +59,12 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, detailToMessage(detail, `Request failed (${res.status})`), code, fields)
   }
-  // 202 and 204 answers have no body.
-  if (res.status === 202 || res.status === 204) return undefined as T
+  // 204 has no body. A 202 may carry one (POST /my-voices answers the new voice) or not (forgot password).
+  if (res.status === 204) return undefined as T
+  if (res.status === 202) {
+    const text = await res.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  }
   return (await res.json()) as T
 }
 
@@ -86,6 +91,7 @@ export function createJob(
   language: string,
   scriptId?: string,
   consent?: { consent: boolean; version: string },
+  voice?: VoiceChoice,
 ): Promise<Job> {
   const body = new FormData()
   body.append('image', image)
@@ -96,7 +102,35 @@ export function createJob(
     body.append('consent', 'true')
     body.append('consent_version', consent.version)
   }
+  // The default voice sends no voice field at all, so the request is the same as before voices existed.
+  if (voice?.kind === 'preset') {
+    body.append('voice_kind', 'preset')
+    body.append('voice_preset_id', voice.presetId)
+  } else if (voice?.kind === 'spoken') {
+    body.append('voice_kind', 'spoken')
+    body.append('voice_recording', voice.recording, voice.recording.type.includes('mp4') ? 'recording.m4a' : 'recording.webm')
+    body.append('voice_consent', 'true')
+    body.append('voice_consent_version', voice.consentVersion)
+  } else if (voice?.kind === 'my_voice') {
+    body.append('voice_kind', 'my_voice')
+    body.append('my_voice_id', voice.myVoiceId)
+  }
   return request<Job>('/api/v1/jobs', { method: 'POST', body })
+}
+
+/** A preset voice's stored sample clip (audio/wav). Needs the login cookie, so it is fetched, not linked. */
+export async function fetchSample(presetId: string, language: string): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(
+      `/api/v1/voice-presets/${encodeURIComponent(presetId)}/sample?language=${encodeURIComponent(language)}`,
+      { credentials: 'same-origin' },
+    )
+  } catch {
+    throw new NetworkError('Network error')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'Sample not available', 'sample_not_found')
+  return res.blob()
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -224,3 +258,38 @@ export function createBanner(name: string, file: File): Promise<Banner> {
 }
 export const deleteBanner = (id: string) =>
   request<void>(`/api/v1/banners/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+// My voices (T-593, D-079): the customer's own cloned voices. The server decides the price, the cap and every status.
+export type MyVoice = components['schemas']['MyVoiceOut']
+export type MyVoices = components['schemas']['MyVoicesOut']
+export type MyVoiceStatus = MyVoice['status']
+
+/** Prefix of every My voices query: invalidate it after a clone, a delete or a status change. */
+export const myVoicesKey = ['my-voices'] as const
+export const myVoiceKey = (id: string) => ['my-voices', 'one', id] as const
+
+export const listMyVoices = () => request<MyVoices>('/api/v1/my-voices')
+export const getMyVoice = (id: string) => request<MyVoice>(`/api/v1/my-voices/${encodeURIComponent(id)}`)
+/** Starts the copy (202, status `cloning`; poll `getMyVoice`). `consentVersion` is the wording the customer saw. */
+export function createMyVoice(name: string, sample: Blob, consentVersion: string): Promise<MyVoice> {
+  const body = new FormData()
+  body.append('name', name)
+  body.append('sample', sample, sample.type.includes('mp4') ? 'sample.m4a' : 'sample.webm')
+  body.append('voice_consent', 'true')
+  body.append('voice_consent_version', consentVersion)
+  return request<MyVoice>('/api/v1/my-voices', { method: 'POST', body })
+}
+export const deleteMyVoice = (id: string) =>
+  request<void>(`/api/v1/my-voices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/** A ready voice's preview clip. Needs the login cookie, so it is fetched, not linked. */
+export async function fetchMyVoicePreview(id: string): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(`/api/v1/my-voices/${encodeURIComponent(id)}/preview`, { credentials: 'same-origin' })
+  } catch {
+    throw new NetworkError('Network error')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'Preview not available', 'preview_not_found')
+  return res.blob()
+}

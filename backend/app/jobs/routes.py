@@ -17,6 +17,9 @@ from ..media.recording import (
     RecordingToolMissing,
     prepare_recording,
 )
+from ..my_voices import service as my_voices
+from ..my_voices.models import READY as VOICE_READY
+from ..my_voices.schemas import CloneOptionsOut
 from ..scripts import service as script_library
 from ..voice_presets.schemas import SpokenVoiceOut, VoiceOptionsOut, VoicePresetOut
 from ..wallet import ledger
@@ -118,6 +121,16 @@ def _video_expired(job: dict) -> bool:
     return datetime.fromisoformat(job["video_expires_at"]) <= datetime.now(timezone.utc)
 
 
+def _voice_name(request: Request, job: dict) -> str | None:
+    """The chosen voice's name (M5.7): the preset's, or the cloned voice's even if deleted later."""
+    if job.get("voice_kind") == "preset" and job.get("voice_preset_id"):
+        preset = _settings(request).preset_by_id(job["voice_preset_id"])
+        return preset.name if preset else None
+    if job.get("voice_kind") == "my_voice" and job.get("my_voice_id"):
+        return my_voices.voice_name(_service(request).store.engine, job["my_voice_id"])
+    return None
+
+
 def _public(request: Request, job: dict) -> JobOut:
     voice_credits, video_credits = ledger.job_charge_parts(
         _service(request).store.engine, job["id"]
@@ -154,6 +167,8 @@ def _public(request: Request, job: dict) -> JobOut:
         # M5.6 columns arrive with T-572; absent until then.
         voice_kind=job.get("voice_kind"),
         voice_preset_id=job.get("voice_preset_id"),
+        my_voice_id=job.get("my_voice_id"),
+        voice_name=_voice_name(request, job),
         created_at=job["created_at"],
         updated_at=job["updated_at"],
     )
@@ -201,6 +216,20 @@ def _voice_options(settings: Settings) -> VoiceOptionsOut:
             consent_version=settings.voice_consent_version,
             max_seconds=settings.max_audio_seconds,
         ),
+        clone=(
+            CloneOptionsOut(
+                languages=list(settings.clone_languages),
+                price_credits=settings.clone_price_credits,
+                max_voices=settings.max_cloned_voices,
+                min_seconds=settings.min_clone_seconds,
+                max_seconds=settings.max_clone_seconds,
+                sample_texts=dict(settings.clone_sample_texts),
+                consent_text=settings.clone_consent_text,
+                consent_version=settings.clone_consent_version,
+            )
+            if settings.cloning_enabled
+            else None
+        ),
     )
 
 
@@ -246,14 +275,22 @@ async def _check_voice_choice(
     voice_consent: bool | None,
     voice_consent_version: str | None,
     voice_from_job_id: str | None,
+    my_voice_id: str | None = None,
 ) -> PreparedRecording | None:
     """The M5.6 voice rules for `POST /jobs` (docs/M5.6-PLAN.md). Returns the prepared recording
-    for a spoken script, or None for the default voice or a preset (the caller reads the id).
+    for a spoken script, or None for the default voice, a preset or a cloned voice (the caller
+    reads the id; a cloned voice is checked by `_check_my_voice`).
     Everything that can refuse does so here, before anything is charged or written."""
     if voice_kind is None:
         if any(
             v is not None
-            for v in (voice_preset_id, voice_recording, voice_consent, voice_consent_version)
+            for v in (
+                voice_preset_id,
+                voice_recording,
+                voice_consent,
+                voice_consent_version,
+                my_voice_id,
+            )
         ):
             raise _voice_error(422, "validation_error", "voice_kind", "Choose a voice kind.")
         return None
@@ -262,7 +299,11 @@ async def _check_voice_choice(
             422, "validation_error", "voice_kind", "Choose one way to pick the voice."
         )
     if voice_kind == "my_voice":
-        raise ApiError(501, "This is not built yet.", "not_implemented")  # Release B
+        return None  # M5.7: `_check_my_voice` checks the voice itself
+    if my_voice_id is not None:
+        raise _voice_error(
+            422, "validation_error", "my_voice_id", "A saved voice goes with My voices only."
+        )
     if voice_kind == "preset":
         if voice_preset_id is None or settings.preset_by_id(voice_preset_id) is None:
             raise _voice_error(
@@ -315,6 +356,38 @@ async def _check_voice_choice(
         ) from None
 
 
+def _check_my_voice(
+    request: Request, user: CurrentUser, language: str, my_voice_id: str | None
+) -> tuple[str, str]:
+    """M5.7 (D-079): the cloned voice for `POST /jobs` with `voice_kind=my_voice`. Returns
+    (voice id, provider voice id). An unknown or another user's id is 404 `voice_not_found`
+    (R-12); the caller's own voice that is not ready, deleted, or not made for the job's language
+    is 422 `voice_not_available`, as is any voice while cloning is turned off."""
+    settings = _settings(request)
+    if my_voice_id is None:
+        raise _voice_error(422, "validation_error", "my_voice_id", "Choose one of your voices.")
+    voice = my_voices.get_any_owned(_service(request).store.engine, user.id, my_voice_id)
+    if voice is None:
+        raise ApiError(404, "We could not find that voice.", "voice_not_found")
+    if (
+        not settings.cloning_enabled
+        or voice["deleted_at"] is not None
+        or voice["status"] != VOICE_READY
+        or not voice["provider_voice_id"]
+    ):
+        raise _voice_error(
+            422, "voice_not_available", "my_voice_id", "This voice is not ready to use."
+        )
+    if language not in voice["languages"].split(","):
+        raise _voice_error(
+            422,
+            "voice_not_available",
+            "my_voice_id",
+            f"Your voice cannot speak {language} yet. Choose another voice or language.",
+        )
+    return voice["id"], voice["provider_voice_id"]
+
+
 @router.post(
     "/jobs",
     status_code=201,
@@ -351,6 +424,8 @@ async def create_job(
     voice_recording: UploadFile | None = None,
     voice_consent: Annotated[bool | None, Form()] = None,
     voice_consent_version: Annotated[str | None, Form()] = None,
+    # M5.7 (D-079): the caller's cloned voice, with `voice_kind=my_voice`.
+    my_voice_id: Annotated[str | None, Form()] = None,
 ) -> JobOut:
     # Templates and a saved voice stay unbuilt. With `voice_kind` a `voice_from_job_id` is the
     # 422 below, once the earlier checks have passed.
@@ -400,6 +475,10 @@ async def create_job(
         voice_consent=voice_consent,
         voice_consent_version=voice_consent_version,
         voice_from_job_id=voice_from_job_id,
+        my_voice_id=my_voice_id,
+    )
+    my_voice = (
+        _check_my_voice(request, user, language, my_voice_id) if voice_kind == "my_voice" else None
     )
     limit = settings.max_image_mb * 1024 * 1024
     raw = await image.read(limit + 1)  # never buffer more than the limit
@@ -423,6 +502,7 @@ async def create_job(
         language or "",
         consent_version,
         voice_preset_id=voice_preset_id if voice_kind == "preset" else None,
+        my_voice=my_voice,
     )
     return _public(request, job)
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, createJob, getScript, meKey, NetworkError, scriptKey, scriptsKey } from '../../api/client'
+import { ApiError, createJob, getScript, meKey, myVoicesKey, NetworkError, scriptKey, scriptsKey } from '../../api/client'
 import type { Config, Job, SavedScript, User } from '../../api/client'
 import { Banner } from '../../components/feedback'
 import { Button, countChars, FileDropZone, Select, SelectableCard, SelectableCardGroup, TextArea } from '../../components/form'
@@ -12,6 +12,8 @@ import { formatCredits } from './credits'
 import { NETWORK_MESSAGE } from './jobQueries'
 import { NotEnoughCredits } from './NotEnoughCredits'
 import { ScriptPickerDialog } from './ScriptPickerDialog'
+import { VoicePicker } from './voice/VoicePicker'
+import type { VoiceChoice } from './voice/types'
 import picker from './ScriptPicker.module.css'
 import styles from './JobForm.module.css'
 
@@ -72,6 +74,9 @@ export function JobForm({
   const [pickerOpen, setPickerOpen] = useState(false)
   // Never pre-ticked (frontend rule 6). Kept when the server answers with an error.
   const [consent, setConsent] = useState(false)
+  const [voiceError, setVoiceError] = useState<string | undefined>()
+  // null while a spoken choice lacks its recording or its own-voice consent.
+  const [voice, setVoice] = useState<VoiceChoice | null>({ kind: 'default' })
   const unchanged = saved !== null && script === saved.text && language === saved.language
   const { data: wallet } = useWallet()
 
@@ -93,8 +98,13 @@ export function JobForm({
   // create requests. This ref is set synchronously by the first and cleared when that request settles.
   const createSent = useRef(false)
   const create = useMutation({
-    mutationFn: (v: { file: File; text: string; language: string; scriptId?: string }) =>
-      createJob(v.file, v.text, v.language, v.scriptId, { consent: true, version: config.consent_version }),
+    mutationFn: (v: { file: File; text: string; language: string; scriptId?: string; voice?: VoiceChoice }) => {
+      const consentArg = { consent: true, version: config.consent_version }
+      // The default voice sends nothing extra: the call and the request stay as before voices existed.
+      return v.voice && v.voice.kind !== 'default'
+        ? createJob(v.file, v.text, v.language, v.scriptId, consentArg, v.voice)
+        : createJob(v.file, v.text, v.language, v.scriptId, consentArg)
+    },
     onSettled: () => {
       createSent.current = false
     },
@@ -148,9 +158,10 @@ export function JobForm({
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (busy || createSent.current || !consent) return
+    if (busy || createSent.current || !consent || !voice) return
     setFormError(null)
     setCreditsError(null)
+    setVoiceError(undefined)
     const errors: FieldErrors = {
       image: validateImage(file, config.max_image_mb),
       script: validateScript(script, config.max_script_chars),
@@ -164,7 +175,7 @@ export function JobForm({
     }
     createSent.current = true
     create.mutate(
-      { file, text: script.trim(), language, scriptId: unchanged && saved ? saved.id : undefined },
+      { file, text: script.trim(), language, scriptId: unchanged && saved ? saved.id : undefined, voice },
       {
         onSuccess: (j) => {
           void invalidateWallet(queryClient)
@@ -201,6 +212,21 @@ export function JobForm({
             if (err.code === 'consent_outdated') void queryClient.refetchQueries({ queryKey: ['config'] })
             setServerErrors({ consent: err.fields.consent ?? err.message })
             consentRef.current?.focus()
+            return
+          }
+          if (err instanceof ApiError && (err.code === 'voice_consent_outdated' || err.code === 'voice_consent_required')) {
+            if (err.code === 'voice_consent_outdated') void queryClient.refetchQueries({ queryKey: ['config'] })
+            setVoiceError(err.message)
+            return
+          }
+          if (err instanceof ApiError && err.code === 'voice_not_found') {
+            // The chosen voice was deleted meanwhile: refresh the list so the picker drops it.
+            void queryClient.invalidateQueries({ queryKey: myVoicesKey })
+            setVoiceError(err.message)
+            return
+          }
+          if (err instanceof ApiError && (err.code === 'voice_not_available' || err.code.startsWith('recording_'))) {
+            setVoiceError(err.message)
             return
           }
           const fields: FieldErrors = {}
@@ -335,6 +361,15 @@ export function JobForm({
         }}
       />
 
+      {config.voice_options && (
+        <Card padding="lg">
+          <section className={styles.cardBody} aria-labelledby="h-voice">
+            <h2 id="h-voice" className={styles.heading}>Voice</h2>
+            <VoicePicker options={config.voice_options} language={language} script={script} onChange={setVoice} error={voiceError} />
+          </section>
+        </Card>
+      )}
+
       <Card padding="lg">
         <ConsentBlock
           ref={consentRef}
@@ -366,10 +401,11 @@ export function JobForm({
           <p className={styles.unconfirmed}>You can fill this in now. Generating needs a confirmed email.</p>
         )}
         <p className={styles.unconfirmed}>Generating the voice costs {formatCredits(config.voice_price_credits)} credits.</p>
-        <Button type="submit" size="large" busy={busy} busyLabel="Making your voice…" disabled={!canGenerate || notEnough || !consent}>
+        <Button type="submit" size="large" busy={busy} busyLabel="Making your voice…" disabled={!canGenerate || notEnough || !consent || !voice}>
           {`Make my voice · ${formatCredits(config.voice_price_credits)} credits`}
         </Button>
         {!consent && <p className={styles.unconfirmed}>Tick the box above to continue.</p>}
+        {!voice && <p className={styles.unconfirmed}>Finish choosing the voice above to continue.</p>}
       </div>
     </form>
   )

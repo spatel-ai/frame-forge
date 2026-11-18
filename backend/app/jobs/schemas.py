@@ -108,9 +108,12 @@ class JobOut(BaseModel):
     # Null when no banner was chosen or joining has not finished; true when the delivered video
     # has them; false when joining failed and the video was delivered without them (D-019).
     banners_applied: bool | None
-    # M5.6: null is today's default voice; "preset" or "spoken" otherwise.
+    # M5.6: null is today's default voice; "preset", "spoken" or "my_voice" (M5.7) otherwise.
     voice_kind: str | None = None
     voice_preset_id: str | None = None
+    # M5.7 (D-079): the cloned voice, and the chosen voice's name (preset or cloned voice).
+    my_voice_id: str | None = None
+    voice_name: str | None = None
     created_at: str
     updated_at: str
 

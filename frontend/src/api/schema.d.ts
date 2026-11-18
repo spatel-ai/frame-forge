@@ -352,6 +352,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/my-voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Voices */
+        get: operations["list_my_voices_api_v1_my_voices_get"];
+        put?: never;
+        /** Clone a voice from a recorded sample (150 credits); the clone runs in the background */
+        post: operations["create_my_voice_api_v1_my_voices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/my-voices/{voice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Voice */
+        get: operations["get_my_voice_api_v1_my_voices__voice_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete My Voice */
+        delete: operations["delete_my_voice_api_v1_my_voices__voice_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/my-voices/{voice_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Voice Preview */
+        get: operations["get_my_voice_preview_api_v1_my_voices__voice_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/mock/complete": {
         parameters: {
             query?: never;
@@ -507,6 +560,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/voice-presets/{preset_id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A preset voice's stored sample clip; never calls the provider */
+        get: operations["get_sample_api_v1_voice_presets__preset_id__sample_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voices": {
         parameters: {
             query?: never;
@@ -640,14 +710,37 @@ export interface components {
             image: string;
             /** Language */
             language?: string | null;
+            /** My Voice Id */
+            my_voice_id?: string | null;
             /** Script */
             script?: string | null;
             /** Script Id */
             script_id?: string | null;
             /** Start Template Id */
             start_template_id?: string | null;
+            /** Voice Consent */
+            voice_consent?: boolean | null;
+            /** Voice Consent Version */
+            voice_consent_version?: string | null;
             /** Voice From Job Id */
             voice_from_job_id?: string | null;
+            /** Voice Kind */
+            voice_kind?: string | null;
+            /** Voice Preset Id */
+            voice_preset_id?: string | null;
+            /** Voice Recording */
+            voice_recording?: string | null;
+        };
+        /** Body_create_my_voice_api_v1_my_voices_post */
+        Body_create_my_voice_api_v1_my_voices_post: {
+            /** Name */
+            name?: string | null;
+            /** Sample */
+            sample?: string | null;
+            /** Voice Consent */
+            voice_consent?: boolean | null;
+            /** Voice Consent Version */
+            voice_consent_version?: string | null;
         };
         /** ChangePasswordIn */
         ChangePasswordIn: {
@@ -655,6 +748,30 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * CloneOptionsOut
+         * @description `/config` `voice_options.clone`; null when cloning is turned off.
+         */
+        CloneOptionsOut: {
+            /** Consent Text */
+            consent_text: string;
+            /** Consent Version */
+            consent_version: string;
+            /** Languages */
+            languages: string[];
+            /** Max Seconds */
+            max_seconds: number;
+            /** Max Voices */
+            max_voices: number;
+            /** Min Seconds */
+            min_seconds: number;
+            /** Price Credits */
+            price_credits: number;
+            /** Sample Texts */
+            sample_texts: {
+                [key: string]: string;
+            };
         };
         /** ConfigOut */
         ConfigOut: {
@@ -698,6 +815,7 @@ export interface components {
             razorpay_key_id: string | null;
             /** Support Email */
             support_email: string | null;
+            voice_options?: components["schemas"]["VoiceOptionsOut"] | null;
             /** Voice Price Credits */
             voice_price_credits: number;
         };
@@ -750,6 +868,8 @@ export interface components {
             id: string;
             /** Language */
             language: string;
+            /** My Voice Id */
+            my_voice_id?: string | null;
             /** Needs Review */
             needs_review: boolean;
             /** Price Credits */
@@ -776,6 +896,12 @@ export interface components {
             voice_credits: number;
             /** Voice From Job Id */
             voice_from_job_id: string | null;
+            /** Voice Kind */
+            voice_kind?: string | null;
+            /** Voice Name */
+            voice_name?: string | null;
+            /** Voice Preset Id */
+            voice_preset_id?: string | null;
             /** Voice Reusable */
             voice_reusable: boolean;
         };
@@ -833,7 +959,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "purchase" | "grant" | "voice_charge" | "voice_return" | "hold" | "capture" | "release" | "adjustment" | "refund";
+            kind: "purchase" | "grant" | "voice_charge" | "voice_return" | "hold" | "capture" | "release" | "adjustment" | "refund" | "clone_charge" | "clone_return";
             /** Reserved After */
             reserved_after: number;
             /** Reserved Delta */
@@ -867,6 +993,33 @@ export interface components {
             razorpay_payment_id: string;
             /** Razorpay Signature */
             razorpay_signature: string;
+        };
+        /** MyVoiceOut */
+        MyVoiceOut: {
+            /** Created At */
+            created_at: string;
+            /** Failure Reason */
+            failure_reason: string | null;
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "cloning" | "ready" | "failed" | "needs_review";
+        };
+        /** MyVoicesOut */
+        MyVoicesOut: {
+            /** Max Voices */
+            max_voices: number;
+            /** Used */
+            used: number;
+            /** Voices */
+            voices: components["schemas"]["MyVoiceOut"][];
         };
         /** OrderOut */
         OrderOut: {
@@ -1007,6 +1160,20 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * SpokenVoiceOut
+         * @description The customer's own recorded voice (Punjabi first).
+         */
+        SpokenVoiceOut: {
+            /** Consent Text */
+            consent_text: string;
+            /** Consent Version */
+            consent_version: string;
+            /** Languages */
+            languages: string[];
+            /** Max Seconds */
+            max_seconds: number;
+        };
         /** TemplateOut */
         TemplateOut: {
             /** Duration Ms */
@@ -1095,6 +1262,33 @@ export interface components {
              */
             status: "created" | "paid" | "failed";
             wallet: components["schemas"]["WalletOut"];
+        };
+        /** VoiceOptionsOut */
+        VoiceOptionsOut: {
+            clone?: components["schemas"]["CloneOptionsOut"] | null;
+            /** Presets */
+            presets: components["schemas"]["VoicePresetOut"][];
+            /** Sample Texts */
+            sample_texts: {
+                [key: string]: string;
+            };
+            spoken: components["schemas"]["SpokenVoiceOut"];
+        };
+        /** VoicePresetOut */
+        VoicePresetOut: {
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "female" | "male";
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** Name */
+            name: string;
+            /** Sample Languages */
+            sample_languages: string[];
         };
         /** WalletOut */
         WalletOut: {
@@ -1843,6 +2037,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
         };
     };
     get_job_api_v1_jobs__job_id__get: {
@@ -2075,6 +2278,276 @@ export interface operations {
             };
             /** @description Gone */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    list_my_voices_api_v1_my_voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoicesOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    create_my_voice_api_v1_my_voices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_my_voice_api_v1_my_voices_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoiceOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_my_voice_api_v1_my_voices__voice_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoiceOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    delete_my_voice_api_v1_my_voices__voice_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_my_voice_preview_api_v1_my_voices__voice_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clip spoken right after cloning. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2598,6 +3071,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_sample_api_v1_voice_presets__preset_id__sample_get: {
+        parameters: {
+            query: {
+                language: string;
+            };
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored sample clip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": unknown;
+                };
             };
             /** @description Unauthorized */
             401: {

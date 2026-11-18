@@ -633,10 +633,10 @@
   },
   {
     "id": "R-93",
-    "class": "Deferred",
+    "class": "Confirmed",
     "area": "Create",
-    "requirement": "A customer can clone their own voice and save up to 3 voices: 150 credits once per voice, then 10 credits per video; 150 returned on a clear failure, kept until staff review when the outcome is unclear.",
-    "source": "Owner request, 2026-11-17 (D-075)",
+    "requirement": "A customer can clone their own voice and save up to 5 voices: 150 credits once per voice, then 10 credits per video; 150 returned on a clear failure, kept until staff review when the outcome is unclear.",
+    "source": "Owner request, 2026-11-17 (D-075); cap 5 and brought forward, 2026-11-18 (D-079)",
     "discovery_item": ""
   },
   {
@@ -653,6 +653,22 @@
     "area": "Platform",
     "requirement": "Engineering never runs a real provider or payment test; the whole platform is built and tested on mock data, and a small real test is run only when the owner is explicitly asked and agrees.",
     "source": "Owner request, 2026-11-17 (D-076)",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-96",
+    "class": "Deferred",
+    "area": "Videos",
+    "requirement": "Job lists look up each cloned voice's name with one query per job (N+1); batch it when job lists grow.",
+    "source": "T-596 review, 2026-11-18",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-97",
+    "class": "Needs Verification",
+    "area": "Platform",
+    "requirement": "Uploads (photos, recordings, voice samples) are size-checked after the server has stored the whole request body in a temporary file; a request-size limit at the proxy or app would stop very large bodies earlier.",
+    "source": "T-596 review, 2026-11-18 (existed before M5.7)",
     "discovery_item": ""
   }
 ]

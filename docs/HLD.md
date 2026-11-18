@@ -62,12 +62,11 @@ verified.
 - **Frontend** (`frontend/`): React 19, Vite 8, TypeScript 7, React Router, TanStack Query.
   Screens: sign-up, log-in, confirm-email, forgot and reset password, the create flow with prices
   and the not-enough-credits state, wallet, account. A component library with tests.
-- **Voice choice (M5.6, backend only)**: ten preset voices, the sample route and the command that
-  makes one sample clip per preset and language, the spoken-script recording for Punjabi, and
-  `voice_options` in `GET /config` (§5.6). The
-  frontend is not changed, so the voice picker is not in the app yet; its screens are designs
-  only. The tracker records the backend tasks (T-571, T-572, T-573, T-576, T-577, T-579, T-580)
-  as MOCK-VERIFIED and the design tasks (T-574, T-575, T-578) as IMPLEMENTED, UNVERIFIED.
+- **Voice choice (M5.6) and My voices (M5.7)**: ten preset voices, the sample route and the
+  command that makes one sample clip per preset and language, the spoken-script recording for
+  Punjabi, the customer's cloned voices (§5.7), and `voice_options` in `GET /config` (§5.6). The
+  Create screen shows the voice picker when `voice_options` is in `GET /config` (D-078). Task
+  statuses are in `docs/tracker/tasks.json`.
 - **Not present yet**: buying credits (M4), scripts library, banners, video history, consent,
   admin, deployment, CI.
 
@@ -140,7 +139,7 @@ All money columns are integers: credits as whole credits, rupee amounts in paise
 | `webhook_events` | event_id (primary key), event_type, payload, received_at, processed_at | Dedupes Razorpay deliveries |
 | `scripts` | id, user_id, language, text, text_hash, created_at, last_used_at, deleted_at | One live row per `(user_id, language, text_hash)` |
 | `templates` | id, name, kind (`start`/`end`), clip_file, preview_file, duration_ms, has_audio, active, created_by | Company-supplied. Retired, never deleted, so past jobs keep their reference |
-| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5); voice_kind, voice_preset_id, voice_consent_version, voice_consent_at (M5.6, migration 0015) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043). `voice_kind` is `preset` or `spoken`; NULL means the default voice (§5.6). Jobs made before 0015 keep NULL in all four M5.6 columns |
+| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5); voice_kind, voice_preset_id, voice_consent_version, voice_consent_at (M5.6, migration 0015); my_voice_id (M5.7, migration 0016) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043). `voice_kind` is `preset`, `spoken` or `my_voice`; NULL means the default voice (§5.6, §5.7). Jobs made before 0015 keep NULL in all four M5.6 columns |
 | `audit_log` | id, actor_user_id, action, target, detail, created_at | Admin actions and security events |
 
 Available credits = `balance_credits − reserved_credits`.
@@ -298,7 +297,7 @@ R-91, R-92; D-071 to D-076) adds a preset voice and a spoken script. Every kind 
 | Default voice | NULL | The language's usual voice: the `voice` setting (MiniMax or Kokoro), or Gemini TTS for Punjabi | Unchanged |
 | Preset voice | `preset` | Gemini TTS (`gemini_model`) with the chosen preset's voice | Backend built |
 | Spoken script | `spoken` | The customer's own recording, used as the job's audio. Punjabi only | Backend built |
-| My voices (cloning) | `my_voice` | Not built: `POST /jobs` answers 501 | Release B, deferred (D-075) |
+| My voices (cloning) | `my_voice` | The customer's cloned voice (§5.7) | Built in M5.7 (D-079); refused with 422 `voice_not_available` while cloning is off |
 
 **The catalogue.** `voice_presets` in `config.py` lists ten voices: female Kore, Zephyr, Aoede,
 Leda and Despina; male Puck, Charon, Fenrir, Orus and Achird. Each has an id, a name, a gender and
@@ -307,9 +306,9 @@ Hindi, Punjabi). `GET /config` returns them under `voice_options`, with each pre
 languages and the languages that already have a sample clip on disk.
 
 **What the customer picks.** The designed Create step is: a gender, then a voice of that gender,
-then Play sample; in Punjabi, the customer may instead record their own voice. These screens are
-designs on the canvas (T-574, T-575, T-578). The app does not show them yet, so the parts below
-are what the API provides for that step.
+then Play sample; in Punjabi, the customer may instead record their own voice. The Create screen
+shows this step (M5.7, D-078) when `voice_options` is in `GET /config`. The designs are on the
+canvas (T-574, T-575, T-578). The parts below are what the API provides for that step.
 
 **Sample.** `GET /api/v1/voice-presets/{preset_id}/sample?language=` (login required) returns the
 stored WAV clip for that preset and language. It never calls the provider. An unknown preset or
@@ -366,6 +365,114 @@ the job follows §5.2.
 | Backend restarts while a preset voice is being made | Startup recovery is unchanged (§8): the job fails, is flagged, and its 10 credits are returned |
 | Backend restarts with a spoken-script job | Nothing to recover. The job is already at `audio_ready` and makes no provider call |
 
+### 5.7 My voices (cloning)
+
+M5.7 (R-93, D-078, D-079) lets a customer clone their own voice once and use it in later jobs. It
+is built and tested on the mock provider only. The live provider has not been run, so the points
+under "Not verified" below apply.
+
+**Limits.** Up to 5 voices per account (`max_cloned_voices`). A voice counts while it is not
+deleted and not `failed`, so `cloning`, `ready` and `needs_review` voices count. Clone languages
+are English and Hindi (`clone_languages`); MiniMax's `language_boost` has no Punjabi (D-079). A
+voice can be used only in a job whose language it was made for; otherwise 422
+`voice_not_available`.
+
+**Flow.**
+
+1. The customer reads the paragraph in `clone_sample_texts` aloud in the browser, for at least
+   `min_clone_seconds` (10 s) and at most `max_clone_seconds` (60 s). The upload is limited to
+   `max_recording_mb` (10 MB) and is checked and converted as in §5.6.
+2. `POST /api/v1/my-voices` takes `name` (1 to 40 characters), `sample`, `voice_consent` (must be
+   true) and `voice_consent_version` (must equal the current version). The checks run in this
+   order: consent, consent version, confirmed email (403 `email_not_verified`), name, the cap,
+   the sample. Then the charge and the new voice row are written in one transaction. The answer
+   is 202 with status `cloning`.
+3. A background task makes the clone. The sample goes to `fal-ai/minimax/voice-clone` with noise
+   reduction and volume normalisation. The `custom_voice_id` in the answer is kept. One speech
+   call then speaks `clone_lock_in_text` (in the first clone language, English) in the new
+   voice, so the provider keeps it. That clip is stored as the preview, and the raw sample file is
+   removed.
+4. The dialog polls `GET /api/v1/my-voices/{id}` every 2 s until the status leaves `cloning`.
+   A `ready` voice can be chosen in the picker for its language. `GET /api/v1/my-voices/{id}/preview`
+   serves the preview clip once the voice is `ready`.
+
+**Statuses.**
+
+| Status | Meaning | Shown to the customer as |
+| --- | --- | --- |
+| `cloning` | Being made. The 150 credits are already taken | Being made |
+| `ready` | Can be chosen for a job | Ready |
+| `failed` | The provider refused the clone clearly. The 150 credits are returned | Could not be made, with the reason |
+| `needs_review` | The outcome is unclear, or the clone exists but its lock-in or preview could not be stored. The charge is kept | Being checked |
+
+**Charge and refund.**
+
+- The charge is 150 credits (`clone_price_credits`), taken in the same transaction that inserts
+  the voice row. If the balance is short, nothing is stored and the answer is 402
+  `insufficient_credits`.
+- A clear failure (`ProviderError`) moves the voice to `failed`, and the 150 credits are returned in
+  the same transaction. A clear failure is: the upload fails, the clone request is refused with a 4xx
+  when it is submitted, or fal reports the submitted request as finished with an error or refuses the
+  result with a 4xx other than 408/409/429 (T-596; whether fal bills these is Not verified, R-94).
+- After the request is submitted, any error while checking its status, a 408/409/429/5xx on the
+  result, or the timeout (`voice_timeout_seconds`, with a best-effort cancel) is an unknown outcome.
+- An unknown outcome (any other error, or a clone answer with no voice id), a failed lock-in, or a
+  failed preview write moves the voice to `needs_review`. The charge is kept. A voice id that came
+  back is stored for staff.
+- A clone is never retried automatically. The clone and return ledger entries are each written
+  once per voice.
+- A job that uses a ready voice pays the usual 10-credit voice charge, as every voice does (D-038).
+- Deleting a voice moves no money. A voice still `cloning` cannot be deleted: 409 `voice_busy` (T-596).
+
+**Shutdown.** Before the database closes, shutdown waits up to 10 s for clones in progress, then
+cancels the rest; recovery below handles them (T-596).
+
+**Restart recovery.** At startup (`main.py`), every voice still at `cloning` moves to
+`needs_review` with a message that making it was interrupted. Its charge is kept, and it is not
+cloned again. Recovery only changes the row: it does not remove a sample file left on disk.
+
+**Staff command.** `uv run python -m app.my_voices.staff` never calls the provider. Exit 0 means
+done, 1 means nothing changed, 2 means refused.
+
+- `list`: voices at `needs_review` or still `cloning`, oldest first, with whether the charge was
+  returned.
+- `refund <id>`: a `needs_review` or `failed` voice becomes `failed` and 150 credits are returned.
+  Only once: a second refund writes nothing.
+- `mark-ready <id> --voice-id <provider id>`: a `needs_review` voice becomes `ready`. The id is
+  taken from the provider's dashboard. A voice marked this way has no preview clip.
+- `mark-failed <id>`: a `needs_review` voice becomes `failed` and the charge is kept, so a refund
+  is a separate step.
+
+**Switch.** `AVATAR_CLONING_ENABLED` is `true` or `false`. Unset, it is on only when
+`AVATAR_PROVIDER` is `mock` (the default). With the real provider it is therefore off until
+`true` is set. Any other value stops the settings from loading. When it is off, `/my-voices`
+answers 404, `voice_options.clone` is null (so the frontend does not show My voices), and a
+`my_voice` job is refused with 422 `voice_not_available`.
+
+**Clone consent.** Cloning has its own consent text (`clone_consent_text`) and version
+(`clone_consent_version`, `2026-11-18`), separate from the photo and recorded-voice consents. The
+customer must tick it in the dialog. The server refuses a missing tick (422
+`voice_consent_required`) or an old version (422 `voice_consent_outdated`). The version and time
+are stored on the voice row. The text tells the customer that the provider may keep its copy after
+the voice is deleted here.
+
+**Deletion (Q-23).** `DELETE /api/v1/my-voices/{id}` sets `deleted_at` and removes our folder for
+the voice (sample and preview). The provider's copy is not deleted, because no documented way to
+delete it was found. The owner accepted this on 2026-11-18: deleting a voice deletes our copy only,
+and the customer is told so. A job that used a deleted voice keeps its record, and the voice's name
+is still shown on it.
+
+**Not verified — requires documentation review, execution, or live integration testing (R-94).**
+
+- The speech model accepts a cloned voice id as `voice_setting.voice_id`. No fal.ai page shows it
+  (`providers.py`; D-079).
+- The clone answer has a `custom_voice_id` key, and the lock-in call takes the voice in the field
+  the code uses (`providers.py`).
+- fal treats a 4xx as a definite refusal, and whether it bills a refused clone (`providers.py`).
+- fal keeps an unused clone for 7 days (code comment in `config.py`; not checked).
+- A cloned voice sounds acceptable in English and in Hindi (R-94).
+- The owner-run live test (about $1.60: one clone and two speech calls, D-079) has not been run.
+
 ## 6. API surface (proposed)
 
 All routes except `GET /healthz` sit under `/api/v1`. The existing `/api/...` routes move there in milestone M1.
@@ -384,7 +491,8 @@ into the OpenAPI document before backend or frontend work begins.
 | Scripts | `GET /scripts`, `GET /scripts/{id}`, `DELETE /scripts/{id}` |
 | Templates | `GET /templates`, `GET /templates/{id}/preview` |
 | Voice presets | `GET /voice-presets/{preset_id}/sample?language=` (login required; the stored clip, never a provider call; §5.6) |
-| Jobs | `POST /jobs` (script text **or** script id; optional start and end template ids; M5.6 voice fields `voice_kind` (`preset`, `spoken`, or `my_voice`, which answers 501), `voice_preset_id`, `voice_recording` (file), `voice_consent`, `voice_consent_version`; §5.6), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/approve`, `GET /jobs/{id}/audio`, `GET /jobs/{id}/video` |
+| My voices | `GET /my-voices`, `POST /my-voices` (multipart `name`, `sample`, `voice_consent`, `voice_consent_version`; 202), `GET /my-voices/{id}`, `GET /my-voices/{id}/preview`, `DELETE /my-voices/{id}` (login; own voices only; 404 while cloning is off; §5.7) |
+| Jobs | `POST /jobs` (script text **or** script id; optional start and end template ids; M5.6 voice fields `voice_kind` (`preset`, `spoken`, or `my_voice`, §5.7), `voice_preset_id`, `voice_recording` (file), `voice_consent`, `voice_consent_version`; §5.6), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/approve`, `GET /jobs/{id}/audio`, `GET /jobs/{id}/video` |
 | Config | `GET /config` (provider, limits, languages, credits per second, voice price, payment mode, public Razorpay key id, purchase limits in credits; `voice_options` with the preset catalogue, sample sentences and spoken-voice rules, §5.6) |
 | Admin | `GET /admin/users`, `GET /admin/payments`, `GET /admin/ledger`, `POST /admin/wallets/{user_id}/adjust`, `POST /admin/templates`, `PATCH /admin/templates/{id}` |
 | Ops | `GET /healthz` |
@@ -437,10 +545,9 @@ organisations, coupons, more languages, regenerating a voice or video inside the
 saved voice is reused in a new job instead, D-043), cancelling a generation, customer-uploaded or customised banners, editing or sharing saved
 scripts, a mobile app, running several backend instances, single sign-on.
 
-Voice cloning, "My voices" (R-93, D-075), is not built. It is
-Release B of M5.6, to start only after the owner-run clone test passes (D-076). Until then
-`voice_kind=my_voice` answers 501, and the customer's own voice is available only for Punjabi, as
-a spoken script (§5.6).
+Voice cloning, "My voices" (R-93, D-079), is built in M5.7 on the mock provider. With the real
+provider it is off until the owner turns it on (§5.7). The customer's own voice in Punjabi is a
+spoken script, not a clone (§5.6).
 
 Out of scope: converting credits back to money, payment gateways other than Razorpay.
 

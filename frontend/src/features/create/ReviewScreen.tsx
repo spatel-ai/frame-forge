@@ -84,6 +84,9 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
     approveMutation.mutate(bannersOn ? bannerId : null)
   }
 
+  // The voice the customer chose (M5.7): the server's name for a preset or a saved voice, or their own recording.
+  const voiceLabel = job.voice_kind === 'spoken' ? 'Your own recording' : (job.voice_name ?? null)
+
   return (
     <div className={`${styles.grid} ${styles.review}`}>
       <div className={styles.panel}>
@@ -91,12 +94,20 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
           <section className={styles.cardBody} aria-labelledby="h-voice">
             <h2 id="h-voice" className={styles.heading}>Listen to the voice</h2>
             {job.audio_url && <audio className={styles.media} controls src={job.audio_url} aria-label="Voice preview" />}
-            {job.audio_duration_seconds !== null && (
+            {(job.audio_duration_seconds !== null || voiceLabel) && (
               <dl className={styles.facts}>
-                <div className={styles.fact}>
-                  <dt>Duration</dt>
-                  <dd>{job.audio_duration_seconds.toFixed(1)} seconds</dd>
-                </div>
+                {voiceLabel && (
+                  <div className={styles.fact}>
+                    <dt>Voice</dt>
+                    <dd>{voiceLabel}</dd>
+                  </div>
+                )}
+                {job.audio_duration_seconds !== null && (
+                  <div className={styles.fact}>
+                    <dt>Duration</dt>
+                    <dd>{job.audio_duration_seconds.toFixed(1)} seconds</dd>
+                  </div>
+                )}
               </dl>
             )}
             <div>

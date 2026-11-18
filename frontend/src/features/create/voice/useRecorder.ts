@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export type RecorderState = 'idle' | 'requesting' | 'recording' | 'recorded' | 'error'
+
+const MIME_TYPES = ['audio/webm', 'audio/mp4']
+
+export function recorderSupported(): boolean {
+  return typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+}
+
+function pickMime(): string | undefined {
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return undefined
+  return MIME_TYPES.find((m) => MediaRecorder.isTypeSupported(m))
+}
+
+function describe(err: unknown): string {
+  const name = (err as { name?: string } | null)?.name ?? ''
+  if (name === 'NotAllowedError' || name === 'SecurityError')
+    return "We could not use your microphone. Allow microphone access in your browser's site settings, then try again."
+  if (name === 'NotFoundError' || name === 'OverconstrainedError')
+    return 'We could not find a microphone on this device. Plug one in or switch it on, then try again.'
+  return 'We could not record. Check your microphone, then try again.'
+}
+
+/** Records the microphone with MediaRecorder (audio/webm or audio/mp4) and stops by itself at `maxSeconds`. */
+export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
+  const [state, setState] = useState<RecorderState>('idle')
+  const [seconds, setSeconds] = useState(0)
+  const [blob, setBlob] = useState<Blob | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const recorder = useRef<MediaRecorder | null>(null)
+  const stream = useRef<MediaStream | null>(null)
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  // Set before any await so a second press cannot open a second recording.
+  const starting = useRef(false)
+  // Bumped by discard/reset/unmount: a getUserMedia that resolves after that must not start recording.
+  const generation = useRef(0)
+
+  const release = useCallback(() => {
+    if (timer.current) clearInterval(timer.current)
+    timer.current = null
+    stream.current?.getTracks().forEach((t) => t.stop())
+    stream.current = null
+  }, [])
+
+  // Detaches and stops the recorder without producing a result.
+  const discard = useCallback(() => {
+    generation.current += 1
+    const r = recorder.current
+    recorder.current = null
+    if (r) {
+      r.ondataavailable = null
+      r.onstop = null
+      if (r.state !== 'inactive') r.stop()
+    }
+    release()
+  }, [release])
+
+  const stop = useCallback(() => {
+    if (timer.current) clearInterval(timer.current)
+    timer.current = null
+    if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop()
+  }, [])
+
+  const reset = useCallback(() => {
+    discard()
+    starting.current = false
+    setBlob(null)
+    setSeconds(0)
+    setError(null)
+    setState('idle')
+  }, [discard])
+
+  const start = useCallback(async () => {
+    if (starting.current) return
+    if (!recorderSupported()) {
+      setError('This browser cannot record audio.')
+      setState('error')
+      return
+    }
+    starting.current = true
+    const mine = generation.current
+    setError(null)
+    setBlob(null)
+    setSeconds(0)
+    setState('requesting')
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (mine !== generation.current) {
+        media.getTracks().forEach((t) => t.stop())
+        return
+      }
+      stream.current = media
+      const mime = pickMime()
+      const rec = new MediaRecorder(media, mime ? { mimeType: mime } : undefined)
+      const chunks: Blob[] = []
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data)
+      }
+      rec.onstop = () => {
+        release()
+        recorder.current = null
+        starting.current = false
+        setBlob(new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' }))
+        setState('recorded')
+      }
+      recorder.current = rec
+      rec.start()
+      setState('recording')
+      let elapsed = 0
+      timer.current = setInterval(() => {
+        elapsed += 1
+        setSeconds(elapsed)
+        if (elapsed >= maxSeconds) stop()
+      }, 1000)
+    } catch (err) {
+      if (mine !== generation.current) return
+      release()
+      starting.current = false
+      setError(describe(err))
+      setState('error')
+    }
+  }, [maxSeconds, release, stop])
+
+  // Leaving the screen mid-recording frees the microphone and drops the audio.
+  useEffect(() => discard, [discard])
+
+  return { state, seconds, blob, start, stop, reset, error }
+}

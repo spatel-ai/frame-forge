@@ -68,3 +68,20 @@ describe('API client auth calls', () => {
     await expect(logout()).resolves.toBeUndefined()
   })
 })
+
+describe('API client 202 answers (R-93, T-595 bug B)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('R-93 a 202 with a body returns it: POST /my-voices gives the new voice to poll', async () => {
+    const { createMyVoice } = await import('./client')
+    const voice = { id: 'v1', name: 'Shop voice', status: 'cloning', languages: ['English'], failure_reason: null, created_at: '2026-11-18T00:00:00Z' }
+    respond(202, voice)
+    await expect(createMyVoice('Shop voice', new Blob(['x'], { type: 'audio/webm' }), '2026-11-18')).resolves.toEqual(voice)
+  })
+
+  it('R-93 a 202 with an empty body still returns undefined', async () => {
+    const { request } = await import('./client')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 202 })))
+    await expect(request('/x', { method: 'POST' })).resolves.toBeUndefined()
+  })
+})

@@ -1251,3 +1251,67 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** One more dev dependency and about 7 minutes per full run; emulated engines are not real devices.
 
 **Validation:** The suite's mock-mode guard was shown to abort on a non-mock backend; the full matrix reports per-check fault counts.
+
+---
+
+## D-078 — Frontend integration of voice choice starts
+
+**Status:** Confirmed (owner, 2026-11-18) · 2026-11-18 · Area: frontend
+
+**Choice:** The voice choice built in M5.6 (preset voices with sample playback, and the Punjabi spoken script) is added to the Create screen, together with voice cloning (D-079), as milestone M5.7 on the `voice-integration` branch. The `responsive` rebuild is already merged into `development`, so `frontend/` is open again and the generated API types are regenerated.
+
+**Alternatives:** Keeping the frontend frozen until a later milestone.
+
+**Why:** The owner asked for the voice choice to be built on the frontend and the backend, end to end.
+
+**Trade-off:** The live backend at `api.sptel.in` has to be deployed with the voice routes before the new frontend goes to production. The frontend hides the voice picker when `/config` has no `voice_options`, so an old backend keeps today's default voice.
+
+**Validation:** Vitest and Playwright on the mock stack (D-076, D-077); a Vercel preview build check.
+
+---
+
+## D-079 — Voice cloning ("My voices") is brought forward: up to 5 voices per account
+
+**Status:** Confirmed (owner, 2026-11-18; reverses D-075) · 2026-11-18 · Area: backend
+
+**Choice:** Cloning is built now in M5.7 on the mock provider. A customer records a sample of their own voice (at least 10 seconds) in the browser; `fal-ai/minimax/voice-clone` makes a voice, and one short speech call follows at once so the provider keeps it. Up to 5 voices per account; 150 credits once per voice, then 10 credits per video's voice; 150 returned on a clear failure, kept until staff review when the outcome is unclear; never retried automatically. Clone languages are English and Hindi (MiniMax `language_boost` has no Punjabi). Q-23 is accepted: deleting a voice deletes our copy only.
+
+**Alternatives:** Keeping the deferral (D-075); a cap of 3 voices.
+
+**Why:** Owner request, 2026-11-18.
+
+**Trade-off:** How a `custom_voice_id` is passed to the speech model is still not shown on any fal.ai page (`voice_setting.voice_id` is the likely field). Until a live test passes, cloning is MOCK-VERIFIED only and may fail live.
+
+**Validation:** Mock tests of the cap, consent, ownership, charges and refunds. One owner-approved live test (about $1.60: one clone, one English and one Hindi speech call) before launch (D-076). Not verified — requires documentation review, execution, or live integration testing.
+
+---
+
+## D-080 — Cloning has its own consent, needs a confirmed email, and is off with the real provider until switched on
+
+**Status:** Assumed (engineering default taken while the owner was away, 2026-11-18; owner to confirm) · 2026-11-18 · Area: backend
+
+**Choice:** `POST /my-voices` needs a confirmed email (403 `email_not_verified`), as making a video does. Cloning has its own consent wording and version (`clone_consent_text`, "2026-11-18"): "This is my own voice. I agree to it being sent to our voice provider to make a copy of my voice for my videos. The provider may keep that copy even after I delete it here." `AVATAR_CLONING_ENABLED` switches cloning; unset, it is on with the mock provider and off with fal.
+
+**Alternatives:** Reusing the M5.6 voice consent ("to make this video"); cloning on by default everywhere.
+
+**Why:** A clone charges 150 credits and keeps a biometric copy at the provider after our delete (Q-23), so the consent must say so; the live clone contract is unverified (R-94), so customers must not be charged for it before the owner's live test.
+
+**Trade-off:** Production shows no "My voices" until the owner sets the switch. The consent wording needs the owner's (and possibly legal) review.
+
+**Validation:** Mock tests for the 403, the consent version and the switch's default rule (T-591 round 1).
+
+---
+
+## D-081 — Which clone failures return the 150 credits
+
+**Status:** Assumed (engineering default from the T-596 review, 2026-11-18; owner to confirm) · 2026-11-18 · Area: backend
+
+**Choice:** The clone is submitted once and its status polled, as videos are. A refusal at submit (4xx), a finished-with-error request, or a 4xx result other than 408/409/429 returns the credits (`failed`). Any error after submission while checking status, a 408/409/429/5xx result, or a timeout keeps the charge for staff review (`needs_review`). Never resubmitted. A voice still being made cannot be deleted (409 `voice_busy`); shutdown waits up to 10 s for clones.
+
+**Alternatives:** One call that submits and waits (`subscribe_async`), where any 4xx on a status check refunded although fal may still finish and bill the clone.
+
+**Why:** backend/CLAUDE.md money rule 5: never retry a paid call with an unknown outcome; return credits only on a clear failure.
+
+**Trade-off:** Some customers wait for staff after a provider hiccup instead of an instant refund.
+
+**Validation:** Mock tests per error class (test_m57_provider.py). How fal reports and bills each case: Not verified — requires documentation review, execution, or live integration testing (R-94).
