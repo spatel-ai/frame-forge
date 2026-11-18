@@ -59,8 +59,12 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, detailToMessage(detail, `Request failed (${res.status})`), code, fields)
   }
-  // 202 and 204 answers have no body.
-  if (res.status === 202 || res.status === 204) return undefined as T
+  // 204 has no body. A 202 may carry one (POST /my-voices answers the new voice) or not (forgot password).
+  if (res.status === 204) return undefined as T
+  if (res.status === 202) {
+    const text = await res.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  }
   return (await res.json()) as T
 }
 

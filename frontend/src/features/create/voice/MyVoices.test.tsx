@@ -267,7 +267,7 @@ describe('My voices (T-593)', () => {
 describe('My voices requests (T-593)', () => {
   it('R-93 createMyVoice sends the right FormData', async () => {
     const real = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
-    const f = vi.fn().mockResolvedValue({ ok: true, status: 202, json: async () => ({}) })
+    const f = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 202 }))
     vi.stubGlobal('fetch', f)
     await real.createMyVoice('Mine', new Blob(['a'], { type: 'audio/webm' }), 'cv1')
     const [url, init] = f.mock.calls[0]
