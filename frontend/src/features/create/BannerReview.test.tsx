@@ -27,7 +27,7 @@ const job = (extra: Partial<Job> = {}): Job => ({
   id: 'job-1', status: 'audio_ready', language: 'English', script: 'Hello', audio_duration_seconds: 4.2,
   price_credits: 240, charged_credits: 10, voice_credits: 10, video_credits: 0, failure_kind: null,
   voice_reusable: false, video_expired: false, needs_review: false, consent_at: null, script_id: null,
-  voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null,
+  voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null, speaker_name: null, image_reframed: false,
   audio_url: 'https://example.test/a.mp3', video_url: null, error: null,
   created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z', ...extra,
 })
@@ -72,7 +72,7 @@ describe('Review: choose a banner (D-067)', () => {
     expect(screen.queryByText('Choose a banner to continue.')).toBeNull()
     expect(listBanners).not.toHaveBeenCalled()
     await user.click(approve())
-    expect(approveJob).toHaveBeenCalledWith('job-1', undefined)
+    expect(approveJob).toHaveBeenCalledWith('job-1', undefined, undefined)
   })
 
   it('R-85: approve stays disabled with a hint until a banner is chosen, then sends its id', async () => {
@@ -86,7 +86,7 @@ describe('Review: choose a banner (D-067)', () => {
     expect(screen.queryByText('Choose a banner to continue.')).toBeNull()
     await user.click(approve())
     expect(approveJob).toHaveBeenCalledTimes(1)
-    expect(approveJob).toHaveBeenCalledWith('job-1', 'b2')
+    expect(approveJob).toHaveBeenCalledWith('job-1', 'b2', undefined)
   })
 
   it('R-85: an empty library shows the notice with a link to /banners and keeps approve disabled', async () => {
@@ -164,5 +164,42 @@ describe('Review: the chosen voice (M5.7)', () => {
     renderAt('/create/job-1')
     await screen.findByRole('button', { name: 'Approve and make video' })
     expect(screen.queryByText('Voice', { selector: 'dt' })).toBeNull()
+  })
+})
+
+describe('Review: closing card name and reframed photo', () => {
+  it('sends the typed name as speaker_name, trimmed', async () => {
+    vi.mocked(approveJob).mockResolvedValue(job({ status: 'video_submitting' }))
+    const user = renderAt('/create/job-1')
+    const field = await screen.findByLabelText('Name on the closing card')
+    expect(screen.getByText('Shown at the end of the video, under the logo. English letters only.')).toBeTruthy()
+    expect(field.getAttribute('maxlength')).toBe('60')
+    await user.type(field, '  Asha Verma ')
+    await user.click(await screen.findByRole('radio', { name: /Logo/ }))
+    await user.click(approve())
+    expect(approveJob).toHaveBeenCalledWith('job-1', 'b1', 'Asha Verma')
+  })
+
+  it('shows a 422 on speaker_name under the field, not as a generic error', async () => {
+    vi.mocked(approveJob).mockRejectedValue(new ApiError(422, 'Invalid', 'validation_error', { speaker_name: 'Use English letters only.' }))
+    const user = renderAt('/create/job-1')
+    await user.type(await screen.findByLabelText('Name on the closing card'), 'Ä')
+    await user.click(await screen.findByRole('radio', { name: /Logo/ }))
+    await user.click(approve())
+    expect(await screen.findByText('Use English letters only.')).toBeTruthy()
+    expect(screen.queryByText('We could not start your video')).toBeNull()
+    expect(screen.getByLabelText('Name on the closing card').getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('shows the portrait notice only when the photo was extended', async () => {
+    vi.mocked(getJob).mockResolvedValue(job({ image_reframed: true }))
+    renderAt('/create/job-1')
+    expect(await screen.findByText(/Your photo wasn't portrait/)).toBeTruthy()
+  })
+
+  it('shows no portrait notice for a photo that was not extended', async () => {
+    renderAt('/create/job-1')
+    await screen.findByLabelText('Name on the closing card')
+    expect(screen.queryByText(/Your photo wasn't portrait/)).toBeNull()
   })
 })

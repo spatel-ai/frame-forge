@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, changePassword, getConfig, getMe, logout, logoutAll, NetworkError, resendVerification } from '../../api/client'
+import { ApiError, changePassword, getConfig, getCredit, getMe, logout, logoutAll, NetworkError, resendVerification, saveCredit } from '../../api/client'
 import type { Config, User } from '../../api/client'
 import { createQueryClient } from '../../lib/session'
 import { routes } from '../../routes'
@@ -13,6 +13,8 @@ vi.mock('../../api/client', async (importOriginal) => ({
   getConfig: vi.fn(),
   getMe: vi.fn(),
   changePassword: vi.fn(),
+  getCredit: vi.fn(),
+  saveCredit: vi.fn(),
   logout: vi.fn(),
   logoutAll: vi.fn(),
   resendVerification: vi.fn(),
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
   vi.mocked(getConfig).mockResolvedValue(config)
+  vi.mocked(getCredit).mockResolvedValue({ name: null, phone: null, tagline: null })
 })
 
 const fill = async (user: ReturnType<typeof userEvent.setup>, cur: string, next: string, confirm: string) => {
@@ -257,5 +260,41 @@ describe('navigation', () => {
     renderAccount(null)
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy()
     expect(router.state.location.pathname + router.state.location.search).toBe('/login?next=%2Faccount')
+  })
+})
+
+describe('credit on your videos', () => {
+  it('loads the saved credit into the fields and the preview', async () => {
+    vi.mocked(getCredit).mockResolvedValue({ name: "Heaven's", phone: '98555-92799', tagline: 'For Branding' })
+    renderAccount()
+    expect(await screen.findByRole('heading', { name: 'Credit on your videos' })).toBeTruthy()
+    expect(((await screen.findByLabelText('Name')) as HTMLInputElement).value).toBe("Heaven's")
+    expect((screen.getByLabelText('Phone') as HTMLInputElement).value).toBe('98555-92799')
+    const preview = screen.getByLabelText('Preview')
+    expect(within(preview).getByText('For Branding')).toBeTruthy()
+    expect(within(preview).getByText("Created by: Heaven's · 98555-92799")).toBeTruthy()
+    expect(screen.getByText('Leave the name empty to show no credit.')).toBeTruthy()
+  })
+
+  it('updates the preview as the customer types, and saves the three values', async () => {
+    vi.mocked(saveCredit).mockResolvedValue({ name: 'Asha', phone: '98555-92799', tagline: null })
+    const { user } = renderAccount()
+    await user.type(await screen.findByLabelText('Name'), 'Asha')
+    await user.type(screen.getByLabelText('Phone'), '98555-92799')
+    expect(within(screen.getByLabelText('Preview')).getByText('Created by: Asha · 98555-92799')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save credit' }))
+    expect(saveCredit).toHaveBeenCalledWith({ name: 'Asha', phone: '98555-92799', tagline: '' })
+    expect(await screen.findByText('Saved. New videos will show this credit.')).toBeTruthy()
+  })
+
+  it('shows a server error under the field it belongs to', async () => {
+    vi.mocked(saveCredit).mockRejectedValue(new ApiError(422, 'Invalid', 'validation_error', { phone: 'Enter a phone number with at least 6 digits.' }))
+    const { user } = renderAccount()
+    await user.type(await screen.findByLabelText('Name'), 'Asha')
+    await user.type(screen.getByLabelText('Phone'), '12')
+    await user.click(screen.getByRole('button', { name: 'Save credit' }))
+    expect(await screen.findByText('Enter a phone number with at least 6 digits.')).toBeTruthy()
+    expect(screen.getByLabelText('Phone').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.queryByText('Saved. New videos will show this credit.')).toBeNull()
   })
 })

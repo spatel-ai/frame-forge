@@ -30,7 +30,7 @@ const baseJob: Job = {
   id: 'job-1', status: 'audio_ready', language: 'English', script: 'Hello', audio_duration_seconds: 12,
   price_credits: 240, charged_credits: 10,
   voice_credits: 10, video_credits: 0, failure_kind: null, voice_reusable: false, video_expired: false, needs_review: false,
-  consent_at: null, script_id: null, voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null, audio_url: 'https://example.test/a.mp3', video_url: null, error: null,
+  consent_at: null, script_id: null, voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null, speaker_name: null, image_reframed: false, audio_url: 'https://example.test/a.mp3', video_url: null, error: null,
   created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z',
 }
 const job = (extra: Partial<Job>): Job => ({ ...baseJob, ...extra })

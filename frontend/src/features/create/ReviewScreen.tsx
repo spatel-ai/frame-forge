@@ -5,7 +5,7 @@ import { ApiError, approveJob, bannersKey, meKey, NetworkError } from '../../api
 import type { ShellContext } from '../../components/AppShell'
 import type { Job } from '../../api/client'
 import { Banner } from '../../components/feedback'
-import { Button } from '../../components/form'
+import { Button, TextField } from '../../components/form'
 import { Card } from '../../components/layout'
 import { useBanners } from '../../lib/banners'
 import { errMsg } from '../../lib/util'
@@ -24,6 +24,9 @@ const isInsufficient = (e: unknown) => e instanceof ApiError && e.code === 'insu
 const isBannerError = (e: unknown) =>
   e instanceof ApiError && ((e.status === 422 && !!e.fields.banner_id) || (e.status === 404 && e.code === 'banner_not_found'))
 
+/** A speaker name the server rejects: 422 with a message on `speaker_name`. */
+const isSpeakerError = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 422 && !!e.fields.speaker_name
+
 export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }) {
   const queryClient = useQueryClient()
   const { config } = useOutletContext<ShellContext>()
@@ -32,11 +35,14 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
   // Remembered for this job in component state only (D-067).
   const [bannerId, setBannerId] = useState<string | null>(null)
   const [bannerError, setBannerError] = useState<string | null>(null)
+  // The name on the closing card (optional); a 422 on `speaker_name` shows under the field.
+  const [speakerName, setSpeakerName] = useState('')
+  const [speakerError, setSpeakerError] = useState<string | null>(null)
   // isPending only turns true on the next render, so a fast double tap could send two approves.
   // This ref is set synchronously by the first tap and cleared when that request settles.
   const approveSent = useRef(false)
   const approveMutation = useMutation({
-    mutationFn: (id: string | null) => approveJob(job.id, id ?? undefined),
+    mutationFn: ({ id, name }: { id: string | null; name: string }) => approveJob(job.id, id ?? undefined, name || undefined),
     onSettled: () => {
       approveSent.current = false
     },
@@ -45,6 +51,10 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
       void invalidateWallet(queryClient)
     },
     onError: (e) => {
+      if (isSpeakerError(e)) {
+        setSpeakerError(e.fields.speaker_name)
+        return
+      }
       if (isBannerError(e)) {
         setBannerError(e instanceof ApiError ? e.fields.banner_id || e.message : '')
         setBannerId(null)
@@ -69,7 +79,7 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
   const notEnough = !!wallet && price !== null && wallet.available_credits < price
   const creditsError = isInsufficient(approveMutation.error) ? errMsg(approveMutation.error) : null
   const approveError =
-    approveMutation.error && !isNotVerified(approveMutation.error) && !isBannerError(approveMutation.error) && !creditsError
+    approveMutation.error && !isNotVerified(approveMutation.error) && !isBannerError(approveMutation.error) && !isSpeakerError(approveMutation.error) && !creditsError
       ? approveMutation.error instanceof NetworkError
         ? NETWORK_MESSAGE
         : errMsg(approveMutation.error)
@@ -81,7 +91,8 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
     if (approving || approveSent.current) return
     if (bannersOn && !bannerId) return
     approveSent.current = true
-    approveMutation.mutate(bannersOn ? bannerId : null)
+    if (speakerError) setSpeakerError(null)
+    approveMutation.mutate({ id: bannersOn ? bannerId : null, name: speakerName.trim() })
   }
 
   // The voice the customer chose (M5.7): the server's name for a preset or a saved voice, or their own recording.
@@ -134,9 +145,32 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
           </Card>
         )}
         <Card padding="lg">
+          <section className={styles.cardBody} aria-labelledby="h-closing">
+            <h2 id="h-closing" className={styles.heading}>Closing card</h2>
+            <TextField
+              label="Name on the closing card"
+              hint="Shown at the end of the video, under the logo. English letters only."
+              maxLength={60}
+              autoComplete="off"
+              value={speakerName}
+              error={speakerError ?? undefined}
+              disabled={approving}
+              onChange={(e) => {
+                setSpeakerName(e.target.value)
+                setSpeakerError(null)
+              }}
+            />
+          </section>
+        </Card>
+        <Card padding="lg">
           <section className={styles.cardBody} aria-labelledby="h-approve">
             <h2 id="h-approve" className={styles.heading}>Approve</h2>
             <p className={styles.note}>Happy with how it sounds? Approve it and we will make the video. Otherwise start over.</p>
+            {job.image_reframed && (
+              <Banner tone="info" title="Your photo was extended">
+                Your photo wasn't portrait, so we extended it to a portrait shape. Check that it looks right before you approve.
+              </Banner>
+            )}
             {job.error && <Banner tone="danger" title="Something went wrong">{job.error}</Banner>}
             <dl className={styles.facts}>
               <div className={styles.fact}>
