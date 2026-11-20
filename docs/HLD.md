@@ -130,7 +130,7 @@ All money columns are integers: credits as whole credits, rupee amounts in paise
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `users` | id, name, email (unique, stored lower-case), password_hash, email_verified_at, role (`user`/`admin`), status, created_at | Name from the sign-up design |
+| `users` | id, name, email (unique, stored lower-case), password_hash, email_verified_at, role (`user`/`admin`), status, created_at; credit_name, credit_phone, credit_tagline (M5.8, migration 0017, D-085) | Name from the sign-up design |
 | `sessions` | id, user_id, token_hash, expires_at, revoked_at | Only the hash of the session token is stored |
 | `email_tokens` | id, user_id, purpose (`verify`/`reset`), token_hash, expires_at, used_at | Single use |
 | `wallets` | user_id, balance_credits, reserved_credits | `CHECK (reserved_credits >= 0 AND balance_credits >= reserved_credits)` |
@@ -139,7 +139,7 @@ All money columns are integers: credits as whole credits, rupee amounts in paise
 | `webhook_events` | event_id (primary key), event_type, payload, received_at, processed_at | Dedupes Razorpay deliveries |
 | `scripts` | id, user_id, language, text, text_hash, created_at, last_used_at, deleted_at | One live row per `(user_id, language, text_hash)` |
 | `templates` | id, name, kind (`start`/`end`), clip_file, preview_file, duration_ms, has_audio, active, created_by | Company-supplied. Retired, never deleted, so past jobs keep their reference |
-| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5); voice_kind, voice_preset_id, voice_consent_version, voice_consent_at (M5.6, migration 0015); my_voice_id (M5.7, migration 0016) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043). `voice_kind` is `preset`, `spoken` or `my_voice`; NULL means the default voice (§5.6, §5.7). Jobs made before 0015 keep NULL in all four M5.6 columns |
+| `jobs` | existing columns + user_id, price_credits, approve_attempt (D-039), needs_review (built); script_id, start_template_id, end_template_id, ai_video_file, banners_applied, assembly_attempts, consent_version, consent_at, voice_from_job_id (D-043) (M5); voice_kind, voice_preset_id, voice_consent_version, voice_consent_at (M5.6, migration 0015); my_voice_id (M5.7, migration 0016); speaker_name, credit_name, credit_phone, credit_tagline, image_reframed (M5.8, migration 0017, D-083 to D-085) | `script` (the text) stays on the job as its own copy. A reused voice is copied to the new job (D-043). `voice_kind` is `preset`, `spoken` or `my_voice`; NULL means the default voice (§5.6, §5.7). Jobs made before 0015 keep NULL in all four M5.6 columns |
 | `audit_log` | id, actor_user_id, action, target, detail, created_at | Admin actions and security events |
 
 Available credits = `balance_credits − reserved_credits`.
@@ -264,6 +264,27 @@ and held at approval. Outside production, a customer may approve at most 50 vide
 - Joining calls no paid service. It is therefore **safe to retry**, unlike a fal.ai submission: a
   failed attempt is retried, and a job found in `video_assembling` after a restart is run again.
 - Banner seconds add nothing to the price (D-020).
+
+### 5.4a Brand cards and portrait-only videos (M5.8)
+
+Since D-066/D-067 the opening, the corner emblem and the closing are made from the customer's own
+banner image (its job keeps a copy). D-083 sets their look, from the owner's reference video:
+
+- **Opening card (2.0 s):** navy background, faint circles drifting outward, the banner image
+  settling into the centre.
+- **During the speech:** only the banner image, top-right (the emblem; unchanged).
+- **Closing card (4.0 s):** the banner image, the speaker's name (typed at approval,
+  `ApproveIn.speaker_name`, optional) and the account's credit line ("Created by: name · phone",
+  set once on the Account page through `GET`/`PUT /api/v1/account/credit`, D-085). The job copies
+  the credit at approval. Card text is English letters only for now (R-101).
+- The cards are drawn by `media/branding.py` (Pillow frames piped to ffmpeg, bundled Noto Sans,
+  D-086) at the AI video's measured size and frame rate; `joining.compose` crossfades them in
+  (0.4 s) and out (0.5 s) as before.
+- **Portrait only (D-084):** at upload a photo is turned upright (EXIF) and, if it is wider than
+  0.85 x its height, extended to 3:4 by `provider.reframe_portrait` before the voice is charged
+  (mock: the whole photo on a blurred canvas; fal: refused until a model is approved, R-102). The
+  job records `image_reframed`; the review step shows the photo from `GET /jobs/{id}/image`.
+- `backend/scripts/brand_samples.py` runs the same card and joining code over a folder of videos.
 
 ### 5.5 Forgotten password
 

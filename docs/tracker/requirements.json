@@ -699,8 +699,8 @@
     "id": "R-101",
     "class": "Needs Verification",
     "area": "Video",
-    "requirement": "Names and credit lines in Gurmukhi or Devanagari on the closing card. Needs a Gurmukhi/Devanagari font and complex-script shaping (libraqm) on the server; until then card text is English letters only.",
-    "source": "Engineering, 2026-11-20 (Pillow on this machine reports raqm unavailable)",
+    "requirement": "Names and credit lines in Gurmukhi or Devanagari on the closing card. Needs a Gurmukhi/Devanagari font (e.g. Noto Sans Gurmukhi) beside Noto Sans and a render test; the backend Docker image's Pillow has complex-script shaping (raqm), the owner's Mac does not. Until then card text is English letters only.",
+    "source": "Engineering, 2026-11-20 (raqm checked: False on macOS, True in the backend Docker image)",
     "discovery_item": ""
   },
   {
