@@ -40,7 +40,7 @@ const baseJob: Job = {
   audio_duration_seconds: 4.2,
   price_credits: 240, charged_credits: 10,
   voice_credits: 10, video_credits: 0, failure_kind: null, voice_reusable: false, video_expired: false, needs_review: false,
-  consent_at: null, script_id: null, voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null,
+  consent_at: null, script_id: null, voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null, speaker_name: null, image_reframed: false,
   audio_url: 'https://example.test/a.mp3',
   video_url: null,
   error: null,
@@ -272,7 +272,7 @@ describe('approve', () => {
     await user.click(await screen.findByRole('button', { name: 'Approve and make video' }))
     expect(await screen.findByText(/Making your video/)).toBeTruthy()
     expect(approveJob).toHaveBeenCalledTimes(1)
-    expect(approveJob).toHaveBeenCalledWith('job-1', 'b1')
+    expect(approveJob).toHaveBeenCalledWith('job-1', 'b1', undefined)
   })
 
   it('R-80: a dropped connection on approve shows the friendly sentence, not "Network error"', async () => {

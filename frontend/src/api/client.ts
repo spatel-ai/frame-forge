@@ -72,14 +72,15 @@ export const getConfig = () => request<Config>('/api/v1/config')
 
 export const getJob = (id: string) => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`)
 
-/** Approve a job. `bannerId` is the customer's chosen banner (D-067); sent only when given. */
-export const approveJob = (id: string, bannerId?: string) =>
-  request<Job>(
-    `/api/v1/jobs/${encodeURIComponent(id)}/approve`,
-    bannerId === undefined
-      ? { method: 'POST' }
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ banner_id: bannerId }) },
-  )
+/** Approve a job. `bannerId` is the customer's chosen banner (D-067); `speakerName` is the name on the closing card. Each is sent only when given. */
+export function approveJob(id: string, bannerId?: string, speakerName?: string): Promise<Job> {
+  const url = `/api/v1/jobs/${encodeURIComponent(id)}/approve`
+  const payload: { banner_id?: string; speaker_name?: string } = {}
+  if (bannerId !== undefined) payload.banner_id = bannerId
+  if (speakerName !== undefined) payload.speaker_name = speakerName
+  if (Object.keys(payload).length === 0) return request<Job>(url, { method: 'POST' })
+  return request<Job>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+}
 
 /**
  * Start a job. `scriptId` is sent instead of the text, only for a saved script the customer did not
@@ -258,6 +259,14 @@ export function createBanner(name: string, file: File): Promise<Banner> {
 }
 export const deleteBanner = (id: string) =>
   request<void>(`/api/v1/banners/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+// Credit line (brand cards): the agency's "Created by" line on the closing card of every video.
+export type Credit = components['schemas']['CreditOut']
+export type CreditBody = components['schemas']['CreditIn']
+export const creditKey = ['account', 'credit'] as const
+export const getCredit = () => request<Credit>('/api/v1/account/credit')
+export const saveCredit = (body: CreditBody) =>
+  request<Credit>('/api/v1/account/credit', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 // My voices (T-593, D-079): the customer's own cloned voices. The server decides the price, the cap and every status.
 export type MyVoice = components['schemas']['MyVoiceOut']

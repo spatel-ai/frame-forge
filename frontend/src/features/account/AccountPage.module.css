@@ -16,6 +16,9 @@
 .row button { width: 100%; min-height: var(--target-min); }
 .actions { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
 .actions button { width: 100%; min-height: var(--target-min); }
+.preview { padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); background: var(--color-page); display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; text-align: center; }
+.previewTag { margin: 0; color: var(--color-ink-soft); font-size: var(--text-caption-size); overflow-wrap: anywhere; }
+.previewLine { margin: 0; font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
 .gap { margin-top: var(--space-3); }
 .savedBanner { margin: var(--space-3) 0 var(--space-5); scroll-margin: var(--space-5); }
 .savedBanner:focus { outline: none; }

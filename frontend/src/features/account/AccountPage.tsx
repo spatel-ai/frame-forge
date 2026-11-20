@@ -1,11 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FormEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { ApiError, changePassword, logout, logoutAll, meKey, NetworkError, resendVerification } from '../../api/client'
-import type { User } from '../../api/client'
+import { ApiError, changePassword, creditKey, getCredit, logout, logoutAll, meKey, NetworkError, resendVerification, saveCredit } from '../../api/client'
+import type { Credit, User } from '../../api/client'
 import { Banner, Dialog, Pill, Skeleton, SkeletonGroup } from '../../components/feedback'
-import { Button, PasswordField } from '../../components/form'
+import { Button, PasswordField, TextField } from '../../components/form'
 import { Card } from '../../components/layout'
 import { useMe } from '../../lib/session'
 import { errMsg } from '../../lib/util'
@@ -46,6 +46,97 @@ function Profile({ user }: { user: User }) {
       </dl>
       {!user.email_verified && resend.isSuccess && <p className={`${styles.note} ${styles.gap}`} role="status">The link was sent again. Check your inbox.</p>}
       {!user.email_verified && failure && <div className={styles.gap}><Banner tone="danger" title={failure} /></div>}
+    </Card>
+  )
+}
+
+/** The line shown on the closing card, as the customer will see it. Empty name means no credit. */
+function CreditPreview({ name, phone, tagline }: { name: string; phone: string; tagline: string }) {
+  const n = name.trim()
+  if (!n) return <p className={styles.note}>No credit will be shown on your videos.</p>
+  const p = phone.trim()
+  const t = tagline.trim()
+  return (
+    <div className={styles.preview} aria-label="Preview">
+      {t && <p className={styles.previewTag}>{t}</p>}
+      <p className={styles.previewLine}>Created by: {n}{p ? ` · ${p}` : ''}</p>
+    </div>
+  )
+}
+
+/** Remounted (via key) once the saved credit loads, so the inputs start from it. */
+function CreditForm({ credit }: { credit: Credit }) {
+  const queryClient = useQueryClient()
+  const [name, setName] = useState(credit.name ?? '')
+  const [phone, setPhone] = useState(credit.phone ?? '')
+  const [tagline, setTagline] = useState(credit.tagline ?? '')
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [banner, setBanner] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+  const edit = (set: (v: string) => void) => (e: { target: { value: string } }) => {
+    set(e.target.value)
+    setSaved(false)
+  }
+  const save = useMutation({
+    mutationFn: () => saveCredit({ name, phone, tagline }),
+    onSuccess: (c) => {
+      queryClient.setQueryData(creditKey, c)
+      setName(c.name ?? '')
+      setPhone(c.phone ?? '')
+      setTagline(c.tagline ?? '')
+      setSaved(true)
+    },
+    onError: (err) => {
+      const fields = err instanceof ApiError ? err.fields : {}
+      const mine: Record<string, string> = {}
+      for (const k of ['name', 'phone', 'tagline']) if (fields[k]) mine[k] = fields[k]
+      setErrors(mine)
+      setBanner(Object.keys(mine).length ? null : failureMessage(err))
+    },
+  })
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (save.isPending) return
+    setErrors({})
+    setBanner(null)
+    setSaved(false)
+    save.mutate()
+  }
+  return (
+    <form className={styles.form} onSubmit={onSubmit} noValidate>
+      <div className={styles.narrow}>
+        <TextField label="Name" placeholder="Heaven's" maxLength={40} autoComplete="organization" value={name} error={errors.name} onChange={edit(setName)} />
+      </div>
+      <div className={styles.narrow}>
+        <TextField label="Phone" placeholder="98555-92799" type="tel" inputMode="tel" autoComplete="tel" value={phone} error={errors.phone} onChange={edit(setPhone)} />
+      </div>
+      <div className={styles.narrow}>
+        <TextField label="Line above (optional)" placeholder="For Branding, Creativity & Printing" maxLength={60} value={tagline} error={errors.tagline} onChange={edit(setTagline)} />
+      </div>
+      <CreditPreview name={name} phone={phone} tagline={tagline} />
+      <p className={styles.note}>Leave the name empty to show no credit.</p>
+      {banner && <Banner tone="danger" title={banner} />}
+      {saved && <Banner tone="success" title="Saved. New videos will show this credit." onDismiss={() => setSaved(false)} />}
+      <Button type="submit" size="large" busy={save.isPending} busyLabel="Saving…">Save credit</Button>
+    </form>
+  )
+}
+
+function CreditOnVideos() {
+  const credit = useQuery({ queryKey: creditKey, queryFn: getCredit })
+  return (
+    <Card>
+      <h2 className={styles.heading}>Credit on your videos</h2>
+      <p className={styles.line}>The closing card of each video ends with this line.</p>
+      {credit.data ? (
+        <CreditForm credit={credit.data} />
+      ) : credit.isError ? (
+        <Banner tone="danger" title="We could not load your credit line" action={<Button variant="secondary" onClick={() => void credit.refetch()}>Try again</Button>}>
+          {failureMessage(credit.error)}
+        </Banner>
+      ) : (
+        <SkeletonGroup label="Loading your credit line"><Skeleton height={160} /></SkeletonGroup>
+      )}
     </Card>
   )
 }
@@ -251,6 +342,7 @@ export default function AccountPage() {
       {me ? (
         <>
           <Profile user={me} />
+          <CreditOnVideos />
           <ChangePassword />
           <Sessions user={me} />
         </>
