@@ -10,9 +10,11 @@ Free: no database, no network, no paid service. Needs ffmpeg and ffprobe on PATH
 Usage (from backend/):
     uv run python scripts/brand_samples.py VIDEO_OR_FOLDER [...] --logo LOGO.png --out OUT_DIR \\
         [--name "Jagdeep Singh"] [--names names.csv] \\
-        [--credit-name "Heaven's"] [--credit-phone "98555-92799"] \\
-        [--credit-tagline "For Branding, Creativity & Printing"] \\
+        [--credit-name NAME] [--credit-phone PHONE] [--credit-tagline LINE] [--no-credit] \\
         [--photos PHOTO_OR_FOLDER ...] [--jobs 2]
+
+    The credit defaults to "Heaven's", "98555-92799" and "For Branding, Creativity & Printing";
+    any of the three given on the command line replaces its default. --no-credit shows none.
 
     names.csv: one "file name,speaker name" per line (e.g. `vide.mp4,Jagdeep Singh`); it wins over
     --name for the files it lists.
@@ -40,6 +42,11 @@ from app.account.text import clean_card_text, clean_phone  # noqa: E402
 from app.core.config import Settings  # noqa: E402
 from app.media import MediaError, compose, measure  # noqa: E402
 from app.media.branding import Credit, render_brand_clips  # noqa: E402
+
+# The credit shown when none is given on the command line (owner, 2026-11-20).
+DEFAULT_CREDIT_NAME = "Heaven's"
+DEFAULT_CREDIT_PHONE = "98555-92799"
+DEFAULT_CREDIT_TAGLINE = "For Branding, Creativity & Printing"
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp"}
@@ -150,9 +157,10 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--name", help="speaker name for every video")
     ap.add_argument("--names", type=Path, help="CSV of file name,speaker name")
-    ap.add_argument("--credit-name")
-    ap.add_argument("--credit-phone")
-    ap.add_argument("--credit-tagline")
+    ap.add_argument("--credit-name", default=DEFAULT_CREDIT_NAME)
+    ap.add_argument("--credit-phone", default=DEFAULT_CREDIT_PHONE)
+    ap.add_argument("--credit-tagline", default=DEFAULT_CREDIT_TAGLINE)
+    ap.add_argument("--no-credit", action="store_true", help="show no credit line")
     ap.add_argument("--photos", nargs="*", default=[], help="photos to run the portrait rule on")
     ap.add_argument("--jobs", type=int, default=2, help="videos processed at the same time")
     a = ap.parse_args()
@@ -161,7 +169,7 @@ def main() -> None:
         sys.exit(f"logo not found: {a.logo}")
     a.out.mkdir(parents=True, exist_ok=True)
     credit = None
-    if a.credit_name:
+    if a.credit_name and not a.no_credit:
         phone, error = clean_phone(a.credit_phone)
         if error:
             sys.exit(f"credit phone: {error}")
@@ -178,6 +186,11 @@ def main() -> None:
     if not videos and not photos:
         sys.exit("nothing to do: give video files/folders and/or --photos")
     print(f"{len(videos)} video(s), {len(photos)} photo(s) -> {a.out}")
+    if credit:
+        line = f"{credit.name}" + (f" · {credit.phone}" if credit.phone else "")
+        print(f"credit: {credit.tagline + ' / ' if credit.tagline else ''}Created by: {line}")
+    else:
+        print("credit: none")
 
     results: list[Result] = []
     settings = Settings()
