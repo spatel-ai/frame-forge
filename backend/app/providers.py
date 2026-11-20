@@ -174,7 +174,7 @@ class FalProvider:
 
     def reframe_portrait(self, image: Image.Image, target_ratio: float) -> Image.Image:
         """D-084: no AI reframe model is chosen or approved yet (cost and model not verified,
-        R-100), so with the real provider a non-portrait photo is refused instead."""
+        R-102), so with the real provider a non-portrait photo is refused instead."""
         raise ProviderError(
             "Please upload a portrait photo (taller than it is wide). Landscape and square "
             "photos cannot be used yet."

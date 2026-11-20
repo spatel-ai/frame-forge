@@ -88,8 +88,16 @@
     "status": "In progress"
   },
   {
-    "id": "M6",
+    "id": "M5.8",
     "order": 11,
+    "milestone": "Brand cards and portrait-only videos",
+    "outcome": "Every video opens with the party-logo card and closes with the logo, the speaker's name and the account's credit; photos are made portrait; tested on mock data",
+    "depends_on": "M5.7, owner request of 2026-11-20 (D-083 to D-086)",
+    "status": "In progress"
+  },
+  {
+    "id": "M6",
+    "order": 12,
     "milestone": "Admin and operations",
     "outcome": "Staff can see, correct and reconcile money, and manage templates",
     "depends_on": "M5, Q-05, Q-09",
@@ -97,7 +105,7 @@
   },
   {
     "id": "M7",
-    "order": 12,
+    "order": 13,
     "milestone": "Hardening and launch",
     "outcome": "Deployed, secured, verified live with real money",
     "depends_on": "M6, Q-03, Q-07, Q-12, Q-13, Q-18",

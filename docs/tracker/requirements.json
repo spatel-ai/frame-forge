@@ -670,5 +670,45 @@
     "requirement": "Uploads (photos, recordings, voice samples) are size-checked after the server has stored the whole request body in a temporary file; a request-size limit at the proxy or app would stop very large bodies earlier.",
     "source": "T-596 review, 2026-11-18 (existed before M5.7)",
     "discovery_item": ""
+  },
+  {
+    "id": "R-98",
+    "class": "Confirmed",
+    "area": "Video",
+    "requirement": "Every video ends with a closing card showing the party logo and, when given, the speaker's name (name only, no title), typed when the video is approved.",
+    "source": "Owner, 2026-11-20 (brand cards; reference video updated.mp4)",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-99",
+    "class": "Confirmed",
+    "area": "Video",
+    "requirement": "Each account sets its own credit line (name, phone, optional line above) once; it appears as \"Created by: <name> · <phone>\" on the closing card of that account's videos, never during the speech.",
+    "source": "Owner, 2026-11-20 (brand cards; reference video updated.mp4)",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-100",
+    "class": "Confirmed",
+    "area": "Video",
+    "requirement": "Videos are portrait only. A photo that is not portrait is made portrait (the person kept whole) before the voice is paid for, and the customer is told.",
+    "source": "Owner, 2026-11-20 (brand cards; reference video updated.mp4)",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-101",
+    "class": "Needs Verification",
+    "area": "Video",
+    "requirement": "Names and credit lines in Gurmukhi or Devanagari on the closing card. Needs a Gurmukhi/Devanagari font and complex-script shaping (libraqm) on the server; until then card text is English letters only.",
+    "source": "Engineering, 2026-11-20 (Pillow on this machine reports raqm unavailable)",
+    "discovery_item": ""
+  },
+  {
+    "id": "R-102",
+    "class": "Needs Verification",
+    "area": "Video",
+    "requirement": "Which fal.ai model extends a non-portrait photo to portrait without changing the person, what it costs per image, whether the customer is charged for it, and the consent wording for an AI-altered photo. Until approved (Gate C), the real provider refuses non-portrait photos.",
+    "source": "Engineering, 2026-11-20 (D-084)",
+    "discovery_item": ""
   }
 ]

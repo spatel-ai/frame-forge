@@ -49,6 +49,7 @@ simpler way exists, change the plan before building.
 | M5.5 | First customer release (R1) | One stable real flow, deployed: sign up with a Gmail-sent link, buy credits, script, real 10–12 s voice and video, play from the fal.ai link, history, video-ready email | M5 Create flow (T-502, T-505, T-513), M3.5 before go-live (T-558), owner inputs |
 | M5.6 | Voice choice | The backend lets a customer choose a gender and a preset voice, play a sample, or record a spoken script; designs for every device, including cloning | M5.5 job code (T-553), owner answers of 2026-11-17 |
 | M5.7 | Voice integration and cloning | Create offers preset voices with samples, the Punjabi spoken script, and "My voices" (cloning, up to 5); tested on mock data; frontend preview on Vercel | M5.6 (T-582), owner request of 2026-11-18 (D-078, D-079) |
+| M5.8 | Brand cards and portrait-only videos | Every video opens with the party-logo card and closes with the logo, the speaker's name and the account's credit; photos are made portrait; tested on mock data | M5.7, owner request of 2026-11-20 (D-083 to D-086) |
 | M6 | Admin and operations | Staff can see, correct and reconcile money, and manage templates | M5, Q-05, Q-09 |
 | M7 | Hardening and launch | Deployed, secured, verified live with real money | M6, Q-03, Q-07, Q-12, Q-13, Q-18 |
 
@@ -340,6 +341,29 @@ failed clone's refund and missing credits are handled; Vitest, pytest and Playwr
 | T-596 | BE | Opus | Correctness | R-89, R-93, R-95 | Final review of the merged milestone; Gate B and D report | Mock checks pass; report lists what stays unverified |
 | T-597 | OPS | Opus | Acceptance | R-89 | Vercel preview deploy of the frontend | Build passes; pages load; no Create run on the preview |
 
+## M5.8 — Brand cards and portrait-only videos
+
+Owner request of 2026-11-20, from the reference video `updated.mp4`: an opening card with the party
+logo and outward circles, only the logo during the speech, and a closing card with the logo, the
+speaker's name and the account's "Created by" credit; videos portrait only, other photos made
+portrait with AI (D-083 to D-086). Branch `brand-cards` off `development`; merging into
+`development` needs the owner's yes.
+
+**Testing:** mock provider only (D-076). **Gate C:** none; the real AI reframe (R-102) waits for
+the owner's approval of a model and its cost.
+
+**Exit evidence:** in mock mode a customer sets a credit, uploads a landscape photo and sees it made
+portrait, types a name at approval, and gets a video with the approved cards; pytest and Vitest
+pass; `scripts/brand_samples.py` brands a folder of videos.
+
+| ID | Area | Owner | Need | Traces to | Task | Accepted when |
+| --- | --- | --- | --- | --- | --- | --- |
+| T-620 | BE | Opus | Correctness | R-98, R-99, R-100 | Card renderer, migration 0017, credit routes, speaker name at approval, portrait rule with the mock reframe | `./check.sh` passes; cards, credit, name and reframe tests |
+| T-621 | FE | Sonnet | Acceptance | R-98, R-99, R-100 | Review step name field, Account "Credit on your videos" section, "photo made portrait" notice | Vitest passes; works on phone, tablet and desktop |
+| T-622 | DOC | Opus | Acceptance | R-98, R-99, R-100, R-101, R-102 | Decisions D-083 to D-086, requirements, this milestone | The tracker cross-check passes |
+| T-623 | BE | Opus | Acceptance | R-98 | `scripts/brand_samples.py`: brand many videos (and preview photo reframes) with the app's own code | Runs on the owner's sample videos with a summary table |
+| T-624 | BE | Owner | Correctness | R-102 | Choose and approve the AI reframe model and its price (Gate C) | Model, cost and consent wording approved; then built and tested once live |
+
 ## M6 — Admin and operations
 
 **Gate A needs:** Q-05, Q-09 answered. **Gate C:** none.
@@ -589,6 +613,11 @@ its lane free, can start.
 | T-595 | FE-VoiceE2E | T-592, T-593 |
 | T-596 | Review | T-594, T-595 |
 | T-597 | Ops-Vercel | T-596 |
+| T-620 | BE-Brand | — |
+| T-621 | FE-Brand | T-620 |
+| T-622 | Docs | T-620 |
+| T-623 | BE-Brand | T-620 |
+| T-624 | Owner-Gate | T-622 |
 | T-600 | Contract | T-500, T-571 |
 | T-601 | BE-Admin | T-202, T-600 |
 | T-602 | BE-Admin | T-601, T-302 |

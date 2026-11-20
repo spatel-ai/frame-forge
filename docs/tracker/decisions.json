@@ -889,5 +889,49 @@
     "trade_off": "Some customers wait for staff after a provider hiccup instead of an instant refund.",
     "validation": "Mock tests per error class (test_m57_provider.py). How fal reports and bills each case: Not verified — requires documentation review, execution, or live integration testing (R-94).",
     "date": "2026-11-18"
+  },
+  {
+    "id": "D-083",
+    "decision": "The approved opening and closing cards (portrait), with the speaker's name",
+    "status": "Confirmed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "`media/branding.py` draws the cards with Pillow and pipes the frames to ffmpeg. Opening card (2.0 s): navy background glowing behind the centre, faint circles drifting outward, a few twinkling dots; the banner image settles into the centre with a soft orange glow. During the speech only the banner image is shown, top-right (the emblem, unchanged). Closing card (4.0 s, was 3.0 s): the banner image, then the speaker's name with an orange underline, a short rule, and the account credit (D-085), each line coming into focus in turn. The name is optional, typed when approving (`ApproveIn.speaker_name`, at most 60 characters, no title line) and stored in `jobs.speaker_name`. Crossfades stay 0.4 s in and 0.5 s out (`joining.compose` unchanged). Portrait and square frames stack the card; a landscape frame (older jobs only, D-084) puts the image left and the text right. Replaces the look of D-066 and D-067's plain coloured cards; D-067's rule that the job keeps its own banner copy stands.",
+    "trade_off": "Cards are rendered frame by frame in Python: about 2 s of CPU per second of card at 816x1120 (both cards about 4 s), inside the free assembling step. The closing card is 1 s longer.",
+    "validation": "`tests/test_branding.py` (durations, size, frame rate, silent track, logo position, text drawn, landscape layout, no partial files) and `tests/test_brand_cards.py`; `scripts/brand_samples.py` run on the owner's sample videos (2026-11-20). Generated media inspected frame by frame; motion judged by the owner.",
+    "date": "2026-11-20"
+  },
+  {
+    "id": "D-084",
+    "decision": "Videos are portrait only; other photos are extended to portrait before the voice is paid for",
+    "status": "Confirmed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "At upload, a photo at most 0.85 as wide as it is tall (`portrait_max_width_ratio`) is used as it is. A wider photo (square or landscape) goes to `provider.reframe_portrait`, which returns it at 3:4 (`portrait_target_ratio`) with the person whole, before the voice is charged; the job records `image_reframed`. The mock provider centres the whole photo on a taller canvas filled with a blurred copy of it (free). The fal provider refuses with \"Please upload a portrait photo\" until an AI reframe model is chosen, priced and approved (R-102, Gate C); no paid reframe call exists.",
+    "trade_off": "With the real provider, square and landscape photos are refused until R-102 is settled. The reframe is synchronous inside job creation; a real model will need it to become an async step with its own failure and refund rules.",
+    "validation": "`tests/test_brand_cards.py` (thresholds, 3:4 result with the photo whole, refusal is a 422 on `image` with no charge, fal refuses). Real model: Not verified — requires documentation review, execution, or live integration testing (R-102).",
+    "date": "2026-11-20"
+  },
+  {
+    "id": "D-085",
+    "decision": "The credit line belongs to the account; each job keeps its own copy",
+    "status": "Confirmed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "`users.credit_name`, `credit_phone`, `credit_tagline`, set on the Account page through `GET`/`PUT /api/v1/account/credit` (name at most 40, tagline at most 60, phone digits with + - ( ) and at least 6 digits). An empty name removes the credit. At approval the job copies the three values into `jobs.credit_*`, so later edits never change a made video. The closing card shows the tagline, then \"Created by: <name> · <phone>\" with the name and phone in orange. Card text (name, credit) is limited to English letters, digits and simple punctuation (R-101).",
+    "trade_off": "Names in Gurmukhi or Devanagari are refused for now.",
+    "validation": "`tests/test_brand_cards.py` (per-account, validation errors, clearing, the job's copy) and `tests/test_access_matrix.py` (only the caller's own row).",
+    "date": "2026-11-20"
+  },
+  {
+    "id": "D-086",
+    "decision": "Card text uses the bundled Noto Sans font",
+    "status": "Proposed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "`backend/app/media/fonts/NotoSans.ttf` (variable font, SIL Open Font License 1.1, licence file beside it, about 2 MB) is shipped with the code and used for all card text, with weights chosen by name (Regular, SemiBold, Bold). No Python dependency is added.",
+    "trade_off": "2 MB in the image; Latin only (Gurmukhi needs Noto Sans Gurmukhi plus complex-script shaping, R-101).",
+    "validation": "Branding tests render text with it; `render_brand_clips` refuses with a clear error if the file is missing.",
+    "date": "2026-11-20"
   }
 ]
