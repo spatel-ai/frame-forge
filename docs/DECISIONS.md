@@ -1315,3 +1315,59 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** Some customers wait for staff after a provider hiccup instead of an instant refund.
 
 **Validation:** Mock tests per error class (test_m57_provider.py). How fal reports and bills each case: Not verified — requires documentation review, execution, or live integration testing (R-94).
+
+## D-083 — The approved opening and closing cards (portrait), with the speaker's name
+
+**Status:** Confirmed (owner, 2026-11-20, from the reference video `updated.mp4` and the portrait samples) · 2026-11-20 · Area: backend
+
+**Choice:** `media/branding.py` draws the cards with Pillow and pipes the frames to ffmpeg. Opening card (2.0 s): navy background glowing behind the centre, faint circles drifting outward, a few twinkling dots; the banner image settles into the centre with a soft orange glow. During the speech only the banner image is shown, top-right (the emblem, unchanged). Closing card (4.0 s, was 3.0 s): the banner image, then the speaker's name with an orange underline, a short rule, and the account credit (D-085), each line coming into focus in turn. The name is optional, typed when approving (`ApproveIn.speaker_name`, at most 60 characters, no title line) and stored in `jobs.speaker_name`. Crossfades stay 0.4 s in and 0.5 s out (`joining.compose` unchanged). Portrait and square frames stack the card; a landscape frame (older jobs only, D-084) puts the image left and the text right. Replaces the look of D-066 and D-067's plain coloured cards; D-067's rule that the job keeps its own banner copy stands.
+
+**Alternatives:** Keep ffmpeg-only filters (this build has no `drawtext`, so no text was possible); a lower-third name plate and a banner bar during the speech (shown to the owner on 2026-11-20 and replaced by the reference look); a name and title on the card (owner: name only).
+
+**Why:** The owner's reference shows exactly this structure; text on the card needs a text renderer, and Pillow is already a dependency.
+
+**Trade-off:** Cards are rendered frame by frame in Python: about 2 s of CPU per second of card at 816x1120 (both cards about 4 s), inside the free assembling step. The closing card is 1 s longer.
+
+**Validation:** `tests/test_branding.py` (durations, size, frame rate, silent track, logo position, text drawn, landscape layout, no partial files) and `tests/test_brand_cards.py`; `scripts/brand_samples.py` run on the owner's sample videos (2026-11-20). Generated media inspected frame by frame; motion judged by the owner.
+
+## D-084 — Videos are portrait only; other photos are extended to portrait before the voice is paid for
+
+**Status:** Confirmed (owner, 2026-11-20: "everything will be done in the portrait mode"; the thresholds 0.85 and 3:4 are engineering defaults) · 2026-11-20 · Area: backend
+
+**Choice:** At upload, a photo at most 0.85 as wide as it is tall (`portrait_max_width_ratio`) is used as it is. A wider photo (square or landscape) goes to `provider.reframe_portrait`, which returns it at 3:4 (`portrait_target_ratio`) with the person whole, before the voice is charged; the job records `image_reframed`. The mock provider centres the whole photo on a taller canvas filled with a blurred copy of it (free). The fal provider refuses with "Please upload a portrait photo" until an AI reframe model is chosen, priced and approved (R-102, Gate C); no paid reframe call exists.
+
+**Alternatives:** Reject non-portrait photos outright; crop to portrait (cuts people off); build the fal call now from memory (forbidden without verified documentation, parent CLAUDE.md §4).
+
+**Why:** The owner wants every video portrait and asked for AI to make a portrait image when the photo is not; mock-first lets the whole flow be tested for free.
+
+**Trade-off:** With the real provider, square and landscape photos are refused until R-102 is settled. The reframe is synchronous inside job creation; a real model will need it to become an async step with its own failure and refund rules.
+
+**Validation:** `tests/test_brand_cards.py` (thresholds, 3:4 result with the photo whole, refusal is a 422 on `image` with no charge, fal refuses). Real model: Not verified — requires documentation review, execution, or live integration testing (R-102).
+
+## D-085 — The credit line belongs to the account; each job keeps its own copy
+
+**Status:** Confirmed (owner, 2026-11-20: per account) · 2026-11-20 · Area: backend
+
+**Choice:** `users.credit_name`, `credit_phone`, `credit_tagline`, set on the Account page through `GET`/`PUT /api/v1/account/credit` (name at most 40, tagline at most 60, phone digits with + - ( ) and at least 6 digits). An empty name removes the credit. At approval the job copies the three values into `jobs.credit_*`, so later edits never change a made video. The closing card shows the tagline, then "Created by: <name> · <phone>" with the name and phone in orange. Card text (name, credit) is limited to English letters, digits and simple punctuation (R-101).
+
+**Alternatives:** One fixed credit for the whole server; typing the credit on every video.
+
+**Why:** Each agency makes videos for its own clients and wants its own credit on them.
+
+**Trade-off:** Names in Gurmukhi or Devanagari are refused for now.
+
+**Validation:** `tests/test_brand_cards.py` (per-account, validation errors, clearing, the job's copy) and `tests/test_access_matrix.py` (only the caller's own row).
+
+## D-086 — Card text uses the bundled Noto Sans font
+
+**Status:** Proposed (engineering default, 2026-11-20) · 2026-11-20 · Area: backend
+
+**Choice:** `backend/app/media/fonts/NotoSans.ttf` (variable font, SIL Open Font License 1.1, licence file beside it, about 2 MB) is shipped with the code and used for all card text, with weights chosen by name (Regular, SemiBold, Bold). No Python dependency is added.
+
+**Alternatives:** System fonts (differ between a Mac and the server's Debian image; the samples used Avenir, which may not be shipped); Inter or Open Sans (similar).
+
+**Why:** The look must be the same on every machine; Noto Sans is close to the reference's typeface and is free to ship.
+
+**Trade-off:** 2 MB in the image; Latin only (Gurmukhi needs Noto Sans Gurmukhi plus complex-script shaping, R-101).
+
+**Validation:** Branding tests render text with it; `render_brand_clips` refuses with a clear error if the file is missing.

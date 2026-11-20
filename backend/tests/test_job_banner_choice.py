@@ -16,6 +16,7 @@ from app.jobs import db
 from app.jobs.service import BANNER_COPY
 from app.main import create_app
 from app.media import measure
+from app.media.branding import END_SECONDS, START_SECONDS
 from app.providers import VideoPoll
 from tests.conftest import CONSENT_FORM
 from tests.test_banners import banners_on, media, setup  # noqa: F401  (fixtures by name)
@@ -162,7 +163,7 @@ def test_the_final_video_is_made_from_the_jobs_own_banner_copy(
         final = measure(folder / "video.mp4")
         assert (final.width, final.height) == (ai.width, ai.height)
         # 2.0 s opening + AI + 3.0 s closing, less the two crossfades (0.4 + 0.5 s).
-        assert abs(final.duration - (2.0 + ai.duration + 3.0 - 0.9)) < 0.3
+        assert abs(final.duration - (START_SECONDS + ai.duration + END_SECONDS - 0.9)) < 0.3
         assert (folder / BANNER_COPY).is_file()
         assert not [p.name for p in folder.iterdir() if p.name.startswith(".brand-")]
         captures = [e for e in c.entries() if e[0] == "capture" and e[1].startswith(job_id)]

@@ -4,6 +4,24 @@
  */
 
 export interface paths {
+    "/api/v1/account/credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The credit line shown on the closing card of this account's videos */
+        get: operations["get_credit_api_v1_account_credit_get"];
+        /** Save the credit line; an empty name removes it from new videos */
+        put: operations["put_credit_api_v1_account_credit_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -321,6 +339,27 @@ export interface paths {
         };
         /** Get Audio */
         get: operations["get_audio_api_v1_jobs__job_id__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Image
+         * @description The job's photo as it is used for the video: re-encoded, turned upright, and made portrait
+         *     if it was not (D-084), so the customer can see it before approving.
+         */
+        get: operations["get_image_api_v1_jobs__job_id__image_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -674,6 +713,8 @@ export interface components {
         ApproveIn: {
             /** Banner Id */
             banner_id?: string | null;
+            /** Speaker Name */
+            speaker_name?: string | null;
         };
         /** BannerOut */
         BannerOut: {
@@ -824,6 +865,28 @@ export interface components {
             /** Credits */
             credits: number;
         };
+        /**
+         * CreditIn
+         * @description The account's credit line (D-085). An empty `name` removes the credit from new videos;
+         *     `phone` and `tagline` are optional.
+         */
+        CreditIn: {
+            /** Name */
+            name?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Tagline */
+            tagline?: string | null;
+        };
+        /** CreditOut */
+        CreditOut: {
+            /** Name */
+            name: string | null;
+            /** Phone */
+            phone: string | null;
+            /** Tagline */
+            tagline: string | null;
+        };
         /** ErrorOut */
         ErrorOut: {
             /** Code */
@@ -866,6 +929,13 @@ export interface components {
             failure_kind: ("voice_failed" | "voice_unknown" | "voice_too_long" | "video_failed" | "video_unknown") | null;
             /** Id */
             id: string;
+            /**
+             * Image Reframed
+             * @default false
+             */
+            image_reframed: boolean;
+            /** Image Url */
+            image_url?: string | null;
             /** Language */
             language: string;
             /** My Voice Id */
@@ -878,6 +948,8 @@ export interface components {
             script: string;
             /** Script Id */
             script_id: string | null;
+            /** Speaker Name */
+            speaker_name?: string | null;
             start_template: components["schemas"]["TemplateRef"] | null;
             /**
              * Status
@@ -1308,6 +1380,77 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_credit_api_v1_account_credit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    put_credit_api_v1_account_credit_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -2187,6 +2330,53 @@ export interface operations {
         };
     };
     get_audio_api_v1_jobs__job_id__audio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_image_api_v1_jobs__job_id__image_get: {
         parameters: {
             query?: never;
             header?: never;

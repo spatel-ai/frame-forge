@@ -19,7 +19,7 @@ from io import BytesIO
 from pathlib import Path
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import Connection
 
 from ..auth.email import EmailSender
@@ -27,7 +27,7 @@ from ..auth.store import AuthStore
 from ..core import mail_templates
 from ..core.config import Settings
 from ..media import compose, measure
-from ..media.branding import render_brand_clips
+from ..media.branding import Credit, render_brand_clips
 from ..media.recording import PreparedRecording
 from ..media.storage import VideoStorage, build_video_storage
 from ..providers import VIDEO_LIFETIME_SECONDS, Provider, ProviderError
@@ -191,7 +191,7 @@ class JobService:
         if available < price:
             raise NotEnoughCredits(_voice_shortfall(price, available))
 
-    def _clean_image(self, raw: bytes) -> tuple[bytes, str]:
+    def _clean_image(self, raw: bytes) -> tuple[bytes, str, bool]:
         """Validate an upload and re-encode it, so only pixels we decoded
         ourselves are stored or sent to the provider."""
         if not raw:
@@ -203,9 +203,12 @@ class JobService:
                 "image",
             )
         try:
-            image = Image.open(BytesIO(raw))
-            image_format = image.format
-            image.load()
+            opened = Image.open(BytesIO(raw))
+            image_format = opened.format
+            opened.load()
+            # Phone photos are often stored sideways with a "rotate" tag that re-encoding drops;
+            # apply it first so the size checks and the portrait rule (D-084) see the real shape.
+            image = ImageOps.exif_transpose(opened)
         except Exception:
             raise ValidationError(
                 "The file is not a readable image. Choose a JPEG, PNG or WebP photo.", "image"
@@ -225,12 +228,22 @@ class JobService:
                 f"{self.settings.max_image_aspect_ratio:g} times the other.",
                 "image",
             )
+        reframed = False
+        if width > self.settings.portrait_max_width_ratio * height:
+            # D-084: videos are portrait only; the provider extends the photo to portrait.
+            try:
+                result = self.provider.reframe_portrait(image, self.settings.portrait_target_ratio)
+            except ProviderError as exc:
+                raise ValidationError(str(exc), "image") from None
+            reframed = True
+        else:
+            result = image
         out = BytesIO()
         if image_format == "JPEG":
-            image.convert("RGB").save(out, "JPEG", quality=95)
+            result.convert("RGB").save(out, "JPEG", quality=95)
         else:
-            image.save(out, image_format)
-        return out.getvalue(), _IMAGE_FORMATS[image_format]
+            result.save(out, image_format)
+        return out.getvalue(), _IMAGE_FORMATS[image_format], reframed
 
     def check_script(self, script: str, language: str) -> str:
         """The script rules for a job and for a script saved on its own (R-43, R-51): not empty,
@@ -289,7 +302,7 @@ class JobService:
         the route, the job stores `voice_kind="my_voice"` and `my_voice_id`, and the voice is
         made in the customer's cloned voice. Same 10-credit voice charge."""
         script = self.check_script(script, language)
-        clean, extension = self._clean_image(image_bytes)
+        clean, extension, reframed = self._clean_image(image_bytes)
 
         job_id = uuid.uuid4().hex
         folder = self.job_dir(job_id)
@@ -300,6 +313,8 @@ class JobService:
             extra = {"voice_kind": "preset", "voice_preset_id": voice_preset_id}
         elif my_voice is not None:
             extra = {"voice_kind": "my_voice", "my_voice_id": my_voice[0]}
+        if reframed:  # D-084
+            extra = {**(extra or {}), "image_reframed": True}
 
         def save_script(conn: Connection) -> str:
             return script_library.save_or_touch(conn, user_id, language, script)
@@ -356,7 +371,7 @@ class JobService:
         from its measured length, and the voice is charged; if the charge fails (402) or anything
         else raises, no row, no ledger entry and no file remain. No provider call, no task."""
         script = self.check_script(script, language)
-        clean, extension = self._clean_image(image_bytes)
+        clean, extension, reframed = self._clean_image(image_bytes)
         if not recording.duration_seconds > 0:
             raise ValidationError("The recording is empty. Please record again.", "voice_recording")
 
@@ -387,6 +402,7 @@ class JobService:
                 save_script=save_script,
                 status=db.AUDIO_READY,
                 extra={
+                    "image_reframed": reframed,  # D-084
                     "voice_kind": "spoken",
                     "voice_consent_version": voice_consent_version,
                     "voice_consent_at": db.now_iso(),
@@ -514,6 +530,9 @@ class JobService:
         job_id: str,
         banner_id: str | None = None,
         banner_file: Path | None = None,
+        *,
+        speaker_name: str | None = None,
+        credit: dict[str, str | None] | None = None,
     ) -> dict:
         """Only the first approval of a job wins; any repeat or concurrent
         click finds the job already past `audio_ready` and gets a Conflict.
@@ -531,6 +550,14 @@ class JobService:
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(banner_file, folder / BANNER_COPY)
             chosen = {"banner_id": banner_id}
+        # D-083, D-085: the closing card's name and the job's own copy of the account credit.
+        credit = credit or {}
+        chosen.update(
+            speaker_name=speaker_name,
+            credit_name=credit.get("name"),
+            credit_phone=credit.get("phone") if credit.get("name") else None,
+            credit_tagline=credit.get("tagline") if credit.get("name") else None,
+        )
         try:
             moved = self.store.transition(
                 job_id,
@@ -877,7 +904,20 @@ class JobService:
         out_dir = self.job_dir(job["id"]) / f".brand-{uuid.uuid4().hex}"
         out_dir.mkdir(parents=True)
         temps.append(out_dir)
-        clips = render_brand_clips(image, info.width, info.height, info.frame_rate, out_dir)
+        credit = (
+            Credit(job["credit_name"], job.get("credit_phone"), job.get("credit_tagline"))
+            if job.get("credit_name")
+            else None
+        )
+        clips = render_brand_clips(
+            image,
+            info.width,
+            info.height,
+            info.frame_rate,
+            out_dir,
+            speaker_name=job.get("speaker_name"),
+            credit=credit,
+        )
         return clips.start, clips.end, clips.overlay, clips.pad_color
 
     def _join_and_store(self, job: dict, ai_path: Path, temps: list[Path]) -> dict:

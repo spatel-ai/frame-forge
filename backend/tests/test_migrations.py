@@ -47,6 +47,11 @@ EXPECTED_COLUMNS = {
     "voice_consent_version",
     "voice_consent_at",
     "my_voice_id",  # 0016 (T-591, M5.7)
+    "speaker_name",  # 0017 (D-083 to D-085)
+    "credit_name",
+    "credit_phone",
+    "credit_tagline",
+    "image_reframed",
 }
 
 
@@ -59,7 +64,7 @@ def test_upgrade_and_downgrade_in_throwaway_schema(empty_schema, admin_engine):
     assert insp.has_table("jobs", schema=schema)
     columns = insp.get_columns("jobs", schema=schema)
     assert {c["name"] for c in columns} == EXPECTED_COLUMNS
-    assert len(columns) == 34
+    assert len(columns) == 39  # 0017 adds five (D-083 to D-085)
     assert insp.get_pk_constraint("jobs", schema=schema)["constrained_columns"] == ["id"]
     assert any(i["column_names"] == ["status"] for i in insp.get_indexes("jobs", schema=schema))
 
@@ -83,6 +88,9 @@ def test_head_builds_the_auth_tables(empty_schema, admin_engine):
         "role",
         "status",
         "created_at",
+        "credit_name",  # 0017 (D-085)
+        "credit_phone",
+        "credit_tagline",
     }
 
 

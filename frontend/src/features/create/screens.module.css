@@ -96,3 +96,13 @@
   .linkSecondary:hover { background: var(--color-primary-soft); }
 }
 .linkSecondary:active { background: var(--color-primary-soft); }
+
+/* D-084: the photo after it was extended to portrait, shown inside the notice. */
+.reframed {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+  margin-top: var(--space-3);
+  border-radius: 8px;
+}

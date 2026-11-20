@@ -101,6 +101,11 @@ class Settings:
     # checked at upload so no voice is paid for a photo the video model would refuse.
     min_image_side_px: int = 300
     max_image_aspect_ratio: float = 2.5
+    # D-084: videos are portrait only. A photo at most this wide for its height (width/height)
+    # is used as it is; a wider one (square or landscape) is extended to `portrait_target_ratio`
+    # by the provider's reframe step before the voice is charged.
+    portrait_max_width_ratio: float = 0.85
+    portrait_target_ratio: float = 0.75  # 3:4
     languages: tuple[str, ...] = ("English", "Hindi", "Punjabi")
 
     # Voice model: "minimax" (run live successfully on 2026-11-16) or "kokoro"

@@ -7,6 +7,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 
+from ..account import service as account_service
+from ..account.text import clean_card_text
 from ..auth.deps import CurrentUser, current_user
 from ..banners import service as banner_library
 from ..core.config import Settings
@@ -34,6 +36,8 @@ from .schemas import (
     SavedVoicesOut,
 )
 from .service import JobService
+
+SPEAKER_NAME_MAX = 60
 
 router = APIRouter(prefix="/api/v1")
 log = logging.getLogger("avatar")
@@ -147,6 +151,7 @@ def _public(request: Request, job: dict) -> JobOut:
         voice_credits=voice_credits,
         video_credits=video_credits,
         audio_url=f"/api/v1/jobs/{job['id']}/audio" if job["audio_file"] else None,
+        image_url=f"/api/v1/jobs/{job['id']}/image",
         video_url=(
             f"/api/v1/jobs/{job['id']}/video"
             if job["video_file"] or job["video_key"] or job["video_url"]
@@ -169,6 +174,8 @@ def _public(request: Request, job: dict) -> JobOut:
         voice_preset_id=job.get("voice_preset_id"),
         my_voice_id=job.get("my_voice_id"),
         voice_name=_voice_name(request, job),
+        speaker_name=job.get("speaker_name"),
+        image_reframed=bool(job.get("image_reframed")),
         created_at=job["created_at"],
         updated_at=job["updated_at"],
     )
@@ -577,6 +584,11 @@ async def approve(
     _require_confirmed_email(user)
     settings = _settings(request)
     banner_id = body.banner_id if body else None
+    speaker_name, name_error = clean_card_text(
+        body.speaker_name if body else None, "speaker_name", "The name", SPEAKER_NAME_MAX
+    )
+    if name_error:
+        raise ApiError(422, name_error, "validation_error", {"speaker_name": name_error})
     banner_file = None
     if settings.banners_enabled:
         # D-067: a video cannot be made without one of the caller's own banners.
@@ -592,7 +604,10 @@ async def approve(
             )
     else:
         banner_id = None
-    job = _service(request).approve_audio(user.id, job_id, banner_id, banner_file)
+    credit = account_service.get_credit(_service(request).store.engine, user.id)
+    job = _service(request).approve_audio(
+        user.id, job_id, banner_id, banner_file, speaker_name=speaker_name, credit=credit
+    )
     return _public(request, job)
 
 
@@ -601,6 +616,13 @@ def _file(request: Request, user: CurrentUser, job_id: str, column: str) -> File
     if not job[column]:
         raise ApiError(404, "Not available yet.", "not_available_yet")
     return FileResponse(_service(request).job_dir(job_id) / job[column])
+
+
+@router.get("/jobs/{job_id}/image", response_class=FileResponse, responses=_NOT_FOUND)
+def get_image(request: Request, user: User, job_id: str) -> FileResponse:
+    """The job's photo as it is used for the video: re-encoded, turned upright, and made portrait
+    if it was not (D-084), so the customer can see it before approving."""
+    return _file(request, user, job_id, "image_file")
 
 
 @router.get("/jobs/{job_id}/audio", response_class=FileResponse, responses=_NOT_FOUND)

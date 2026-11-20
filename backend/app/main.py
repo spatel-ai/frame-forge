@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
+from .account import routes as account_routes
 from .auth import routes as auth_routes
 from .auth.email import EmailSender, build_email_sender
 from .auth.ratelimit import register_rate_limit_handler
@@ -93,6 +94,7 @@ def create_app(
     app.add_middleware(OriginMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(RequestIdMiddleware)
     app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
     app.include_router(job_routes.router)
     app.include_router(wallet_routes.router)
     app.include_router(script_routes.router)

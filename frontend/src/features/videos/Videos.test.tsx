@@ -27,7 +27,7 @@ const job: Job = {
   id: 'job-1', status: 'completed', language: 'English', script: 'Welcome <b>to</b> our offer',
   audio_duration_seconds: 12, price_credits: 240, charged_credits: 250, voice_credits: 10, video_credits: 240,
   failure_kind: null, voice_reusable: false, video_expired: false, needs_review: false, consent_at: null, script_id: null,
-  voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null,
+  voice_from_job_id: null, start_template: null, end_template: null, banners_applied: null, speaker_name: null, image_reframed: false,
   audio_url: null, video_url: 'https://example.test/v.mp4', error: null,
   created_at: '2026-11-17T10:12:00Z', updated_at: '2026-11-17T10:15:00Z',
 }
