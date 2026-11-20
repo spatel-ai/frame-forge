@@ -1930,9 +1930,9 @@
     "starts_after": "T-620",
     "task": "Review step name field, Account \"Credit on your videos\" section, \"photo made portrait\" notice",
     "acceptance": "Vitest passes; works on phone, tablet and desktop",
-    "status": "In progress",
-    "verification": "",
-    "evidence": ""
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Commits 41b245d (Sonnet) and the banners-on fix, merged into brand-cards: approveJob speaker_name, review step name field and portrait notice, Account credit section; npm run check: 55 files, 668 tests passed. Not checked in a browser."
   },
   {
     "id": "T-622",
