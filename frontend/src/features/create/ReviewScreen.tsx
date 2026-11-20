@@ -92,7 +92,8 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
     if (bannersOn && !bannerId) return
     approveSent.current = true
     if (speakerError) setSpeakerError(null)
-    approveMutation.mutate({ id: bannersOn ? bannerId : null, name: speakerName.trim() })
+    // The closing card (and so the name) exists only while banners are on (D-083).
+    approveMutation.mutate({ id: bannersOn ? bannerId : null, name: bannersOn ? speakerName.trim() : '' })
   }
 
   // The voice the customer chose (M5.7): the server's name for a preset or a saved voice, or their own recording.
@@ -144,6 +145,7 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
             />
           </Card>
         )}
+        {bannersOn && (
         <Card padding="lg">
           <section className={styles.cardBody} aria-labelledby="h-closing">
             <h2 id="h-closing" className={styles.heading}>Closing card</h2>
@@ -162,6 +164,7 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
             />
           </section>
         </Card>
+        )}
         <Card padding="lg">
           <section className={styles.cardBody} aria-labelledby="h-approve">
             <h2 id="h-approve" className={styles.heading}>Approve</h2>
