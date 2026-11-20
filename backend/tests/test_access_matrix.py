@@ -119,6 +119,10 @@ ROWS: list[Row] = [
         "email_not_verified",
         job="unconfirmed",
     ),
+    Row("GET", "/api/v1/jobs/{job_id}/image", "anonymous", 401, "not_authenticated", job="owner"),
+    Row("GET", "/api/v1/jobs/{job_id}/image", "owner", 200, job="owner"),
+    Row("GET", "/api/v1/jobs/{job_id}/image", "other", 404, "job_not_found", job="owner"),
+    Row("GET", "/api/v1/jobs/{job_id}/image", "admin", 404, "job_not_found", job="owner"),
     Row("GET", "/api/v1/jobs/{job_id}/audio", "anonymous", 401, "not_authenticated", job="owner"),
     Row("GET", "/api/v1/jobs/{job_id}/audio", "owner", 200, job="owner"),
     Row("GET", "/api/v1/jobs/{job_id}/audio", "other", 404, "job_not_found", job="owner"),
@@ -293,6 +297,7 @@ ROWS: list[Row] = [
             ("GET", "/api/v1/jobs/{job_id}"),
             ("POST", "/api/v1/jobs/{job_id}/approve"),
             ("GET", "/api/v1/jobs/{job_id}/audio"),
+            ("GET", "/api/v1/jobs/{job_id}/image"),
             ("GET", "/api/v1/jobs/{job_id}/video"),
         )
         for actor in ("owner", "other", "admin")

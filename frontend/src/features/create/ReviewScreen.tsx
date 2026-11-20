@@ -171,7 +171,8 @@ export function ReviewScreen({ job, onReset }: { job: Job; onReset: () => void }
             <p className={styles.note}>Happy with how it sounds? Approve it and we will make the video. Otherwise start over.</p>
             {job.image_reframed && (
               <Banner tone="info" title="Your photo was extended">
-                Your photo wasn't portrait, so we extended it to a portrait shape. Check that it looks right before you approve.
+                Your photo wasn't portrait, so we extended it to a portrait shape. This is the photo the video will use; check that it looks right before you approve.
+                {job.image_url && <img className={styles.reframed} src={job.image_url} alt="Your photo, extended to portrait" />}
               </Banner>
             )}
             {job.error && <Banner tone="danger" title="Something went wrong">{job.error}</Banner>}

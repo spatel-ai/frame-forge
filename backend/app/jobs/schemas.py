@@ -118,6 +118,8 @@ class JobOut(BaseModel):
     speaker_name: str | None = None
     # D-084: the photo was not portrait and was extended to portrait before the video was made.
     image_reframed: bool = False
+    # D-084: the photo as used for the video (upright, portrait), always our route.
+    image_url: str | None = None
     created_at: str
     updated_at: str
 

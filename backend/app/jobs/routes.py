@@ -151,6 +151,7 @@ def _public(request: Request, job: dict) -> JobOut:
         voice_credits=voice_credits,
         video_credits=video_credits,
         audio_url=f"/api/v1/jobs/{job['id']}/audio" if job["audio_file"] else None,
+        image_url=f"/api/v1/jobs/{job['id']}/image",
         video_url=(
             f"/api/v1/jobs/{job['id']}/video"
             if job["video_file"] or job["video_key"] or job["video_url"]
@@ -615,6 +616,13 @@ def _file(request: Request, user: CurrentUser, job_id: str, column: str) -> File
     if not job[column]:
         raise ApiError(404, "Not available yet.", "not_available_yet")
     return FileResponse(_service(request).job_dir(job_id) / job[column])
+
+
+@router.get("/jobs/{job_id}/image", response_class=FileResponse, responses=_NOT_FOUND)
+def get_image(request: Request, user: User, job_id: str) -> FileResponse:
+    """The job's photo as it is used for the video: re-encoded, turned upright, and made portrait
+    if it was not (D-084), so the customer can see it before approving."""
+    return _file(request, user, job_id, "image_file")
 
 
 @router.get("/jobs/{job_id}/audio", response_class=FileResponse, responses=_NOT_FOUND)

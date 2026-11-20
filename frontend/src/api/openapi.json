@@ -783,6 +783,17 @@
             "title": "Image Reframed",
             "type": "boolean"
           },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
           "language": {
             "title": "Language",
             "type": "string"
@@ -3155,6 +3166,59 @@
           }
         },
         "summary": "Get Audio"
+      }
+    },
+    "/api/v1/jobs/{job_id}/image": {
+      "get": {
+        "description": "The job's photo as it is used for the video: re-encoded, turned upright, and made portrait\nif it was not (D-084), so the customer can see it before approving.",
+        "operationId": "get_image_api_v1_jobs__job_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Image"
       }
     },
     "/api/v1/jobs/{job_id}/video": {

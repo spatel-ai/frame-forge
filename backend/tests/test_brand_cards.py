@@ -180,12 +180,37 @@ def test_photos_that_are_not_portrait_are_extended_to_portrait(
     (image_file,) = stored(alice, job["id"], "image_file")
     with Image.open(service.job_dir(job["id"]) / image_file) as im:
         w, h = im.size
+        served = alice.get(job["image_url"])
+        assert served.status_code == 200
+        assert Image.open(BytesIO(served.content)).size == (w, h)
         if reframed:
             assert w == size[0] and abs(w / h - 0.75) < 0.01
             # the original photo sits whole in the middle
             assert im.convert("RGB").getpixel((w // 2, h // 2)) == (255, 0, 0)
         else:
             assert (w, h) == size
+
+
+def test_a_sideways_phone_photo_is_turned_upright_and_kept_portrait(app_on, make_user, grant):
+    """A portrait phone photo stored as 800x600 with EXIF orientation 6 is turned upright before
+    the checks, so it is stored 600x800 and not reframed (D-084)."""
+    alice = make_user(app_on, "alice@example.com")
+    grant(app_on, alice.user_id, 1_000)
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90 degrees clockwise to display
+    out = BytesIO()
+    Image.new("RGB", (800, 600), "red").save(out, "JPEG", exif=exif.tobytes())
+    r = alice.post(
+        "/api/v1/jobs",
+        files={"image": ("phone.jpg", out.getvalue(), "image/jpeg")},
+        data={**CONSENT_FORM, "script": "Hello there.", "language": "English"},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["image_reframed"] is False
+    service = app_on.app.state.service  # type: ignore[attr-defined]
+    (image_file,) = stored(alice, r.json()["id"], "image_file")
+    with Image.open(service.job_dir(r.json()["id"]) / image_file) as im:
+        assert im.size == (600, 800)
 
 
 def test_mock_reframe_keeps_the_photo_whole():

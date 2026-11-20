@@ -19,7 +19,7 @@ from io import BytesIO
 from pathlib import Path
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import Connection
 
 from ..auth.email import EmailSender
@@ -203,9 +203,12 @@ class JobService:
                 "image",
             )
         try:
-            image = Image.open(BytesIO(raw))
-            image_format = image.format
-            image.load()
+            opened = Image.open(BytesIO(raw))
+            image_format = opened.format
+            opened.load()
+            # Phone photos are often stored sideways with a "rotate" tag that re-encoding drops;
+            # apply it first so the size checks and the portrait rule (D-084) see the real shape.
+            image = ImageOps.exif_transpose(opened)
         except Exception:
             raise ValidationError(
                 "The file is not a readable image. Choose a JPEG, PNG or WebP photo.", "image"

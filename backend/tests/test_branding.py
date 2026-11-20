@@ -107,6 +107,22 @@ def test_closing_card_has_the_logo_above_the_text(made, tmp_path: Path) -> None:
     assert ImageStat.Stat(diff).mean[0] > 2  # the name and credit were drawn
 
 
+@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE])
+def test_the_longest_allowed_text_stays_inside_the_card(size) -> None:
+    """A 60-character name, a 40-character credit name with a 20-character phone and a
+    60-character tagline are shrunk or wrapped so every line fits the card's margins."""
+    w, h = size
+    logo_im = Image.new("RGBA", (300, 300), (*RED, 255))
+    cards = branding_module._Cards(
+        logo_im, w, h, ("Wwwwwwwwww " * 6)[:60], Credit("W" * 40, "+91 (98555) 92799 0", "M" * 60)
+    )
+    max_w = 0.86 * w if h >= w * 0.87 else 0.38 * w
+    texts = [item for _, item, _ in cards.rows if isinstance(item, Image.Image)]
+    assert len(texts) == 3
+    assert all(im.width <= max_w for im in texts), [im.width for im in texts]
+    assert all(0 <= y and y + 1 < h for _, _, y in cards.rows)
+
+
 def test_closing_card_without_name_or_credit_centres_the_logo(tmp_path: Path) -> None:
     w, h = PORTRAIT
     clips = render_brand_clips(logo(tmp_path / "l.png"), w, h, 25, tmp_path / "out")

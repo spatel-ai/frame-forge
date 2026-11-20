@@ -191,13 +191,15 @@ describe('Review: closing card name and reframed photo', () => {
     expect(screen.getByLabelText('Name on the closing card').getAttribute('aria-invalid')).toBe('true')
   })
 
-  it('shows the portrait notice only when the photo was extended', async () => {
-    vi.mocked(getJob).mockResolvedValue(job({ image_reframed: true }))
+  it('R-100: shows the portrait notice with the extended photo only when the photo was extended', async () => {
+    vi.mocked(getJob).mockResolvedValue(job({ image_reframed: true, image_url: '/api/v1/jobs/job-1/image' }))
     renderAt('/create/job-1')
     expect(await screen.findByText(/Your photo wasn't portrait/)).toBeTruthy()
+    const img = screen.getByAltText('Your photo, extended to portrait') as HTMLImageElement
+    expect(img.getAttribute('src')).toBe('/api/v1/jobs/job-1/image')
   })
 
-  it('shows no portrait notice for a photo that was not extended', async () => {
+  it('R-100: shows no portrait notice for a photo that was not extended', async () => {
     renderAt('/create/job-1')
     await screen.findByLabelText('Name on the closing card')
     expect(screen.queryByText(/Your photo wasn't portrait/)).toBeNull()

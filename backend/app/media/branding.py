@@ -81,6 +81,45 @@ def _text(txt: str, f: ImageFont.FreeTypeFont, fill: tuple[int, int, int]) -> Im
     return im
 
 
+def _fit_text(
+    txt: str, size: float, weight: str, fill: tuple[int, int, int], max_w: float, wrap: bool
+) -> Image.Image:
+    """One line of text no wider than `max_w`: shrunk to fit, or (with `wrap`, when it would
+    shrink below 75%) split into two balanced lines, centred, shrunk only if still too wide."""
+    im = _text(txt, _font(size, weight), fill)
+    if im.width <= max_w:
+        return im
+    scale = max_w / im.width
+    words = txt.split()
+    if wrap and scale < 0.75 and len(words) > 1:
+        cut = min(
+            range(1, len(words)),
+            key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))),
+        )
+        f = _font(size, weight)
+        lines = [_text(" ".join(words[:cut]), f, fill), _text(" ".join(words[cut:]), f, fill)]
+        gap = round(size * 0.2)
+        both = Image.new(
+            "RGBA",
+            (max(x.width for x in lines), sum(x.height for x in lines) + gap),
+            (0, 0, 0, 0),
+        )
+        both.alpha_composite(lines[0], ((both.width - lines[0].width) // 2, 0))
+        both.alpha_composite(lines[1], ((both.width - lines[1].width) // 2, lines[0].height + gap))
+        return _within(both, max_w)
+    return _within(_text(txt, _font(size * scale * 0.98, weight), fill), max_w)
+
+
+def _within(im: Image.Image, max_w: float) -> Image.Image:
+    """Font sizes are whole pixels, so a re-rendered line can still overshoot slightly."""
+    if im.width <= max_w:
+        return im
+    target = max(1, math.floor(max_w))
+    return im.resize(
+        (target, max(1, round(im.height * target / im.width))), Image.Resampling.LANCZOS
+    )
+
+
 def _credit_line(credit: Credit, size: float) -> Image.Image:
     """'Created by: ' in white, the name and phone in orange, on one shared baseline."""
     fa, fb = _font(size, "Regular"), _font(size, "SemiBold")
@@ -244,10 +283,12 @@ class _Cards:
         self.o_bg = _Background(w, h, w / 2, h / 2, max(self.o_logo.size) / 2, seed=1)
         # closing: build the text column
         k = 1.0 if self.stacked else 1.25
+        # widest a text line may be: card margins (stacked) or the column right of the logo
+        max_w = 0.86 * w if self.stacked else 0.38 * w
         rows: list[tuple[str, Image.Image | tuple[float, int], float]] = []
         if speaker_name:
-            name = _text(speaker_name, _font(0.062 * s * k, "Bold"), WHITE)
-            rule = (name.width * 0.55, max(2, round(0.004 * s)))
+            name = _fit_text(speaker_name, 0.062 * s * k, "Bold", WHITE, max_w, wrap=True)
+            rule = (min(name.width * 0.55, 0.5 * max_w), max(2, round(0.004 * s)))
             rows += [("name", name, 0.022 * s), ("rule", rule, 0.06 * s)]
         if credit:
             rows.append(("small", (0.10 * s * k, max(2, round(0.003 * s))), 0.035 * s))
@@ -255,11 +296,16 @@ class _Cards:
                 rows.append(
                     (
                         "tagline",
-                        _text(credit.tagline, _font(0.024 * s * k, "Regular"), SOFT),
+                        _fit_text(credit.tagline, 0.024 * s * k, "Regular", SOFT, max_w, False),
                         0.012 * s,
                     )
                 )
-            rows.append(("credit", _credit_line(credit, 0.027 * s * k), 0.0))
+            line = _credit_line(credit, 0.027 * s * k)
+            if line.width > max_w:
+                line = _within(
+                    _credit_line(credit, 0.027 * s * k * max_w / line.width * 0.98), max_w
+                )
+            rows.append(("credit", line, 0.0))
         heights = [r[1].height if isinstance(r[1], Image.Image) else r[1][1] for r in rows]
         col_h = sum(heights) + sum(r[2] for r in rows[:-1])
         if self.stacked:
