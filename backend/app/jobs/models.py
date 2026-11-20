@@ -76,3 +76,11 @@ class Job(Base):
     # Migration 0016 (T-591, D-079): the customer's cloned voice when `voice_kind` is "my_voice".
     # No foreign key, as the interface sheet states; the voice row is never hard-deleted.
     my_voice_id: Mapped[str | None] = mapped_column(Text)
+    # Migration 0017 (D-083 to D-085): the closing card. `speaker_name` is chosen at approval; the
+    # credit columns are the job's own copy of the account credit at approval (NULL name: no
+    # footer). `image_reframed`: the photo was not portrait and was extended to portrait (D-084).
+    speaker_name: Mapped[str | None] = mapped_column(Text)
+    credit_name: Mapped[str | None] = mapped_column(Text)
+    credit_phone: Mapped[str | None] = mapped_column(Text)
+    credit_tagline: Mapped[str | None] = mapped_column(Text)
+    image_reframed: Mapped[bool] = mapped_column(Boolean, server_default=false())

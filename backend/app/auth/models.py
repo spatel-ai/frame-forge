@@ -23,6 +23,10 @@ class User(Base):
     role: Mapped[str] = mapped_column(Text, server_default="user")
     status: Mapped[str] = mapped_column(Text, server_default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Migration 0017 (D-085): the account's credit line on every closing card. NULL name: none.
+    credit_name: Mapped[str | None] = mapped_column(Text)
+    credit_phone: Mapped[str | None] = mapped_column(Text)
+    credit_tagline: Mapped[str | None] = mapped_column(Text)
 
 
 class Session(Base):

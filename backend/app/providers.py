@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
+from PIL import Image, ImageEnhance, ImageFilter
 
 from .core.config import Settings
 
@@ -162,9 +163,22 @@ class Provider(Protocol):
 
     async def poll_video(self, request_id: str) -> VideoPoll: ...
 
+    def reframe_portrait(self, image: Image.Image, target_ratio: float) -> Image.Image:
+        """D-084: return a portrait version of `image` (width/height = `target_ratio`) with the
+        person kept whole. Raise ProviderError when this provider cannot do it."""
+        ...
+
 
 class FalProvider:
     name = "fal"
+
+    def reframe_portrait(self, image: Image.Image, target_ratio: float) -> Image.Image:
+        """D-084: no AI reframe model is chosen or approved yet (cost and model not verified,
+        R-100), so with the real provider a non-portrait photo is refused instead."""
+        raise ProviderError(
+            "Please upload a portrait photo (taller than it is wide). Landscape and square "
+            "photos cannot be used yet."
+        )
 
     def __init__(self, settings: Settings):
         import fal_client  # reads the FAL_KEY environment variable
@@ -475,6 +489,22 @@ class MockProvider:
 
     async def upload_inputs(self, image: Path, audio: Path) -> tuple[str, str]:
         return str(image), str(audio)
+
+    def reframe_portrait(self, image: Image.Image, target_ratio: float) -> Image.Image:
+        """Free stand-in for an AI reframe (D-084): the photo, whole and unchanged, centred on a
+        taller canvas whose top and bottom are a blurred, slightly darker copy of the photo."""
+        self.reframe_count = getattr(self, "reframe_count", 0) + 1
+        rgb = image.convert("RGB")
+        w, h = rgb.size
+        new_h = max(h, round(w / target_ratio))
+        new_h += new_h % 2
+        scale = new_h / h
+        fill = rgb.resize((max(w, round(w * scale)), new_h), Image.Resampling.BILINEAR)
+        left = (fill.width - w) // 2
+        fill = fill.crop((left, 0, left + w, new_h)).filter(ImageFilter.GaussianBlur(w * 0.04))
+        canvas = ImageEnhance.Brightness(fill).enhance(0.8)
+        canvas.paste(rgb, (0, (new_h - h) // 2))
+        return canvas
 
     async def submit_video(self, image_ref: str, audio_ref: str) -> str:
         self.submit_count += 1

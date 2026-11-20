@@ -114,6 +114,10 @@ class JobOut(BaseModel):
     # M5.7 (D-079): the cloned voice, and the chosen voice's name (preset or cloned voice).
     my_voice_id: str | None = None
     voice_name: str | None = None
+    # D-083: the name on the closing card, chosen at approval; null for none.
+    speaker_name: str | None = None
+    # D-084: the photo was not portrait and was extended to portrait before the video was made.
+    image_reframed: bool = False
     created_at: str
     updated_at: str
 
@@ -123,6 +127,8 @@ class ApproveIn(BaseModel):
     are on (D-067): 422 `fields.banner_id` without it, 404 `banner_not_found` if not theirs."""
 
     banner_id: str | None = None
+    # D-083: the name on the closing card (optional; English letters only for now, R-101).
+    speaker_name: str | None = None
 
 
 class JobSummaryOut(BaseModel):

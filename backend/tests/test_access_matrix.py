@@ -240,6 +240,16 @@ ROWS: list[Row] = [
             ("DELETE", "/api/v1/banners/{banner_id}"),
         )
     ],
+    # Account credit line (D-085): always the caller's own row; nothing to find for others.
+    *[
+        Row(method, "/api/v1/account/credit", actor, 200)
+        for method in ("GET", "PUT")
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row(method, "/api/v1/account/credit", "anonymous", 401, "not_authenticated")
+        for method in ("GET", "PUT")
+    ],
     # M4 payments (T-402 to T-404; R-03). Creating an order needs a confirmed email (D-049); the
     # quote needs only a session. The owner's order ({order_id}, or `order_id` in the body) is
     # 404 order_not_found to everyone else, admin included.
@@ -378,6 +388,8 @@ def send(client: TestClient, method: str, path: str, order_id: str = "") -> http
             data={"name": "Matrix banner"},
             files={"image": ("b.png", banner_png(), "image/png")},
         )
+    if method == "PUT" and path == "/api/v1/account/credit":
+        return client.put(path, json={"name": "Matrix Studio", "phone": "98555 92799"})
     if method == "POST" and path == "/api/v1/scripts":
         return client.post(path, json={"language": "English", "text": "Matrix script."})
     return client.request(method, path)
