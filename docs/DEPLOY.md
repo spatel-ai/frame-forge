@@ -61,6 +61,40 @@ instance > Actions > Instance settings > Modify instance metadata options), beca
 inside Docker. The bucket needs public access blocked, a lifecycle rule deleting `videos/` after
 30 days, and CORS allowing `GET` and `HEAD` from the website's address (for the Download button).
 
+## Render (Blueprint)
+
+An alternative to the server above. [`render.yaml`](../render.yaml) at the repository root creates
+the API (Docker, from `backend/`), PostgreSQL 17 and a 5 GB disk at `/data`, in Singapore.
+
+**It starts in safe mode:** mock video provider, mock payments, and emails written to the
+service log (`AVATAR_ENV=development`), so no paid service is called. The confirm-email and
+reset links appear in the Render log, not in an inbox.
+
+**Not free.** Render's free plan has no persistent disk, sleeps after 15 minutes, blocks SMTP ports
+465 and 587, and deletes its free database after 30 days (Render docs, read 2026-12-01). The
+Blueprint therefore uses the paid `0.5c-512mb` web plan and the `0.1c-256mb` database plan. Check
+the prices on render.com before applying.
+
+1. Push the branch to GitHub (Render reads the Blueprint from the repository).
+2. Render dashboard → **New → Blueprint** → choose the repository and the `development` branch.
+3. Fill the two prompted values: `AVATAR_APP_URL` and `AVATAR_ALLOWED_ORIGINS`, both the website's
+   address (for example the Vercel address), no slash at the end.
+4. Apply. When the deploy is green, `https://<service>.onrender.com/healthz` prints `{"status":"ok"}`.
+5. Point the frontend at it: change the `/api/*` destination in `frontend/vercel.json` to the
+   `onrender.com` address (see Frontend below).
+
+How it fits Render: the start script listens on `$PORT` (Render sets it; 8000 elsewhere), runs
+the database migrations at start, and stops with a plain message if `/data` is not writable.
+Render's `postgresql://` address is switched to the psycopg 3 driver by the app. Keep one
+instance: the job poller and payment reconciler run inside the API process.
+
+**Going live later** (owner approval first, Gate C): in the service's Environment tab set
+`AVATAR_ENV=production`, `AVATAR_PAYMENTS=razorpay` with the Razorpay keys and webhook secret,
+`AVATAR_PROVIDER=fal` with `FAL_KEY`, `AVATAR_S3_BUCKET` with `AWS_REGION`,
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (no EC2 role on Render), and email. Production
+refuses to start without SMTP. Whether Render's paid plans allow SMTP on port 587 is not
+verified; test it before going live, or move email to an HTTPS email API.
+
 ## Frontend (Vercel)
 
 Import the repository with **Root Directory = `frontend`**. No environment variable is needed:

@@ -1,0 +1,56 @@
+# Render Blueprint for the Frameforge backend: the API (Docker) + PostgreSQL + a disk for media.
+# How to use it: docs/DEPLOY.md, section "Render (Blueprint)".
+#
+# Safe by default: mock video provider, mock payments, emails written to the log. Nothing here
+# calls fal.ai, Razorpay or Gmail. Switching to real providers is a separate, owner-approved step
+# (docs/DEPLOY.md lists the variables). Never put a secret in this file; set it in the dashboard.
+#
+# Cost: the web service is paid (0.5c-512mb) because a persistent disk is not allowed on Render's
+# free plan, and the free database is deleted after 30 days. Check current prices before applying.
+# Spec: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: frameforge-api
+    runtime: docker
+    plan: 0.5c-512mb          # free has no disk; use 1c-2g if ffmpeg runs out of memory
+    region: singapore         # closest Render region to India; cannot be changed later
+    branch: development
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz # also checks the database
+    autoDeployTrigger: commit
+    numInstances: 1           # exactly one: the job poller and payment reconciler run in-process
+    disk:
+      name: frameforge-media  # uploaded photos, voices, job files (AVATAR_DATA_DIR)
+      mountPath: /data
+      sizeGB: 5               # can be increased later, never reduced
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: frameforge-db
+          property: connectionString   # postgresql://…; the app switches it to psycopg 3
+      - key: AVATAR_DATA_DIR
+        value: /data
+      - key: AVATAR_ENV
+        value: development    # emails go to the log; production needs SMTP and Razorpay
+      - key: AVATAR_PROVIDER
+        value: mock           # never fal without the owner's approval
+      - key: AVATAR_PAYMENTS
+        value: mock
+      - key: AVATAR_MAX_AUDIO_SECONDS
+        value: "12"           # R1 limit (T-554)
+      - key: AVATAR_APP_URL
+        sync: false           # the website's address, e.g. https://frameforge.vercel.app
+      - key: AVATAR_ALLOWED_ORIGINS
+        sync: false           # same address (comma-separated if several), no trailing slash
+
+databases:
+  - name: frameforge-db
+    plan: 0.1c-256mb
+    region: singapore
+    postgresMajorVersion: "17"  # the version the tests run against
+    databaseName: avatar
+    user: avatar
+    ipAllowList: []             # private network only; no access from the internet

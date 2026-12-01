@@ -7,6 +7,15 @@ from pathlib import Path
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
+def _psycopg_url(url: str) -> str:
+    """Point a plain PostgreSQL URL at the psycopg 3 driver. Hosts such as Render hand out
+    `postgresql://` (or `postgres://`), which SQLAlchemy would read as psycopg2, not installed."""
+    for scheme in ("postgresql://", "postgres://"):
+        if url.startswith(scheme):
+            return "postgresql+psycopg://" + url[len(scheme) :]
+    return url
+
+
 @dataclass(frozen=True)
 class VoicePreset:
     """One preset voice the customer can pick (M5.6, R-89). `provider_voice` is Gemini's name."""
@@ -60,8 +69,10 @@ class Settings:
     # Synchronous SQLAlchemy URL for PostgreSQL (psycopg 3 driver). The default
     # matches docker-compose.yml's local development database.
     database_url: str = field(
-        default_factory=lambda: os.getenv(
-            "DATABASE_URL", "postgresql+psycopg://avatar:avatar_dev@127.0.0.1:5432/avatar"
+        default_factory=lambda: _psycopg_url(
+            os.getenv(
+                "DATABASE_URL", "postgresql+psycopg://avatar:avatar_dev@127.0.0.1:5432/avatar"
+            )
         )
     )
 
