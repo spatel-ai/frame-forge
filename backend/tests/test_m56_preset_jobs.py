@@ -106,17 +106,32 @@ def snapshot(client, settings) -> tuple:
     )
 
 
-@pytest.mark.parametrize(
-    "preset_id, language",
-    [
-        ("kore", "English"),
-        ("puck", "Hindi"),
-        ("kore", "Punjabi"),
-        ("charon", "English"),
-        ("aoede", "Hindi"),
-        ("puck", "Punjabi"),
-    ],
-)
+# The six pairs checked since M5.6, then every other catalogue preset once, with the language
+# rotating, so all 30 preset ids go through `POST /jobs` to a finished video.
+_ORIGINAL_PAIRS = [
+    ("kore", "English"),
+    ("puck", "Hindi"),
+    ("kore", "Punjabi"),
+    ("charon", "English"),
+    ("aoede", "Hindi"),
+    ("puck", "Punjabi"),
+]
+_LANGUAGES = ("English", "Hindi", "Punjabi")
+_REST = [p.id for p in Settings().voice_presets if p.id not in {i for i, _ in _ORIGINAL_PAIRS}]
+PRESET_PAIRS = _ORIGINAL_PAIRS + [
+    (preset_id, _LANGUAGES[n % len(_LANGUAGES)]) for n, preset_id in enumerate(_REST)
+]
+
+
+def test_the_job_pairs_cover_every_catalogue_preset():
+    """R-89: the parametrised job test below runs each of the 30 preset ids at least once."""
+    covered = {preset_id for preset_id, _ in PRESET_PAIRS}
+    assert covered == {p.id for p in Settings().voice_presets} and len(covered) == 30
+    assert PRESET_PAIRS[:6] == _ORIGINAL_PAIRS
+    assert {language for _, language in PRESET_PAIRS} == set(_LANGUAGES)
+
+
+@pytest.mark.parametrize("preset_id, language", PRESET_PAIRS)
 def test_preset_reaches_the_provider_once_and_job_completes(
     settings, sign_up, grant, preset_id, language
 ):

@@ -18,25 +18,52 @@ def _psycopg_url(url: str) -> str:
 
 @dataclass(frozen=True)
 class VoicePreset:
-    """One preset voice the customer can pick (M5.6, R-89). `provider_voice` is Gemini's name."""
+    """One preset voice the customer can pick (M5.6, R-89). `provider_voice` is Gemini's name,
+    case-sensitive; `style` is Google's one-word description of the voice ("Firm", "Upbeat")."""
 
     id: str
     name: str
     gender: str  # "female" or "male"
     provider_voice: str
+    style: str = ""
 
 
+# All 30 voices of `fal-ai/gemini-3.1-flash-tts`: 14 female, 16 male. Checked on 2026-12-04:
+# the 30 names against the `voice` options on https://fal.ai/models/fal-ai/gemini-3.1-flash-tts
+# (llms.txt), each gender against Google Cloud's Gemini-TTS page, and each style word against
+# Google's Gemini API speech-generation page. Not run live (D-076). The first ten are the
+# original M5.6 presets, in their original order; their ids must never change (jobs store them).
 _VOICE_PRESETS = (
-    VoicePreset("kore", "Kore", "female", "Kore"),
-    VoicePreset("zephyr", "Zephyr", "female", "Zephyr"),
-    VoicePreset("aoede", "Aoede", "female", "Aoede"),
-    VoicePreset("leda", "Leda", "female", "Leda"),
-    VoicePreset("despina", "Despina", "female", "Despina"),
-    VoicePreset("puck", "Puck", "male", "Puck"),
-    VoicePreset("charon", "Charon", "male", "Charon"),
-    VoicePreset("fenrir", "Fenrir", "male", "Fenrir"),
-    VoicePreset("orus", "Orus", "male", "Orus"),
-    VoicePreset("achird", "Achird", "male", "Achird"),
+    VoicePreset("kore", "Kore", "female", "Kore", "Firm"),
+    VoicePreset("zephyr", "Zephyr", "female", "Zephyr", "Bright"),
+    VoicePreset("aoede", "Aoede", "female", "Aoede", "Breezy"),
+    VoicePreset("leda", "Leda", "female", "Leda", "Youthful"),
+    VoicePreset("despina", "Despina", "female", "Despina", "Smooth"),
+    VoicePreset("puck", "Puck", "male", "Puck", "Upbeat"),
+    VoicePreset("charon", "Charon", "male", "Charon", "Informative"),
+    VoicePreset("fenrir", "Fenrir", "male", "Fenrir", "Excitable"),
+    VoicePreset("orus", "Orus", "male", "Orus", "Firm"),
+    VoicePreset("achird", "Achird", "male", "Achird", "Friendly"),
+    VoicePreset("achernar", "Achernar", "female", "Achernar", "Soft"),
+    VoicePreset("autonoe", "Autonoe", "female", "Autonoe", "Bright"),
+    VoicePreset("callirrhoe", "Callirrhoe", "female", "Callirrhoe", "Easy-going"),
+    VoicePreset("erinome", "Erinome", "female", "Erinome", "Clear"),
+    VoicePreset("gacrux", "Gacrux", "female", "Gacrux", "Mature"),
+    VoicePreset("laomedeia", "Laomedeia", "female", "Laomedeia", "Upbeat"),
+    VoicePreset("pulcherrima", "Pulcherrima", "female", "Pulcherrima", "Forward"),
+    VoicePreset("sulafat", "Sulafat", "female", "Sulafat", "Warm"),
+    VoicePreset("vindemiatrix", "Vindemiatrix", "female", "Vindemiatrix", "Gentle"),
+    VoicePreset("algenib", "Algenib", "male", "Algenib", "Gravelly"),
+    VoicePreset("algieba", "Algieba", "male", "Algieba", "Smooth"),
+    VoicePreset("alnilam", "Alnilam", "male", "Alnilam", "Firm"),
+    VoicePreset("enceladus", "Enceladus", "male", "Enceladus", "Breathy"),
+    VoicePreset("iapetus", "Iapetus", "male", "Iapetus", "Clear"),
+    VoicePreset("rasalgethi", "Rasalgethi", "male", "Rasalgethi", "Informative"),
+    VoicePreset("sadachbia", "Sadachbia", "male", "Sadachbia", "Lively"),
+    VoicePreset("sadaltager", "Sadaltager", "male", "Sadaltager", "Knowledgeable"),
+    VoicePreset("schedar", "Schedar", "male", "Schedar", "Even"),
+    VoicePreset("umbriel", "Umbriel", "male", "Umbriel", "Easy-going"),
+    VoicePreset("zubenelgenubi", "Zubenelgenubi", "male", "Zubenelgenubi", "Casual"),
 )
 
 
@@ -368,6 +395,11 @@ class Settings:
                 raise ValueError(
                     f"Voice preset {preset.id!r} has gender {preset.gender!r}; "
                     "use 'female' or 'male'."
+                )
+            if not preset.style.strip():
+                raise ValueError(
+                    f"Voice preset {preset.id!r} has no style; give the provider's one-word "
+                    "description of the voice, for example 'Firm'."
                 )
         for language in self.languages:
             if language not in self.preset_language_codes:

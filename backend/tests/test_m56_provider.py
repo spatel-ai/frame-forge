@@ -95,8 +95,53 @@ def test_no_preset_sends_exactly_todays_request(voice):
         assert timeout == settings.voice_timeout_seconds
 
 
+# The 30 voice names of fal-ai/gemini-3.1-flash-tts, exactly as its `voice` options spell them
+# (read 2026-12-04). Literal on purpose: a renamed or re-cased catalogue voice must fail here.
+GEMINI_VOICES = [
+    "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe",
+    "Charon", "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore",
+    "Laomedeia", "Leda", "Orus", "Pulcherrima", "Puck", "Rasalgethi", "Sadachbia", "Sadaltager",
+    "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi",
+]  # fmt: skip
+
+
+def test_the_catalogue_names_exactly_the_thirty_provider_voices():
+    """R-89, D-071: every preset's `provider_voice` is one of fal's 30 names, each used once."""
+    presets = Settings().voice_presets
+    assert len(GEMINI_VOICES) == len(set(GEMINI_VOICES)) == 30
+    assert sorted(p.provider_voice for p in presets) == sorted(GEMINI_VOICES)
+
+
+def test_every_catalogue_preset_sends_its_own_provider_voice_to_gemini():
+    """R-89: looked up by id, as a job does, each of the 30 presets reaches `gemini_model` with
+    its exact `provider_voice` and nothing but the four documented arguments. Fake client."""
+    settings = Settings()
+    requests = [
+        ("hi", language, settings.preset_by_id(p.id).provider_voice)  # type: ignore[union-attr]
+        for p in settings.voice_presets
+        for language in LANGUAGES
+    ]
+    calls = fal_requests(settings, requests)
+    assert len(calls) == 30 * len(LANGUAGES)
+    assert calls == [
+        (
+            settings.gemini_model,
+            {
+                "prompt": "hi",
+                "voice": preset.provider_voice,
+                "language_code": settings.preset_language_codes[language],
+                "output_format": "wav",
+            },
+            settings.voice_timeout_seconds,
+        )
+        for preset in settings.voice_presets
+        for language in LANGUAGES
+    ]
+    assert {c[1]["voice"] for c in calls} == set(GEMINI_VOICES)
+
+
 @pytest.mark.parametrize("voice", ["minimax", "kokoro"])
-@pytest.mark.parametrize("preset", ["Kore", "Puck", "Charon"])
+@pytest.mark.parametrize("preset", GEMINI_VOICES)
 def test_preset_uses_gemini_in_every_language(voice, preset):
     """R-89, D-071: a preset is spoken by `gemini_model` in English, Hindi and Punjabi, with
     the preset's voice and the language's code, whatever AVATAR_VOICE is."""
@@ -194,7 +239,7 @@ def test_mock_presets_sound_different_and_none_is_unchanged():
 
 
 def test_every_preset_has_its_own_mock_pitch():
-    """R-89: the ten catalogue voices map to ten different mock pitches, none of them 220 Hz."""
+    """R-89: every catalogue voice has its own mock pitch, and none of them is 220 Hz."""
     pitches = {mock_tone_hz(p.provider_voice) for p in Settings().voice_presets}
     assert len(pitches) == len(Settings().voice_presets)
     assert 220.0 not in pitches
