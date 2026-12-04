@@ -110,16 +110,22 @@ def funded(client, sign_up, grant):
 # ---- GET /config: voice_options ----------------------------------------------
 
 
-def test_config_lists_ten_presets_with_genders(client, settings):
+def test_config_lists_all_thirty_presets_with_gender_and_style(client, settings):
     options = client.get("/api/v1/config").json()["voice_options"]
     presets = options["presets"]
-    assert len(presets) == 10
+    assert len(presets) == 30
     assert [p["id"] for p in presets] == [p.id for p in settings.voice_presets]
-    assert {p["id"]: p["gender"] for p in presets} == {
-        **{i: "female" for i in ("kore", "zephyr", "aoede", "leda", "despina")},
-        **{i: "male" for i in ("puck", "charon", "fenrir", "orus", "achird")},
-    }
+    assert [p["gender"] for p in presets].count("female") == 14
+    assert [p["gender"] for p in presets].count("male") == 16
+    by_id = {p["id"]: p for p in presets}
+    for i in ("kore", "zephyr", "aoede", "leda", "despina", "achernar", "vindemiatrix"):
+        assert by_id[i]["gender"] == "female"
+    for i in ("puck", "charon", "fenrir", "orus", "achird", "algenib", "zubenelgenubi"):
+        assert by_id[i]["gender"] == "male"
+    assert by_id["kore"]["name"] == "Kore" and by_id["kore"]["style"] == "Firm"
+    assert by_id["zubenelgenubi"]["style"] == "Casual"
     for p in presets:
+        assert p["style"]  # every catalogue voice carries the provider's description
         assert p["languages"] == list(settings.languages)
         assert p["sample_languages"] == []  # no clip has been made
     assert options["sample_texts"] == settings.voice_sample_texts
