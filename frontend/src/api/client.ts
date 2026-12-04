@@ -119,14 +119,15 @@ export function createJob(
   return request<Job>('/api/v1/jobs', { method: 'POST', body })
 }
 
-/** A preset voice's stored sample clip (audio/wav). Needs the login cookie, so it is fetched, not linked. */
-export async function fetchSample(presetId: string, language: string): Promise<Blob> {
+/** A preset voice's stored sample clip (audio/wav). Needs the login cookie when served from our API. */
+export async function fetchSample(presetId: string, language: string, sampleUrl?: string | null): Promise<Blob> {
+  const url =
+    sampleUrl?.trim() ||
+    `/api/v1/voice-presets/${encodeURIComponent(presetId)}/sample?language=${encodeURIComponent(language)}`
+  const isSameOrigin = url.startsWith('/') && !url.startsWith('//')
   let res: Response
   try {
-    res = await fetch(
-      `/api/v1/voice-presets/${encodeURIComponent(presetId)}/sample?language=${encodeURIComponent(language)}`,
-      { credentials: 'same-origin' },
-    )
+    res = await fetch(url, isSameOrigin ? { credentials: 'same-origin' } : undefined)
   } catch {
     throw new NetworkError('Network error')
   }

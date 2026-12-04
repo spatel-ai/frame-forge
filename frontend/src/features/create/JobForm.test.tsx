@@ -355,4 +355,48 @@ describe('JobForm submit', () => {
     await user.click(submit())
     expect((await screen.findByRole('alert')).textContent).toContain('Confirm your email first.')
   })
+
+  it('requires selecting a ready-made voice before submit and passes its preset id to createJob', async () => {
+    vi.mocked(createJob).mockResolvedValue(job)
+    const client = new QueryClient()
+    const voiceConfig: Config = {
+      ...config,
+      voice_options: {
+        presets: [
+          { id: 'kore', name: 'Kore', gender: 'female', languages: ['English'], sample_languages: ['English'] },
+          { id: 'puck', name: 'Puck', gender: 'male', languages: ['English'], sample_languages: ['English'] },
+        ],
+        sample_texts: { English: 'Hello' },
+        spoken: { languages: [], consent_text: 'Own voice', consent_version: 'v1', max_seconds: 3 },
+      },
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <JobForm config={voiceConfig} onCreated={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.upload(photoInput(), photo())
+    await user.type(scriptBox(), 'Hello')
+    await user.click(consentBox())
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+    expect((submit() as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Finish choosing the voice above to continue.')).toBeTruthy()
+
+    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    await user.click(screen.getByRole('radio', { name: /Puck/ }))
+    expect((submit() as HTMLButtonElement).disabled).toBe(false)
+    await user.click(submit())
+
+    expect(createJob).toHaveBeenCalledWith(
+      expect.any(File),
+      'Hello',
+      'English',
+      undefined,
+      { consent: true, version: '2026-11-17' },
+      { kind: 'preset', presetId: 'puck' },
+    )
+  })
 })
