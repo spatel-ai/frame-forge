@@ -11,8 +11,12 @@ export function useSamplePlayer() {
 
   const stop = useCallback(() => {
     token.current += 1
-    audio.current?.pause()
-    audio.current = null
+    if (audio.current) {
+      audio.current.onended = null
+      audio.current.onerror = null
+      audio.current.pause()
+      audio.current = null
+    }
     if (url.current) URL.revokeObjectURL(url.current)
     url.current = null
     setState('idle')
@@ -31,6 +35,11 @@ export function useSamplePlayer() {
       audio.current = el
       el.onended = () => {
         if (mine === token.current) stop()
+      }
+      el.onerror = () => {
+        if (mine !== token.current) return
+        stop()
+        setState('error')
       }
       await el.play()
       if (mine === token.current) setState('playing')
