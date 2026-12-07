@@ -108,11 +108,12 @@ def _preset_language_code(settings: Settings, language: str) -> str:
 
 def mock_tone_hz(preset_voice: str | None) -> float:
     """The mock voice's pitch: 220 Hz without a preset (as before M5.6); otherwise a pitch
-    from 300 to 1299 Hz derived from the preset name (crc32 is stable across runs, unlike
-    `hash`), so tests can tell preset voices apart."""
+    from 300 to 1302 Hz derived from the preset name (crc32 is stable across runs, unlike
+    `hash`), so tests can tell preset voices apart. The modulus 1003 is the smallest from 1000
+    up that gives each of the 30 catalogue voices its own pitch (a test checks it)."""
     if preset_voice is None:
         return 220.0
-    return float(300 + zlib.crc32(preset_voice.encode()) % 1000)
+    return float(300 + zlib.crc32(preset_voice.encode()) % 1003)
 
 
 def _first_second_silent(wav_bytes: bytes, threshold: int = 200) -> bool:

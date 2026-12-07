@@ -207,6 +207,7 @@ def _voice_options(settings: Settings) -> VoiceOptionsOut:
                 id=p.id,
                 name=p.name,
                 gender=p.gender,  # type: ignore[arg-type]  # Settings checks the value
+                style=p.style,
                 languages=list(settings.languages),
                 sample_languages=[
                     lang

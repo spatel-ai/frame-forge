@@ -11,6 +11,8 @@ class VoicePresetOut(BaseModel):
     id: str
     name: str
     gender: Literal["female", "male"]
+    # The provider's one-word description of how the voice sounds ("Firm"); "" when unknown.
+    style: str = ""
     # Languages the preset can speak a script in, and those with a stored sample clip.
     languages: list[str]
     sample_languages: list[str]

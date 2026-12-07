@@ -8,18 +8,37 @@ from sqlalchemy import inspect
 
 from app.core.config import Settings, VoicePreset
 
+FEMALE = {
+    "Achernar": "Soft", "Aoede": "Breezy", "Autonoe": "Bright", "Callirrhoe": "Easy-going",
+    "Despina": "Smooth", "Erinome": "Clear", "Gacrux": "Mature", "Kore": "Firm",
+    "Laomedeia": "Upbeat", "Leda": "Youthful", "Pulcherrima": "Forward", "Sulafat": "Warm",
+    "Vindemiatrix": "Gentle", "Zephyr": "Bright",
+}  # fmt: skip
+MALE = {
+    "Achird": "Friendly", "Algenib": "Gravelly", "Algieba": "Smooth", "Alnilam": "Firm",
+    "Charon": "Informative", "Enceladus": "Breathy", "Fenrir": "Excitable", "Iapetus": "Clear",
+    "Orus": "Firm", "Puck": "Upbeat", "Rasalgethi": "Informative", "Sadachbia": "Lively",
+    "Sadaltager": "Knowledgeable", "Schedar": "Even", "Umbriel": "Easy-going",
+    "Zubenelgenubi": "Casual",
+}  # fmt: skip
 
-def test_catalogue_has_five_of_each_gender_with_unique_ids():
-    """R-89: five female and five male presets, unique ids."""
+
+def test_catalogue_has_all_thirty_voices_with_unique_ids():
+    """R-89: the 30 Gemini TTS voices, 14 female and 16 male, with unique ids."""
     presets = Settings().voice_presets
-    assert [p.gender for p in presets].count("female") == 5
-    assert [p.gender for p in presets].count("male") == 5
-    assert len({p.id for p in presets}) == 10
-    assert [p.id for p in presets] == [
+    assert len(presets) == 30 and len({p.id for p in presets}) == 30
+    assert {p.name: p.style for p in presets if p.gender == "female"} == FEMALE
+    assert {p.name: p.style for p in presets if p.gender == "male"} == MALE
+    # The provider's voice name is case-sensitive and is the display name; the id is lowercase.
+    assert all(p.provider_voice == p.name and p.id == p.name.lower() for p in presets)
+
+
+def test_the_original_ten_presets_keep_their_ids_and_order():
+    """Jobs store `voice_preset_id`, so the ids of the first ten presets must never change."""
+    assert [p.id for p in Settings().voice_presets[:10]] == [
         "kore", "zephyr", "aoede", "leda", "despina",
         "puck", "charon", "fenrir", "orus", "achird",
     ]  # fmt: skip
-    assert all(p.provider_voice == p.name for p in presets)
 
 
 def test_voice_preset_is_frozen():
@@ -29,7 +48,9 @@ def test_voice_preset_is_frozen():
 
 def test_preset_by_id():
     s = Settings()
-    assert s.preset_by_id("puck") == VoicePreset("puck", "Puck", "male", "Puck")
+    assert s.preset_by_id("puck") == VoicePreset("puck", "Puck", "male", "Puck", "Upbeat")
+    assert s.preset_by_id("zubenelgenubi").provider_voice == "Zubenelgenubi"  # type: ignore[union-attr]
+    assert s.preset_by_id("Kore") is None  # ids are lowercase
     assert s.preset_by_id("nobody") is None
     assert s.preset_by_id("") is None
 
@@ -53,14 +74,34 @@ def test_defaults_match_the_interface_sheet(tmp_path):
 
 
 def test_duplicate_preset_ids_are_refused():
-    a = VoicePreset("kore", "Kore", "female", "Kore")
+    a = VoicePreset("kore", "Kore", "female", "Kore", "Firm")
     with pytest.raises(ValueError, match="unique"):
         Settings(voice_presets=(a, a))
 
 
 def test_bad_gender_is_refused():
     with pytest.raises(ValueError, match="gender"):
-        Settings(voice_presets=(VoicePreset("x", "X", "other", "X"),))
+        Settings(voice_presets=(VoicePreset("x", "X", "other", "X", "Firm"),))
+
+
+def test_every_catalogue_preset_has_a_style_and_a_styled_preset_is_accepted():
+    """R-89: the shipped catalogue passes the style rule, and so does any preset with one."""
+    assert all(p.style.strip() for p in Settings().voice_presets)
+    one = VoicePreset("x", "X", "female", "X", "Easy-going")
+    assert Settings(voice_presets=(one,)).voice_presets == (one,)
+
+
+@pytest.mark.parametrize("style", ["", " ", "\t\n"])
+def test_a_missing_or_blank_style_is_refused(style):
+    """A preset must carry the provider's description; empty and whitespace-only are refused."""
+    with pytest.raises(ValueError, match="'x' has no style"):
+        Settings(voice_presets=(VoicePreset("x", "X", "female", "X", style),))
+
+
+def test_a_preset_made_without_a_style_is_refused():
+    """The dataclass default is "", so leaving the style out is refused by Settings too."""
+    with pytest.raises(ValueError, match="no style"):
+        Settings(voice_presets=(VoicePreset("x", "X", "male", "X"),))
 
 
 def test_every_language_needs_a_code_and_a_sample_sentence():

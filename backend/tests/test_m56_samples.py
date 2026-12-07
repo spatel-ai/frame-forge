@@ -43,11 +43,16 @@ def run(settings, provider, **kw):
     return asyncio.run(ms.make_samples(settings, provider, **kw))
 
 
-def test_a_run_makes_all_thirty_clips_as_wav_and_a_second_run_makes_none(settings):
+def clip_count(settings: Settings) -> int:
+    """One clip per preset and language, as `make_samples` walks them."""
+    return len(settings.voice_presets) * len(settings.languages)
+
+
+def test_a_run_makes_all_ninety_clips_as_wav_and_a_second_run_makes_none(settings):
     provider = Counting(settings)
     first = run(settings, provider)
-    assert len(first.made) == 30 and not first.failed and not first.skipped
-    assert len(provider.calls) == 30
+    assert len(first.made) == 90 and not first.failed and not first.skipped
+    assert len(provider.calls) == 90
     for preset in settings.voice_presets:
         for language in settings.languages:
             path = settings.voice_samples_dir / preset.id / f"{language}.wav"
@@ -55,8 +60,8 @@ def test_a_run_makes_all_thirty_clips_as_wav_and_a_second_run_makes_none(setting
                 assert w.getnframes() > 0
     assert not list(settings.voice_samples_dir.rglob("*.part"))
     second = run(settings, provider)
-    assert len(second.skipped) == 30 and not second.made
-    assert len(provider.calls) == 30  # zero new calls
+    assert len(second.skipped) == 90 and not second.made
+    assert len(provider.calls) == 90  # zero new calls
 
 
 def test_a_failing_clip_stays_missing_is_not_retried_and_the_rest_are_made(settings):
@@ -64,8 +69,8 @@ def test_a_failing_clip_stays_missing_is_not_retried_and_the_rest_are_made(setti
     result = run(settings, provider)
     assert [(p, lang) for p, lang, _ in result.failed] == [("kore", "Hindi")]
     assert "simulated failure" in result.failed[0][2]  # the reason is kept for the report
-    assert len(result.made) == 29
-    assert len(provider.calls) == 30  # one call each, no retry
+    assert len(result.made) == clip_count(settings) - 1  # every clip but the failed one
+    assert len(provider.calls) == clip_count(settings)  # one call each, no retry
     assert not (settings.voice_samples_dir / "kore" / "Hindi.wav").exists()
     assert (settings.voice_samples_dir / "kore" / "English.wav").is_file()
 
@@ -75,7 +80,7 @@ def test_main_exit_code_and_summary(settings, capsys):
     assert ms.main([], settings=settings, provider=provider) == 1
     out = capsys.readouterr().out
     assert "FAILED: kore Hindi (ProviderError: simulated failure)" in out
-    assert "29 made, 0 skipped, 1 failed" in out
+    assert f"{clip_count(settings) - 1} made, 0 skipped, 1 failed" in out
     assert ms.main([], settings=settings, provider=Counting(settings)) == 0
 
 
@@ -84,36 +89,36 @@ def test_a_paid_provider_is_refused_without_the_flag_and_makes_no_call(settings,
     provider.name = "fal"
     assert ms.main([], settings=settings, provider=provider) == 2
     assert provider.calls == []
-    assert "30 paid call" in capsys.readouterr().err
+    assert "90 paid call" in capsys.readouterr().err
     assert not settings.voice_samples_dir.exists()
     # With the flag it runs (against the counting stand-in, so still free).
     assert ms.main(["--confirm-paid-run"], settings=settings, provider=provider) == 0
-    assert len(provider.calls) == 30
+    assert len(provider.calls) == 90
 
 
 def test_a_paid_run_refuses_existing_clips_unless_replace(settings, capsys):
     """T-582 F1: clips from a free mock run must not silently stand in for the real ones."""
-    assert ms.main([], settings=settings, provider=Counting(settings)) == 0  # 30 mock clips
+    assert ms.main([], settings=settings, provider=Counting(settings)) == 0  # 90 mock clips
     provider = Counting(settings)
     provider.name = "fal"
     assert ms.main(["--confirm-paid-run"], settings=settings, provider=provider) == 2
     assert provider.calls == []
-    assert "30 clip(s) already exist" in capsys.readouterr().err
+    assert "90 clip(s) already exist" in capsys.readouterr().err
     # --replace without the paid flag is still refused, with no call.
     assert ms.main(["--replace"], settings=settings, provider=provider) == 2
     assert provider.calls == []
     # Both flags: every clip is made again (against the counting stand-in, so still free).
     assert ms.main(["--replace", "--confirm-paid-run"], settings=settings, provider=provider) == 0
-    assert len(provider.calls) == 30
-    assert "30 made, 0 skipped, 0 failed" in capsys.readouterr().out
+    assert len(provider.calls) == 90
+    assert "90 made, 0 skipped, 0 failed" in capsys.readouterr().out
 
 
 def test_replace_with_the_mock_makes_every_clip_again(settings):
     provider = Counting(settings)
     run(settings, provider)
     again = run(settings, provider, replace=True)
-    assert len(again.made) == 30 and not again.skipped
-    assert len(provider.calls) == 60
+    assert len(again.made) == 90 and not again.skipped
+    assert len(provider.calls) == 180
 
 
 def test_dry_run_makes_nothing(settings, capsys):
@@ -121,7 +126,7 @@ def test_dry_run_makes_nothing(settings, capsys):
     assert ms.main(["--dry-run"], settings=settings, provider=provider) == 0
     assert provider.calls == []
     assert not settings.voice_samples_dir.exists()
-    assert "30 would make" in capsys.readouterr().out
+    assert "90 would make" in capsys.readouterr().out
     provider.name = "fal"  # a dry run is allowed for a paid provider: it costs nothing
     assert ms.main(["--dry-run"], settings=settings, provider=provider) == 0
     assert provider.calls == []
@@ -135,7 +140,7 @@ def test_non_wav_audio_that_cannot_be_converted_fails_the_clip(settings):
 
     result = run(settings, Mp3(settings))
     # The bytes are not audio, so ffmpeg (or its absence) fails each clip; nothing mislabelled.
-    assert len(result.failed) == 30
+    assert len(result.failed) == 90
     assert not list(settings.voice_samples_dir.rglob("*.wav"))
 
 
