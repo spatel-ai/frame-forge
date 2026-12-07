@@ -1,0 +1,186 @@
+.catalog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.genderGroup {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.genderOption {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-control);
+  font-family: inherit;
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+@media (hover: hover) {
+  .genderOption:hover {
+    background: var(--color-page);
+  }
+}
+
+.genderOption:has(.radioInput:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.genderOption:has(.radioInput:checked) {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+  color: var(--color-primary-strong);
+}
+
+.genderCount {
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-body-weight);
+  color: var(--color-ink-soft);
+}
+
+.genderOption:has(.radioInput:checked) .genderCount {
+  color: var(--color-primary-strong);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-card);
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+@media (hover: hover) {
+  .card:hover {
+    background: var(--color-page);
+  }
+}
+
+.cardSelected {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+}
+
+@media (hover: hover) {
+  .cardSelected:hover {
+    background: var(--color-primary-soft);
+  }
+}
+
+.card:has(.radioInput:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cardBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  cursor: pointer;
+}
+
+.radioInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.name {
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.selectedBadge {
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-title-weight);
+  color: var(--color-primary-strong);
+  flex-shrink: 0;
+}
+
+.description {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-body-line);
+  overflow-wrap: anywhere;
+}
+
+.traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cardActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.cardActions > button {
+  min-height: var(--target-min);
+}
+
+.note {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: var(--text-caption-size);
+  overflow-wrap: anywhere;
+}
+
+.skeletonList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3);
+}
