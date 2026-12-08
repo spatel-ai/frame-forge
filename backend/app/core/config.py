@@ -78,13 +78,19 @@ def _cloning_enabled_from_env() -> bool:
     return value == "true"
 
 
+def _data_dir_from_env() -> Path:
+    """Resolve AVATAR_DATA_DIR; relative paths (including default "data") anchor to backend/
+    so stored assets like voice-samples resolve consistently from any working directory."""
+    raw = os.getenv("AVATAR_DATA_DIR", "").strip() or "data"
+    path = Path(raw)
+    return path.resolve() if path.is_absolute() else (_BACKEND_DIR / path).resolve()
+
+
 @dataclass(frozen=True)
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
     provider: str = field(default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock"))
-    data_dir: Path = field(
-        default_factory=lambda: Path(os.getenv("AVATAR_DATA_DIR", "data")).resolve()
-    )
+    data_dir: Path = field(default_factory=_data_dir_from_env)
     poll_interval_seconds: float = field(
         default_factory=lambda: float(os.getenv("AVATAR_POLL_INTERVAL", "5"))
     )

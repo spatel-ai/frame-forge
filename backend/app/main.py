@@ -14,7 +14,7 @@ from .auth.store import AuthStore
 from .banners import routes as banner_routes
 from .core import health
 from .core.config import Settings
-from .core.database import DatabaseNotReady, check_database
+from .core.database import DatabaseNotReady, wait_for_database
 from .core.errors import register_error_handlers
 from .core.logging import RequestIdMiddleware, configure_logging
 from .core.origin import OriginMiddleware
@@ -53,7 +53,7 @@ def create_app(
         sender = email_sender or build_email_sender(settings)
         store = JobStore(settings.database_url)
         try:
-            check_database(store.engine)
+            wait_for_database(store.engine)
         except DatabaseNotReady:
             store.close()
             raise
