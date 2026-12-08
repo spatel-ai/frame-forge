@@ -144,7 +144,12 @@ test.describe('voice flows', () => {
     const res = await sampleRes
     expect(res.status()).toBe(200)
     expect(res.headers()['content-type']).toContain('audio')
-    await expect(page.getByRole('button', { name: /^Stop the .* sample$/ }).or(page.getByRole('button', { name: /^Play the .* sample$/ }))).toBeVisible()
+    await expect(
+      page
+        .getByRole('button', { name: /^Stop the .* sample$/ })
+        .or(page.getByRole('button', { name: /^Replay the .* sample$/ }))
+        .or(page.getByRole('button', { name: /^Play the .* sample$/ })),
+    ).toBeVisible()
     await expect(page.getByRole('alert').filter({ hasText: /sample/i })).toHaveCount(0)
     await tickPhotoConsent(page)
     const jobRes = page.waitForResponse((r) => r.url().endsWith('/api/v1/jobs') && r.request().method() === 'POST')

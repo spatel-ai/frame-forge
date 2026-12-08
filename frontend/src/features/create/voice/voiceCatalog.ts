@@ -45,14 +45,19 @@ function readSampleUrl(raw: RawPreset, language: string): string | null {
 export function normalizeVoiceCatalog(presets: readonly VoicePreset[], language: string): VoiceCatalogItem[] {
   return presets.map((preset) => {
     const raw = preset as RawPreset
+    const traits = readTraits(raw.characteristics, raw.tags)
+    // The backend describes each voice with one `style` word ("Firm"); show it when no richer
+    // characteristics are supplied.
+    const style = readString(raw.style)
     return {
       id: preset.id,
       name: preset.name,
       gender: preset.gender,
+      style,
       languages: preset.languages,
       sample_languages: preset.sample_languages,
       description: readString(raw.description),
-      characteristics: readTraits(raw.characteristics, raw.tags),
+      characteristics: traits.length > 0 ? traits : style ? [style] : [],
       sample_url: readSampleUrl(raw, language),
     }
   })

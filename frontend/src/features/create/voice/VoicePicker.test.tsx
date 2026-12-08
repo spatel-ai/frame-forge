@@ -22,7 +22,7 @@ const options: RichVoiceOptions = {
     {
       id: 'kore',
       name: 'Kore',
-      gender: 'female',
+      gender: 'female', style: '',
       languages: ['English', 'Hindi'],
       sample_languages: ['English'],
       description: 'Warm, steady narration voice.',
@@ -31,7 +31,7 @@ const options: RichVoiceOptions = {
     {
       id: 'zephyr',
       name: 'Zephyr',
-      gender: 'female',
+      gender: 'female', style: '',
       languages: ['English'],
       sample_languages: ['English'],
       description: 'Light and energetic delivery.',
@@ -40,7 +40,7 @@ const options: RichVoiceOptions = {
     {
       id: 'puck',
       name: 'Puck',
-      gender: 'male',
+      gender: 'male', style: '',
       languages: ['English'],
       sample_languages: ['English'],
       description: 'Deep, confident studio voice.',
@@ -98,7 +98,16 @@ function Harness({
 
 const play = vi.fn().mockResolvedValue(undefined)
 const pause = vi.fn()
+type FakeAudio = {
+  play: typeof play
+  pause: typeof pause
+  currentTime: number
+  onended: (() => void) | null
+  onerror: (() => void) | null
+}
+let lastAudio: FakeAudio | null = null
 beforeEach(() => {
+  lastAudio = null
   vi.stubGlobal('MediaRecorder', FakeRecorder)
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
@@ -107,10 +116,17 @@ beforeEach(() => {
   vi.stubGlobal(
     'Audio',
     class {
-      play = play
-      pause = pause
-      onended = null
-      onerror = null
+      constructor() {
+        const instance: FakeAudio = {
+          play,
+          pause,
+          currentTime: 0,
+          onended: null,
+          onerror: null,
+        }
+        lastAudio = instance
+        return instance
+      }
     },
   )
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, blob: async () => new Blob(['wav']) }))
@@ -147,12 +163,33 @@ describe('VoicePicker (T-590)', () => {
     const user = userEvent.setup()
     const minimal: RichVoiceOptions = {
       ...options,
-      presets: [{ id: 'leda', name: 'Leda', gender: 'female', languages: ['English'], sample_languages: ['English'] }],
+      presets: [{ id: 'leda', name: 'Leda', gender: 'female', style: '', languages: ['English'], sample_languages: ['English'] }],
     }
     render(<Harness opts={minimal} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
     expect(screen.getByText('Leda')).not.toBeNull()
     expect(screen.queryByRole('list', { name: /characteristics/i })).toBeNull()
+  })
+
+  it("R-89 shows the backend's style word on the card when no other characteristics are given", async () => {
+    const user = userEvent.setup()
+    const styled: RichVoiceOptions = {
+      ...options,
+      presets: [
+        { id: 'zubenelgenubi', name: 'Zubenelgenubi', gender: 'male', style: 'Casual', languages: ['English'], sample_languages: [] },
+        { id: 'puck', name: 'Puck', gender: 'male', style: '  ', languages: ['English'], sample_languages: [] },
+        // Richer metadata, when present, wins over the single style word.
+        { id: 'orus', name: 'Orus', gender: 'male', style: 'Firm', languages: ['English'], sample_languages: [], characteristics: ['deep'] },
+      ],
+    }
+    render(<Harness opts={styled} onChoice={vi.fn()} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
+    expect(within(voiceGroup).getByText('Casual')).not.toBeNull()
+    expect(within(voiceGroup).getByText('deep')).not.toBeNull()
+    expect(within(voiceGroup).queryByText('Firm')).toBeNull()
+    expect(within(voiceGroup).getAllByRole('list', { name: /characteristics/i })).toHaveLength(2)
   })
 
   it('requires selecting a voice before reporting a preset choice and clears on incompatible language change', async () => {
@@ -189,6 +226,67 @@ describe('VoicePicker (T-590)', () => {
     expect(await screen.findByRole('button', { name: 'Stop the Zephyr sample' })).not.toBeNull()
   })
 
+  it('R-90 supports play, pause, resume, replay, and stop controls without re-fetching', async () => {
+    const user = userEvent.setup()
+    render(<Harness onChoice={vi.fn()} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+
+    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole('button', { name: 'Pause the Kore sample' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Replay the Kore sample' })).not.toBeNull()
+
+    // Pause preserves audio position and reveals Resume / Replay / Stop.
+    if (lastAudio) lastAudio.currentTime = 1.25
+    await user.click(screen.getByRole('button', { name: 'Pause the Kore sample' }))
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
+    expect(lastAudio?.currentTime).toBe(1.25)
+
+    // Resume continues without resetting time or re-fetching.
+    await user.click(screen.getByRole('button', { name: 'Resume the Kore sample' }))
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+    expect(lastAudio?.currentTime).toBe(1.25)
+
+    // Ended shows Replay and replays from 0 without fetching again.
+    act(() => {
+      lastAudio?.onended?.()
+    })
+    const replayBtn = await screen.findByRole('button', { name: 'Replay the Kore sample' })
+    await user.click(replayBtn)
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(3))
+    expect(lastAudio?.currentTime).toBe(0)
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+
+    // Stop resets back to idle Play sample.
+    await user.click(await screen.findByRole('button', { name: 'Stop the Kore sample' }))
+    expect(await screen.findByRole('button', { name: 'Play the Kore sample' })).not.toBeNull()
+  })
+
+  it('pausing while replay playback is still starting keeps paused state without showing an error', async () => {
+    const user = userEvent.setup()
+    let rejectPendingPlay!: (reason?: unknown) => void
+    play
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectPendingPlay = reject
+          }),
+      )
+
+    render(<Harness onChoice={vi.fn()} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    const replayBtn = await screen.findByRole('button', { name: 'Replay the Kore sample' })
+    await user.click(replayBtn)
+    await user.click(await screen.findByRole('button', { name: 'Pause the Kore sample' }))
+    rejectPendingPlay(new DOMException('interrupted', 'AbortError'))
+
+    expect(await screen.findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('Play uses catalog sample_url when provided and handles sample missing/error alerts per card', async () => {
     const user = userEvent.setup()
     const withUrl: RichVoiceOptions = {
@@ -197,7 +295,7 @@ describe('VoicePicker (T-590)', () => {
         {
           id: 'kore',
           name: 'Kore',
-          gender: 'female',
+          gender: 'female', style: '',
           languages: ['English'],
           sample_languages: [],
           sample_url: '/api/v1/voices/kore/preview',
@@ -205,7 +303,7 @@ describe('VoicePicker (T-590)', () => {
         {
           id: 'zephyr',
           name: 'Zephyr',
-          gender: 'female',
+          gender: 'female', style: '',
           languages: ['English'],
           sample_languages: ['English'],
         },
@@ -261,7 +359,7 @@ describe('VoicePicker (T-590)', () => {
         {
           id: 'kore',
           name: 'Kore',
-          gender: 'female',
+          gender: 'female', style: '',
           languages: ['English'],
           sample_languages: ['English'],
           sample_url: '//cdn.example.com/kore.wav',
@@ -342,7 +440,102 @@ describe('VoicePicker (T-590)', () => {
     expect((screen.getByRole('radio', { name: /Read it myself/ }) as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText('This browser cannot record audio.')).not.toBeNull()
   })
+
+  it('displays 14 female and 16 male voices, preserves selection across filter switches, and updates on new choice', async () => {
+    const user = userEvent.setup()
+    const onChoice = vi.fn()
+    render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+
+    const genderGroup = screen.getByRole('radiogroup', { name: 'Voice gender' })
+    const femaleTab = within(genderGroup).getByRole('radio', { name: /^Female/ })
+    const maleTab = within(genderGroup).getByRole('radio', { name: /^Male/ })
+    expect(femaleTab.closest('label')?.textContent).toContain('(14)')
+    expect(maleTab.closest('label')?.textContent).toContain('(16)')
+    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
+    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(14)
+    expect((screen.getByRole('button', { name: 'Play the Aria 14 sample' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Play the Kore sample' }) as HTMLButtonElement).disabled).toBe(false)
+
+    // Pick Kore, verify summary + callback, then switch to Male: Kore stays selected and emitted.
+    await user.click(screen.getByRole('radio', { name: /Kore/ }))
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Firm')
+
+    await user.click(maleTab)
+    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(16)
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Female')
+
+    // Picking a Male voice updates the selected ID cleanly; returning to Female does not revert it.
+    await user.click(screen.getByRole('radio', { name: /Zubenelgenubi/ }))
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Zubenelgenubi')
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Casual')
+
+    await user.click(femaleTab)
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
+  })
+
+  it('filters voices by name and style, preserves selected voice, and handles empty search with Clear search', async () => {
+    const user = userEvent.setup()
+    const onChoice = vi.fn()
+    render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+    await user.click(screen.getByRole('radio', { name: /Kore/ }))
+
+    const search = screen.getByRole('searchbox', { name: 'Search voices' })
+    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
+
+    // Filter by style ("warm").
+    await user.type(search, 'warm')
+    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(1)
+    expect(within(voiceGroup).getByText('Sulafat')).not.toBeNull()
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
+
+    // Clear and filter by name ("zub") in Male tab.
+    await user.clear(search)
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Voice gender' })).getByRole('radio', { name: /^Male/ }))
+    await user.type(search, 'zub')
+    const maleGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
+    expect(within(maleGroup).getAllByRole('radio')).toHaveLength(1)
+    expect(within(maleGroup).getByText('Zubenelgenubi')).not.toBeNull()
+
+    // Non-matching search shows empty state with working Clear search button.
+    await user.clear(search)
+    await user.type(search, 'no-such-voice')
+    expect(screen.getByRole('heading', { name: 'No matching voices' })).not.toBeNull()
+    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(within(screen.getByRole('radiogroup', { name: 'Ready-made voices' })).getAllByRole('radio')).toHaveLength(16)
+  })
 })
+
+const thirtyPresets: RichVoiceOptions = {
+  presets: [
+    ...Array.from({ length: 14 }, (_, i) => ({
+      id: i === 0 ? 'kore' : i === 1 ? 'sulafat' : `female-${i + 1}`,
+      name: i === 0 ? 'Kore' : i === 1 ? 'Sulafat' : `Aria ${i + 1}`,
+      gender: 'female' as const,
+      style: i === 0 ? 'Firm' : i === 1 ? 'Warm' : 'Clear',
+      languages: ['English', 'Hindi'],
+      sample_languages: i === 13 ? [] : ['English'],
+    })),
+    ...Array.from({ length: 16 }, (_, i) => ({
+      id: i === 0 ? 'puck' : i === 1 ? 'zubenelgenubi' : `male-${i + 1}`,
+      name: i === 0 ? 'Puck' : i === 1 ? 'Zubenelgenubi' : `Orion ${i + 1}`,
+      gender: 'male' as const,
+      style: i === 0 ? 'Upbeat' : i === 1 ? 'Casual' : 'Firm',
+      languages: ['English', 'Hindi'],
+      sample_languages: ['English'],
+    })),
+  ],
+  sample_texts: { English: 'Hello', Hindi: 'नमस्ते' },
+  spoken: { languages: ['Punjabi'], consent_text: 'This is my own voice.', consent_version: 'v1', max_seconds: 3 },
+}
 
 describe('createJob voice fields (T-590)', () => {
   const image = new File(['x'], 'a.jpg', { type: 'image/jpeg' })

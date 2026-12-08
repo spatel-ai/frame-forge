@@ -43,7 +43,7 @@ export async function recordFor(page: Page, seconds: number): Promise<Recording>
 
 /** The `voice_options` block of GET /api/v1/config (shape from backend/app/voice_presets/schemas.py). */
 export type VoiceOptions = {
-  presets: { id: string; name: string; gender: 'female' | 'male'; languages: string[]; sample_languages: string[] }[]
+  presets: { id: string; name: string; gender: 'female' | 'male'; style?: string; languages: string[]; sample_languages: string[] }[]
   sample_texts: Record<string, string>
   spoken: { languages: string[]; consent_text: string; consent_version: string; max_seconds: number }
   /** Null while cloning is off (M5.6 Release B). */
