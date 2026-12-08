@@ -4,6 +4,7 @@ Clips are generated on the fly with ffmpeg into temporary folders. Free: nothing
 paid service, the database or the network. Skipped when ffmpeg or ffprobe is not on PATH.
 """
 
+import os
 import shutil
 import subprocess
 from fractions import Fraction
@@ -343,7 +344,15 @@ def test_joined_file_is_readable(clips, tmp_path):
     """R-44: the joined file gets the usual 0644 mode, not the temp file's 0600."""
     out = tmp_path / "out.mp4"
     join(clips["ai"], None, clips["end"], out)
-    assert out.stat().st_mode & 0o777 == 0o644
+    mode = out.stat().st_mode & 0o777
+    if os.name == "nt":
+        # Windows has no POSIX permission bits: a writable file always reads back as 0666 and
+        # chmod(0o644) cannot change that. What the rule protects still holds and is checked:
+        # the file is not left read-only or unreadable.
+        assert mode == 0o666
+        assert os.access(out, os.R_OK | os.W_OK)
+    else:
+        assert mode == 0o644
 
 
 def test_output_cannot_replace_the_ai_video(clips):

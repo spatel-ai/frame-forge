@@ -251,7 +251,9 @@ def test_core_does_not_import_from_feature_packages():
     )
     assert {"auth", "jobs", "payments", "wallet"} <= set(forbidden)
     for source in sorted(core.glob("*.py")):
-        for node in ast.walk(ast.parse(source.read_text(), str(source))):
+        # Python source is UTF-8; say so, or the read depends on the machine's locale (cp1252 on
+        # Windows cannot decode the non-ASCII text in config.py).
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"), str(source))):
             names: list[str] = []
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
