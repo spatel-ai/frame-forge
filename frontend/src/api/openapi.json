@@ -1951,6 +1951,11 @@
             },
             "title": "Sample Languages",
             "type": "array"
+          },
+          "style": {
+            "default": "",
+            "title": "Style",
+            "type": "string"
           }
         },
         "required": [

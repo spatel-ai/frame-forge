@@ -363,8 +363,8 @@ describe('JobForm submit', () => {
       ...config,
       voice_options: {
         presets: [
-          { id: 'kore', name: 'Kore', gender: 'female', languages: ['English'], sample_languages: ['English'] },
-          { id: 'puck', name: 'Puck', gender: 'male', languages: ['English'], sample_languages: ['English'] },
+          { id: 'kore', name: 'Kore', gender: 'female', style: '', languages: ['English'], sample_languages: ['English'] },
+          { id: 'puck', name: 'Puck', gender: 'male', style: '', languages: ['English'], sample_languages: ['English'] },
         ],
         sample_texts: { English: 'Hello' },
         spoken: { languages: [], consent_text: 'Own voice', consent_version: 'v1', max_seconds: 3 },
@@ -385,8 +385,13 @@ describe('JobForm submit', () => {
     expect((submit() as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Finish choosing the voice above to continue.')).toBeTruthy()
 
-    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    await user.click(screen.getByRole('button', { name: /Voice gender/i }))
+    await user.click(screen.getByRole('option', { name: /^Male/ }))
     await user.click(screen.getByRole('radio', { name: /Puck/ }))
+    expect((submit() as HTMLButtonElement).disabled).toBe(false)
+    // Switching back to Female preserves the selected Male voice ID when submitting the form.
+    await user.click(screen.getByRole('button', { name: /Voice gender/i }))
+    await user.click(screen.getByRole('option', { name: /^Female/ }))
     expect((submit() as HTMLButtonElement).disabled).toBe(false)
     await user.click(submit())
 

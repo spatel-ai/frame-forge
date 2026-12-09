@@ -12,6 +12,7 @@ export interface VoiceCatalogItem {
   id: string
   name: string
   gender: VoiceGender
+  style?: string | null
   languages: readonly string[]
   sample_languages: readonly string[]
   description: string | null

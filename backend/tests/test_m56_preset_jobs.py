@@ -228,3 +228,48 @@ def test_mock_audio_differs_between_presets(settings, sign_up, grant):
             wait_for(client, job["id"], "audio_ready")
             audio[preset_id] = client.get(f"/api/v1/jobs/{job['id']}/audio").content
     assert audio["kore"] != audio["puck"]
+
+
+def test_all_ninety_preset_language_combinations_and_unsupported_language(settings, sign_up, grant):
+    """US-038 (R-89): every preset-language combination (30 x 3 = 90) generates audio with the
+    selected voice; an unsupported language returns 422 and charges nothing."""
+    provider = Recorder(settings)
+    with started(settings, provider) as client:
+        grant(client, sign_up(client), 2000)
+        bad = post(client, "English", voice_kind="preset", voice_preset_id="kore")
+        assert bad.status_code == 201
+        wait_for(client, bad.json()["id"], "audio_ready")
+
+        unsupported = client.post(
+            "/api/v1/jobs",
+            files={"image": ("me.png", png(), "image/png")},
+            data={
+                "script": "Hello there.",
+                "language": "Tamil",
+                **CONSENT_FORM,
+                "voice_kind": "preset",
+                "voice_preset_id": "kore",
+            },
+        )
+        assert unsupported.status_code == 422
+        assert unsupported.json()["code"] == "validation_error"
+        assert "language" in unsupported.json()["fields"]
+
+        provider.calls.clear()
+        expected_calls = []
+        for preset in settings.voice_presets:
+            for language in _LANGUAGES:
+                r = post(client, language, voice_kind="preset", voice_preset_id=preset.id)
+                assert r.status_code == 201, f"{preset.id}/{language}: {r.text}"
+                job = r.json()
+                assert job["voice_kind"] == "preset"
+                assert job["voice_preset_id"] == preset.id
+                assert job["voice_name"] == preset.name
+                state = wait_for(client, job["id"], "audio_ready")
+                assert state["voice_preset_id"] == preset.id
+                audio_res = client.get(f"/api/v1/jobs/{job['id']}/audio")
+                assert audio_res.status_code == 200 and audio_res.content[:4] == b"RIFF"
+                expected_calls.append(
+                    ((SCRIPTS[language], language), {"preset_voice": preset.provider_voice})
+                )
+        assert provider.calls == expected_calls

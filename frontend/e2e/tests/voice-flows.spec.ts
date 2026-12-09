@@ -134,7 +134,8 @@ test.describe('voice flows', () => {
     await openCreate(page)
     await fillBasics(page, 'English', 'Hello, this is a short test of a ready-made voice.')
     await pickVoice(page, 'Choose a ready-made voice')
-    await pickVoice(page, 'Male')
+    await page.getByRole('button', { name: /Voice gender/i }).click()
+    await page.getByRole('option', { name: /^Male/ }).click()
     const voiceGroup = page.getByRole('radiogroup', { name: 'Ready-made voices' })
     const voices = voiceGroup.locator('label')
     expect(await voices.count()).toBeGreaterThan(0)
@@ -144,7 +145,12 @@ test.describe('voice flows', () => {
     const res = await sampleRes
     expect(res.status()).toBe(200)
     expect(res.headers()['content-type']).toContain('audio')
-    await expect(page.getByRole('button', { name: /^Stop the .* sample$/ }).or(page.getByRole('button', { name: /^Play the .* sample$/ }))).toBeVisible()
+    await expect(
+      page
+        .getByRole('button', { name: /^Stop the .* sample$/ })
+        .or(page.getByRole('button', { name: /^Replay the .* sample$/ }))
+        .or(page.getByRole('button', { name: /^Play the .* sample$/ })),
+    ).toBeVisible()
     await expect(page.getByRole('alert').filter({ hasText: /sample/i })).toHaveCount(0)
     await tickPhotoConsent(page)
     const jobRes = page.waitForResponse((r) => r.url().endsWith('/api/v1/jobs') && r.request().method() === 'POST')

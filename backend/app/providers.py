@@ -80,9 +80,12 @@ async def audio_duration_seconds(data: bytes) -> float:
             return wav.getnframes() / wav.getframerate()
     except (wave.Error, EOFError):
         pass
-    with tempfile.NamedTemporaryFile(suffix=".audio") as tmp:
-        tmp.write(data)
-        tmp.flush()
+    # The file is closed before ffprobe opens it and removed afterwards: on Windows another
+    # process cannot read a temporary file that Python still holds open.
+    tmp = tempfile.NamedTemporaryFile(suffix=".audio", delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
         try:
             process = await asyncio.create_subprocess_exec(
                 "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -92,6 +95,8 @@ async def audio_duration_seconds(data: bytes) -> float:
         except FileNotFoundError:
             raise ProviderError("The audio is not WAV and ffprobe is not installed.") from None
         out, _ = await process.communicate()
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
     try:
         return float(out.decode().strip())
     except ValueError:

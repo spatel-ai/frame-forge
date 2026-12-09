@@ -50,13 +50,13 @@ export function VoicePicker({
   const mode: Mode =
     chosen === 'spoken' && !(canSpeak && supported) ? 'default' : chosen === 'mine' && !canClone ? 'default' : chosen
   const catalogVoices = useMemo(() => normalizeVoiceCatalog(options.presets, language), [options.presets, language])
-  const visiblePresets = useMemo(
-    () => catalogVoices.filter((p) => p.gender === gender && p.languages.includes(language)),
-    [catalogVoices, gender, language],
+  const languagePresets = useMemo(
+    () => catalogVoices.filter((p) => p.languages.includes(language)),
+    [catalogVoices, language],
   )
-  const hasAnyForLanguage = catalogVoices.some((p) => p.languages.includes(language))
-  const catalogAvailable = catalogStatus !== 'ready' || hasAnyForLanguage
-  const selectedPreset = visiblePresets.find((p) => p.id === presetId) ?? null
+  const catalogAvailable = catalogStatus !== 'ready' || languagePresets.length > 0
+  // Keep the chosen preset across gender and search filter changes; only clear if incompatible with language.
+  const selectedPreset = languagePresets.find((p) => p.id === presetId) ?? null
 
   const scopeKey = `${mode}:${gender}:${language}`
   const [sampleTarget, setSampleTarget] = useState<{ id: string; scope: string } | null>(null)
@@ -115,7 +115,6 @@ export function VoicePicker({
   const handleGenderChange = (nextGender: VoiceGender) => {
     if (nextGender === gender) return
     setGender(nextGender)
-    setPresetId('')
     setSampleTarget(null)
     stopSample()
   }
@@ -175,6 +174,9 @@ export function VoicePicker({
             activeSampleId={activeSampleId}
             sampleState={sample.state}
             onPlaySample={handlePlaySample}
+            onPauseSample={sample.pause}
+            onResumeSample={sample.resume}
+            onReplaySample={sample.replay}
             onStopSample={stopSample}
           />
         </div>

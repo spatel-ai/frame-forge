@@ -57,13 +57,20 @@ def test_shapes():
         "spoken",
         "clone",  # M5.7 (T-591, D-079)
     }
-    assert set(schemas["VoicePresetOut"]["properties"]) == {
+    preset = schemas["VoicePresetOut"]
+    assert set(preset["properties"]) == {
         "id",
         "name",
         "gender",
+        "style",  # the provider's one-word description, added with the 30-voice catalogue
         "languages",
         "sample_languages",
     }
+    # `style` is a plain string that defaults to "", so a client that predates it still parses.
+    assert preset["properties"]["style"]["type"] == "string"
+    assert preset["properties"]["style"]["default"] == ""
+    assert set(preset["required"]) == {"id", "name", "gender", "languages", "sample_languages"}
+    assert preset["properties"]["gender"]["enum"] == ["female", "male"]
     assert set(schemas["SpokenVoiceOut"]["properties"]) == {
         "languages",
         "consent_text",

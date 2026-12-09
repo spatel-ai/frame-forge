@@ -1361,6 +1361,11 @@ export interface components {
             name: string;
             /** Sample Languages */
             sample_languages: string[];
+            /**
+             * Style
+             * @default
+             */
+            style: string;
         };
         /** WalletOut */
         WalletOut: {
