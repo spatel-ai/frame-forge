@@ -598,7 +598,8 @@ try {
   await page.getByRole('button', { name: 'Clear search' }).click()
   if ((await voiceGroup.locator('label').count()) !== 14) throw new Error('Clear search did not restore 14 female rows')
 
-  await page.locator('label').filter({ has: page.getByRole('radio', { name: /^Male/ }) }).first().click()
+  await page.getByRole('button', { name: /Voice gender/i }).click()
+  await page.getByRole('option', { name: /^Male/ }).click()
   const maleCount = await voiceGroup.locator('label').count()
   if (maleCount !== 16) throw new Error(`Expected 16 male rows, saw ${maleCount}`)
   const summaryText = await page.getByTestId('selected-voice-summary').innerText()

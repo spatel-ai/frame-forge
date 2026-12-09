@@ -138,6 +138,11 @@ afterEach(() => {
   pause.mockClear()
 })
 
+async function selectGender(user: ReturnType<typeof userEvent.setup>, label: 'Female' | 'Male') {
+  await user.click(screen.getByRole('button', { name: /Voice gender/i }))
+  await user.click(screen.getByRole('option', { name: new RegExp(`^${label}`) }))
+}
+
 describe('VoicePicker (T-590)', () => {
   it('gender filters the voices and displays names, descriptions, and supported characteristics', async () => {
     const user = userEvent.setup()
@@ -152,7 +157,7 @@ describe('VoicePicker (T-590)', () => {
     expect(within(voiceGroup).getByText('soft')).not.toBeNull()
     expect(within(voiceGroup).queryByText('Puck')).toBeNull()
 
-    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    await selectGender(user, 'Male')
     expect(within(voiceGroup).getByText('Puck')).not.toBeNull()
     expect(within(voiceGroup).getByText('Deep, confident studio voice.')).not.toBeNull()
     expect(within(voiceGroup).getByText('deep')).not.toBeNull()
@@ -184,7 +189,7 @@ describe('VoicePicker (T-590)', () => {
     }
     render(<Harness opts={styled} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    await selectGender(user, 'Male')
     const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
     expect(within(voiceGroup).getByText('Casual')).not.toBeNull()
     expect(within(voiceGroup).getByText('deep')).not.toBeNull()
@@ -345,7 +350,7 @@ describe('VoicePicker (T-590)', () => {
 
     // Hindi only has female Kore in fixture; switching to Male shows empty state with quick switch button.
     rerender(<Harness language="Hindi" catalogStatus="ready" onChoice={vi.fn()} />)
-    await user.click(screen.getByRole('radio', { name: /^Male/ }))
+    await selectGender(user, 'Male')
     expect(screen.getByText('No male voices in Hindi')).not.toBeNull()
     await user.click(screen.getByRole('button', { name: 'Show female voices' }))
     expect(screen.getByText('Kore')).not.toBeNull()
@@ -441,17 +446,59 @@ describe('VoicePicker (T-590)', () => {
     expect(screen.getByText('This browser cannot record audio.')).not.toBeNull()
   })
 
+  it('gender dropdown is collapsed by default, opens on click, collapses after selection, and closes on Escape or outside click', async () => {
+    const user = userEvent.setup()
+    render(<Harness opts={thirtyPresets} onChoice={vi.fn()} />)
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+
+    const trigger = screen.getByRole('button', { name: /Voice gender/i })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger.textContent).toContain('Female (14)')
+    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+
+    // Expands only when clicked.
+    await user.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const menu = screen.getByRole('listbox', { name: 'Voice gender' })
+    expect(within(menu).getByRole('option', { name: /^Female/ }).getAttribute('aria-selected')).toBe('true')
+    expect(within(menu).getByRole('option', { name: /^Male/ }).getAttribute('aria-selected')).toBe('false')
+
+    // Collapses automatically after selection.
+    await user.click(within(menu).getByRole('option', { name: /^Male/ }))
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger.textContent).toContain('Male (16)')
+    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+
+    // Closes on Escape and restores focus to trigger.
+    await user.click(trigger)
+    expect(screen.getByRole('listbox', { name: 'Voice gender' })).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // Closes on outside click.
+    await user.click(trigger)
+    expect(screen.getByRole('listbox', { name: 'Voice gender' })).not.toBeNull()
+    await user.click(screen.getByRole('searchbox', { name: 'Search voices' }))
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+  })
+
   it('displays 14 female and 16 male voices, preserves selection across filter switches, and updates on new choice', async () => {
     const user = userEvent.setup()
     const onChoice = vi.fn()
     render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
-    const genderGroup = screen.getByRole('radiogroup', { name: 'Voice gender' })
-    const femaleTab = within(genderGroup).getByRole('radio', { name: /^Female/ })
-    const maleTab = within(genderGroup).getByRole('radio', { name: /^Male/ })
-    expect(femaleTab.closest('label')?.textContent).toContain('(14)')
-    expect(maleTab.closest('label')?.textContent).toContain('(16)')
+    const trigger = screen.getByRole('button', { name: /Voice gender/i })
+    expect(trigger.textContent).toContain('Female (14)')
+    await user.click(trigger)
+    const menu = screen.getByRole('listbox', { name: 'Voice gender' })
+    expect(within(menu).getByRole('option', { name: /^Female/ }).textContent).toContain('(14)')
+    expect(within(menu).getByRole('option', { name: /^Male/ }).textContent).toContain('(16)')
+    await user.keyboard('{Escape}')
+
     const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
     expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(14)
     expect((screen.getByRole('button', { name: 'Play the Aria 14 sample' }) as HTMLButtonElement).disabled).toBe(true)
@@ -463,7 +510,7 @@ describe('VoicePicker (T-590)', () => {
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Firm')
 
-    await user.click(maleTab)
+    await selectGender(user, 'Male')
     expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(16)
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
@@ -475,7 +522,7 @@ describe('VoicePicker (T-590)', () => {
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Zubenelgenubi')
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Casual')
 
-    await user.click(femaleTab)
+    await selectGender(user, 'Female')
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
   })
 
@@ -496,9 +543,9 @@ describe('VoicePicker (T-590)', () => {
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
 
-    // Clear and filter by name ("zub") in Male tab.
+    // Clear and filter by name ("zub") in Male option.
     await user.clear(search)
-    await user.click(within(screen.getByRole('radiogroup', { name: 'Voice gender' })).getByRole('radio', { name: /^Male/ }))
+    await selectGender(user, 'Male')
     await user.type(search, 'zub')
     const maleGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
     expect(within(maleGroup).getAllByRole('radio')).toHaveLength(1)

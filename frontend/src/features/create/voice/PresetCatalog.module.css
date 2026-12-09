@@ -7,58 +7,122 @@
 
 .controls {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.genderGroup {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1);
-  padding: var(--space-1);
-  background: var(--color-page);
-  border: var(--line-width) solid var(--color-line);
-  border-radius: var(--radius-control);
+.genderDropdown {
+  position: relative;
+  flex: 0 0 auto;
 }
 
-.genderOption {
-  position: relative;
+.genderTrigger {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
+  justify-content: space-between;
+  gap: var(--space-2);
   min-height: var(--target-min);
-  padding: var(--space-1) var(--space-3);
-  background: transparent;
-  color: var(--color-ink-soft);
-  border: var(--line-width) solid transparent;
-  border-radius: calc(var(--radius-control) - 2px);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-control);
   font-family: inherit;
   font-size: var(--text-title-size);
   font-weight: var(--text-title-weight);
   cursor: pointer;
+  white-space: nowrap;
   transition:
     background-color var(--motion-fast),
-    border-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+@media (hover: hover) {
+  .genderTrigger:hover {
+    background: var(--color-page);
+  }
+}
+
+.genderTrigger:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.genderTrigger[aria-expanded='true'] {
+  border-color: var(--color-primary);
+}
+
+.genderChevron {
+  flex: none;
+  color: var(--color-ink-soft);
+  transition: transform var(--motion-fast);
+}
+
+.genderTrigger[aria-expanded='true'] .genderChevron {
+  transform: rotate(180deg);
+}
+
+.genderMenu {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: max(100%, 168px);
+  padding: var(--space-1);
+  background: var(--color-surface);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-float);
+}
+
+.genderOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  color: var(--color-ink);
+  border: none;
+  border-radius: calc(var(--radius-control) - 2px);
+  font-family: inherit;
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast),
     color var(--motion-fast);
 }
 
 @media (hover: hover) {
   .genderOption:hover {
-    color: var(--color-ink);
+    background: var(--color-page);
   }
 }
 
-.genderOption:has(.radioInput:focus-visible) {
+.genderOption:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
+  outline-offset: -2px;
 }
 
-.genderOption:has(.radioInput:checked) {
-  background: var(--color-surface);
-  border-color: var(--color-primary);
+.genderOption[aria-selected='true'] {
+  background: var(--color-primary-soft);
   color: var(--color-primary-strong);
+}
+
+.genderOptionLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .genderCount {
@@ -67,7 +131,7 @@
   color: var(--color-ink-muted);
 }
 
-.genderOption:has(.radioInput:checked) .genderCount {
+.genderOption[aria-selected='true'] .genderCount {
   color: var(--color-primary-strong);
 }
 
@@ -75,6 +139,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  flex: 1 1 220px;
   min-width: 0;
 }
 

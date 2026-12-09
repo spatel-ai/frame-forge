@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { EmptyState, ErrorState, Pill, Skeleton, SkeletonGroup } from '../../../components/feedback'
 import { Button } from '../../../components/form'
 import { CheckIcon } from '../../../components/icons'
@@ -55,7 +55,35 @@ export function PresetCatalog({
   onStopSample: () => void
 }) {
   const [search, setSearch] = useState('')
+  const [openForLanguage, setOpenForLanguage] = useState<string | null>(null)
   const searchId = useId()
+  const genderLabelId = useId()
+  const genderValueId = useId()
+  const genderMenuId = useId()
+  const dropdownRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const genderOpen = openForLanguage === language
+
+  useEffect(() => {
+    if (!genderOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!dropdownRef.current?.contains(event.target as Node)) {
+        setOpenForLanguage(null)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenForLanguage(null)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [genderOpen])
 
   if (catalogStatus === 'loading') {
     return (
@@ -107,27 +135,72 @@ export function PresetCatalog({
   const otherLabel = otherGender === 'female' ? 'female' : 'male'
   const selectedVoice = selectedId ? (languageVoices.find((v) => v.id === selectedId) ?? null) : null
   const summaryStyle = selectedVoice ? (selectedVoice.characteristics[0] ?? selectedVoice.style ?? null) : null
+  const activeGenderOption = GENDER_OPTIONS.find((opt) => opt.value === gender) ?? GENDER_OPTIONS[0]
+
+  const handleSelectGender = (nextGender: VoiceGender) => {
+    onGenderChange(nextGender)
+    setOpenForLanguage(null)
+  }
 
   return (
     <div className={styles.catalog}>
       <div className={styles.controls}>
-        <div className={styles.genderGroup} role="radiogroup" aria-label="Voice gender">
-          {GENDER_OPTIONS.map((opt) => (
-            <label key={opt.value} className={styles.genderOption}>
-              <input
-                type="radio"
-                className={styles.radioInput}
-                name="voice-gender"
-                value={opt.value}
-                checked={gender === opt.value}
-                onChange={() => onGenderChange(opt.value)}
-              />
-              <span>{opt.label}</span>
-              <span className={styles.genderCount} aria-hidden="true">
-                ({counts[opt.value]})
-              </span>
-            </label>
-          ))}
+        <div className={styles.genderDropdown} ref={dropdownRef}>
+          <span id={genderLabelId} className={styles.srOnly}>
+            Voice gender
+          </span>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={styles.genderTrigger}
+            aria-haspopup="listbox"
+            aria-expanded={genderOpen}
+            aria-controls={genderMenuId}
+            aria-labelledby={`${genderLabelId} ${genderValueId}`}
+            onClick={() => setOpenForLanguage((prev) => (prev === language ? null : language))}
+          >
+            <span id={genderValueId}>
+              {activeGenderOption.label} ({counts[gender]})
+            </span>
+            <svg
+              aria-hidden="true"
+              className={styles.genderChevron}
+              width={16}
+              height={16}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+
+          {genderOpen && (
+            <div id={genderMenuId} role="listbox" aria-label="Voice gender" className={styles.genderMenu}>
+              {GENDER_OPTIONS.map((opt) => {
+                const isOptionSelected = gender === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isOptionSelected}
+                    className={styles.genderOption}
+                    onClick={() => handleSelectGender(opt.value)}
+                  >
+                    <span className={styles.genderOptionLabel}>
+                      <span>{opt.label}</span>
+                      <span className={styles.genderCount}>({counts[opt.value]})</span>
+                    </span>
+                    {isOptionSelected && <CheckIcon size={16} />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         {genderVoices.length > 0 && (
@@ -181,7 +254,7 @@ export function PresetCatalog({
           title={`No ${gender} voices in ${language}`}
           action={
             counts[otherGender] > 0 ? (
-              <Button variant="secondary" onClick={() => onGenderChange(otherGender)}>
+              <Button variant="secondary" onClick={() => handleSelectGender(otherGender)}>
                 Show {otherLabel} voices
               </Button>
             ) : undefined

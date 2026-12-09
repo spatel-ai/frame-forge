@@ -88,11 +88,15 @@ try {
   const pick = async (name) => {
     await page.locator('label').filter({ has: page.getByRole('radio', { name: new RegExp(`^${name}`) }) }).first().click()
   }
+  const pickGender = async (gender) => {
+    await page.getByRole('button', { name: /Voice gender/i }).click()
+    await page.getByRole('option', { name: new RegExp(`^${gender}`) }).click()
+  }
   await pick('Choose a ready-made voice')
   const cards = page.getByRole('radiogroup', { name: 'Ready-made voices' }).locator('label')
-  await pick('Female'); await cards.first().waitFor()
+  await pickGender('Female'); await cards.first().waitFor()
   result.female = await cards.count()
-  await pick('Male'); await cards.first().waitFor()
+  await pickGender('Male'); await cards.first().waitFor()
   result.male = await cards.count()
   const plays = page.getByRole('button', { name: /^Play the .* sample$/ })
   result.playButtons = await plays.count()
