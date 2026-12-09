@@ -56,6 +56,14 @@ The connection URL is `DATABASE_URL` (the default matches `docker-compose.yml`; 
 
 ## Tests
 
+Run all backend and frontend checks (starts Docker Postgres, runs `ruff`, `mypy`, `pytest`, `oxlint`, `tsc`, `vitest`, and `vite build`):
+
+```bash
+./scripts/check-all.sh
+```
+
+Or run backend tests directly:
+
 ```bash
 cd backend && uv run pytest
 ```
