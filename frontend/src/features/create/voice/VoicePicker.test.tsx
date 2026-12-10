@@ -138,30 +138,39 @@ afterEach(() => {
   pause.mockClear()
 })
 
-async function selectGender(user: ReturnType<typeof userEvent.setup>, label: 'Female' | 'Male') {
-  await user.click(screen.getByRole('button', { name: /Voice gender/i }))
-  await user.click(screen.getByRole('option', { name: new RegExp(`^${label}`) }))
+async function openGenderBox(user: ReturnType<typeof userEvent.setup>, label: 'Female' | 'Male') {
+  const trigger = screen.getByRole('button', { name: /Voice gender/i })
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    await user.click(trigger)
+  }
+  await user.click(within(screen.getByRole('listbox', { name: 'Voice gender' })).getByRole('option', { name: new RegExp(`^${label}`) }))
+  return screen.getByRole('radiogroup', { name: `${label} voices` })
 }
 
 describe('VoicePicker (T-590)', () => {
-  it('gender filters the voices and displays names, descriptions, and supported characteristics', async () => {
+  it('hides voice options until Female or Male is clicked, then shows only that gender with names, descriptions, and characteristics', async () => {
     const user = userEvent.setup()
     render(<Harness onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
-    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
-    expect(within(voiceGroup).getByText('Kore')).not.toBeNull()
-    expect(within(voiceGroup).getByText('Zephyr')).not.toBeNull()
-    expect(within(voiceGroup).getByText('Warm, steady narration voice.')).not.toBeNull()
-    expect(within(voiceGroup).getByText('crisp')).not.toBeNull()
-    expect(within(voiceGroup).getByText('soft')).not.toBeNull()
-    expect(within(voiceGroup).queryByText('Puck')).toBeNull()
+    // Voices must NOT be shown below before clicking Female or Male.
+    expect(screen.queryByRole('radiogroup', { name: /voices$/i })).toBeNull()
+    expect(screen.queryByText('Kore')).toBeNull()
+    expect(screen.queryByText('Puck')).toBeNull()
 
-    await selectGender(user, 'Male')
-    expect(within(voiceGroup).getByText('Puck')).not.toBeNull()
-    expect(within(voiceGroup).getByText('Deep, confident studio voice.')).not.toBeNull()
-    expect(within(voiceGroup).getByText('deep')).not.toBeNull()
-    expect(within(voiceGroup).queryByText('Kore')).toBeNull()
+    const femaleBox = await openGenderBox(user, 'Female')
+    expect(within(femaleBox).getByText('Kore')).not.toBeNull()
+    expect(within(femaleBox).getByText('Zephyr')).not.toBeNull()
+    expect(within(femaleBox).getByText('Warm, steady narration voice.')).not.toBeNull()
+    expect(within(femaleBox).getByText('crisp')).not.toBeNull()
+    expect(within(femaleBox).getByText('soft')).not.toBeNull()
+    expect(within(femaleBox).queryByText('Puck')).toBeNull()
+
+    const maleBox = await openGenderBox(user, 'Male')
+    expect(within(maleBox).getByText('Puck')).not.toBeNull()
+    expect(within(maleBox).getByText('Deep, confident studio voice.')).not.toBeNull()
+    expect(within(maleBox).getByText('deep')).not.toBeNull()
+    expect(within(maleBox).queryByText('Kore')).toBeNull()
   })
 
   it('omits characteristics and descriptions when metadata does not provide them', async () => {
@@ -172,8 +181,9 @@ describe('VoicePicker (T-590)', () => {
     }
     render(<Harness opts={minimal} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    expect(screen.getByText('Leda')).not.toBeNull()
-    expect(screen.queryByRole('list', { name: /characteristics/i })).toBeNull()
+    const femaleBox = await openGenderBox(user, 'Female')
+    expect(within(femaleBox).getByText('Leda')).not.toBeNull()
+    expect(within(femaleBox).queryByRole('list', { name: /characteristics/i })).toBeNull()
   })
 
   it("R-89 shows the backend's style word on the card when no other characteristics are given", async () => {
@@ -189,12 +199,11 @@ describe('VoicePicker (T-590)', () => {
     }
     render(<Harness opts={styled} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await selectGender(user, 'Male')
-    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
-    expect(within(voiceGroup).getByText('Casual')).not.toBeNull()
-    expect(within(voiceGroup).getByText('deep')).not.toBeNull()
-    expect(within(voiceGroup).queryByText('Firm')).toBeNull()
-    expect(within(voiceGroup).getAllByRole('list', { name: /characteristics/i })).toHaveLength(2)
+    const maleBox = await openGenderBox(user, 'Male')
+    expect(within(maleBox).getByText('Casual')).not.toBeNull()
+    expect(within(maleBox).getByText('deep')).not.toBeNull()
+    expect(within(maleBox).queryByText('Firm')).toBeNull()
+    expect(within(maleBox).getAllByRole('list', { name: /characteristics/i })).toHaveLength(2)
   })
 
   it('requires selecting a voice before reporting a preset choice and clears on incompatible language change', async () => {
@@ -205,9 +214,10 @@ describe('VoicePicker (T-590)', () => {
 
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
     expect(onChoice).toHaveBeenLastCalledWith(null)
-    expect(screen.getByText('Choose one of the voices above to continue.')).not.toBeNull()
+    expect(screen.getByText('Select a voice from the Female or Male menu above to continue.')).not.toBeNull()
 
-    await user.click(screen.getByRole('radio', { name: /Zephyr/ }))
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('radio', { name: /Zephyr/ }))
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zephyr' })
 
     // Switching to Hindi where Zephyr is unavailable invalidates the selection until another voice is picked.
@@ -215,41 +225,43 @@ describe('VoicePicker (T-590)', () => {
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith(null))
   })
 
-  it('Play fetches the sample with the language, plays it, and switches cleanly between cards', async () => {
+  it('Play fetches the sample with the language inside the gender box, plays it without closing, and switches cleanly between rows', async () => {
     const user = userEvent.setup()
     render(<Harness onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }))
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/voice-presets/kore/sample?language=English')
     expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' })
-    expect(await screen.findByRole('button', { name: 'Stop the Kore sample' })).not.toBeNull()
+    expect(await within(femaleBox).findByRole('button', { name: 'Stop the Kore sample' })).not.toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'Play the Zephyr sample' }))
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Zephyr sample' }))
     await waitFor(() => expect(pause).toHaveBeenCalled())
     expect(vi.mocked(fetch).mock.calls[1][0]).toBe('/api/v1/voice-presets/zephyr/sample?language=English')
-    expect(await screen.findByRole('button', { name: 'Stop the Zephyr sample' })).not.toBeNull()
+    expect(await within(femaleBox).findByRole('button', { name: 'Stop the Zephyr sample' })).not.toBeNull()
   })
 
-  it('R-90 supports play, pause, resume, replay, and stop controls without re-fetching', async () => {
+  it('R-90 supports play, pause, resume, replay, and stop controls inside the cascading box without re-fetching', async () => {
     const user = userEvent.setup()
     render(<Harness onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
+    const femaleBox = await openGenderBox(user, 'Female')
 
-    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }))
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
-    expect(await screen.findByRole('button', { name: 'Pause the Kore sample' })).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Replay the Kore sample' })).not.toBeNull()
+    expect(await within(femaleBox).findByRole('button', { name: 'Pause the Kore sample' })).not.toBeNull()
+    expect(within(femaleBox).getByRole('button', { name: 'Replay the Kore sample' })).not.toBeNull()
 
     // Pause preserves audio position and reveals Resume / Replay / Stop.
     if (lastAudio) lastAudio.currentTime = 1.25
-    await user.click(screen.getByRole('button', { name: 'Pause the Kore sample' }))
+    await user.click(within(femaleBox).getByRole('button', { name: 'Pause the Kore sample' }))
     expect(pause).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
+    expect(await within(femaleBox).findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
     expect(lastAudio?.currentTime).toBe(1.25)
 
     // Resume continues without resetting time or re-fetching.
-    await user.click(screen.getByRole('button', { name: 'Resume the Kore sample' }))
+    await user.click(within(femaleBox).getByRole('button', { name: 'Resume the Kore sample' }))
     await waitFor(() => expect(play).toHaveBeenCalledTimes(2))
     expect(lastAudio?.currentTime).toBe(1.25)
 
@@ -257,15 +269,15 @@ describe('VoicePicker (T-590)', () => {
     act(() => {
       lastAudio?.onended?.()
     })
-    const replayBtn = await screen.findByRole('button', { name: 'Replay the Kore sample' })
+    const replayBtn = await within(femaleBox).findByRole('button', { name: 'Replay the Kore sample' })
     await user.click(replayBtn)
     await waitFor(() => expect(play).toHaveBeenCalledTimes(3))
     expect(lastAudio?.currentTime).toBe(0)
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
 
-    // Stop resets back to idle Play sample.
-    await user.click(await screen.findByRole('button', { name: 'Stop the Kore sample' }))
-    expect(await screen.findByRole('button', { name: 'Play the Kore sample' })).not.toBeNull()
+    // Stop resets back to idle Play sample while keeping the box open.
+    await user.click(await within(femaleBox).findByRole('button', { name: 'Stop the Kore sample' }))
+    expect(await within(femaleBox).findByRole('button', { name: 'Play the Kore sample' })).not.toBeNull()
   })
 
   it('pausing while replay playback is still starting keeps paused state without showing an error', async () => {
@@ -282,13 +294,14 @@ describe('VoicePicker (T-590)', () => {
 
     render(<Harness onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
-    const replayBtn = await screen.findByRole('button', { name: 'Replay the Kore sample' })
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }))
+    const replayBtn = await within(femaleBox).findByRole('button', { name: 'Replay the Kore sample' })
     await user.click(replayBtn)
-    await user.click(await screen.findByRole('button', { name: 'Pause the Kore sample' }))
+    await user.click(await within(femaleBox).findByRole('button', { name: 'Pause the Kore sample' }))
     rejectPendingPlay(new DOMException('interrupted', 'AbortError'))
 
-    expect(await screen.findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
+    expect(await within(femaleBox).findByRole('button', { name: 'Resume the Kore sample' })).not.toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -320,20 +333,22 @@ describe('VoicePicker (T-590)', () => {
 
     render(<Harness opts={withUrl} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }))
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/voices/kore/preview')
-    expect((await screen.findByRole('alert')).textContent).toContain('This sample is not ready yet.')
+    expect((await within(femaleBox).findByRole('alert')).textContent).toContain('This sample is not ready yet.')
 
-    await user.click(screen.getByRole('button', { name: 'Play the Zephyr sample' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('We could not play the sample.')
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Zephyr sample' }))
+    expect((await within(femaleBox).findByRole('alert')).textContent).toContain('We could not play the sample.')
   })
 
   it('Play is disabled when the sample is missing for the language', async () => {
     const user = userEvent.setup()
     render(<Harness language="Hindi" onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    expect((screen.getByRole('button', { name: 'Play the Kore sample' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText(/No sample in Hindi yet/)).not.toBeNull()
+    const femaleBox = await openGenderBox(user, 'Female')
+    expect((within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(femaleBox).getByText(/No sample in Hindi yet/)).not.toBeNull()
   })
 
   it('handles catalog loading, error retry, and empty-gender states', async () => {
@@ -350,9 +365,10 @@ describe('VoicePicker (T-590)', () => {
 
     // Hindi only has female Kore in fixture; switching to Male shows empty state with quick switch button.
     rerender(<Harness language="Hindi" catalogStatus="ready" onChoice={vi.fn()} />)
-    await selectGender(user, 'Male')
-    expect(screen.getByText('No male voices in Hindi')).not.toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Show female voices' }))
+    await user.click(screen.getByRole('button', { name: /Voice gender/i }))
+    await user.click(within(screen.getByRole('listbox', { name: 'Voice gender' })).getByRole('option', { name: /^Male/ }))
+    expect(screen.getAllByText('No male voices in Hindi').length).toBeGreaterThan(0)
+    await user.click(screen.getAllByRole('button', { name: 'Show female voices' })[0])
     expect(screen.getByText('Kore')).not.toBeNull()
   })
 
@@ -373,7 +389,8 @@ describe('VoicePicker (T-590)', () => {
     }
     render(<Harness opts={external} onChoice={vi.fn()} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('button', { name: 'Play the Kore sample' }))
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }))
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
     expect(vi.mocked(fetch).mock.calls[0][1]).toBeUndefined()
 
@@ -446,43 +463,78 @@ describe('VoicePicker (T-590)', () => {
     expect(screen.getByText('This browser cannot record audio.')).not.toBeNull()
   })
 
-  it('gender dropdown is collapsed by default, opens on click, collapses after selection, and closes on Escape or outside click', async () => {
+  it('gender dropdown is collapsed by default, opens cascading voice box with search & sample controls, collapses on pick/Escape/outside click, and previews selected voice', async () => {
     const user = userEvent.setup()
-    render(<Harness opts={thirtyPresets} onChoice={vi.fn()} />)
+    const onChoice = vi.fn()
+    render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
     const trigger = screen.getByRole('button', { name: /Voice gender/i })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.textContent).toContain('Female (14)')
+    expect(trigger.textContent).toContain('Select voice (30)')
     expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: /voices$/i })).toBeNull()
+    // No outside search bar is shown while closed.
+    expect(screen.queryByRole('searchbox', { name: 'Search voices' })).toBeNull()
 
-    // Expands only when clicked.
+    // Expands only Box 1 (Female / Male) when clicked; side voice box is not open yet.
     await user.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     const menu = screen.getByRole('listbox', { name: 'Voice gender' })
-    expect(within(menu).getByRole('option', { name: /^Female/ }).getAttribute('aria-selected')).toBe('true')
-    expect(within(menu).getByRole('option', { name: /^Male/ }).getAttribute('aria-selected')).toBe('false')
+    expect(within(menu).getByRole('option', { name: /^Female/ }).textContent).toContain('(14)')
+    expect(within(menu).getByRole('option', { name: /^Male/ }).textContent).toContain('(16)')
+    expect(screen.queryByRole('radiogroup', { name: /voices$/i })).toBeNull()
 
-    // Collapses automatically after selection.
+    // Clicking Male opens the Male voices box beside it with sticky search and male voices only.
     await user.click(within(menu).getByRole('option', { name: /^Male/ }))
-    expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.textContent).toContain('Male (16)')
-    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const maleBox = screen.getByRole('radiogroup', { name: 'Male voices' })
+    expect(within(maleBox).getAllByRole('radio')).toHaveLength(16)
+    expect(within(maleBox).getByText('Zubenelgenubi')).not.toBeNull()
+    expect(within(maleBox).queryByText('Kore')).toBeNull()
+    expect(screen.getByRole('searchbox', { name: 'Search voices' })).not.toBeNull()
 
-    // Closes on Escape and restores focus to trigger.
-    await user.click(trigger)
-    expect(screen.getByRole('listbox', { name: 'Voice gender' })).not.toBeNull()
+    // Switching to Female updates the side box to Female voices only.
+    await user.click(within(menu).getByRole('option', { name: /^Female/ }))
+    const femaleBox = screen.getByRole('radiogroup', { name: 'Female voices' })
+    expect(within(femaleBox).getAllByRole('radio')).toHaveLength(14)
+    expect(within(femaleBox).getByText('Sulafat')).not.toBeNull()
+    expect(within(femaleBox).queryByText('Zubenelgenubi')).toBeNull()
+
+    // Playing and pausing a sample inside the side box keeps both boxes open.
+    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Sulafat sample' }))
+    expect(await within(femaleBox).findByRole('button', { name: 'Pause the Sulafat sample' })).not.toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+    // Picking a voice inside the side box selects it, updates trigger & summary, and collapses both boxes.
+    await user.click(within(femaleBox).getByRole('radio', { name: /Sulafat/ }))
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger.textContent).toContain('Sulafat · Female')
+    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Female voices' })).toBeNull()
+    expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'sulafat' })
+    const summary = screen.getByTestId('selected-voice-summary')
+    expect(summary.textContent).toContain('Sulafat')
+    expect(within(summary).getByRole('button', { name: 'Pause the Sulafat sample' })).not.toBeNull()
+    await user.click(within(summary).getByRole('button', { name: 'Stop the Sulafat sample' }))
+    expect(within(summary).getByRole('button', { name: 'Play the Sulafat sample' })).not.toBeNull()
+
+    // Closes both boxes on Escape and restores focus to trigger.
+    await openGenderBox(user, 'Male')
+    expect(screen.getByRole('radiogroup', { name: 'Male voices' })).not.toBeNull()
     await user.keyboard('{Escape}')
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Male voices' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
-    // Closes on outside click.
-    await user.click(trigger)
-    expect(screen.getByRole('listbox', { name: 'Voice gender' })).not.toBeNull()
-    await user.click(screen.getByRole('searchbox', { name: 'Search voices' }))
+    // Closes both boxes on outside click.
+    await openGenderBox(user, 'Female')
+    expect(screen.getByRole('radiogroup', { name: 'Female voices' })).not.toBeNull()
+    await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Female voices' })).toBeNull()
   })
 
   it('displays 14 female and 16 male voices, preserves selection across filter switches, and updates on new choice', async () => {
@@ -492,72 +544,65 @@ describe('VoicePicker (T-590)', () => {
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
     const trigger = screen.getByRole('button', { name: /Voice gender/i })
-    expect(trigger.textContent).toContain('Female (14)')
-    await user.click(trigger)
-    const menu = screen.getByRole('listbox', { name: 'Voice gender' })
-    expect(within(menu).getByRole('option', { name: /^Female/ }).textContent).toContain('(14)')
-    expect(within(menu).getByRole('option', { name: /^Male/ }).textContent).toContain('(16)')
-    await user.keyboard('{Escape}')
-
-    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
-    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(14)
-    expect((screen.getByRole('button', { name: 'Play the Aria 14 sample' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: 'Play the Kore sample' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(trigger.textContent).toContain('Select voice (30)')
+    const femaleBox = await openGenderBox(user, 'Female')
+    expect(within(femaleBox).getAllByRole('radio')).toHaveLength(14)
+    expect((within(femaleBox).getByRole('button', { name: 'Play the Aria 14 sample' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(femaleBox).getByRole('button', { name: 'Play the Kore sample' }) as HTMLButtonElement).disabled).toBe(false)
 
     // Pick Kore, verify summary + callback, then switch to Male: Kore stays selected and emitted.
-    await user.click(screen.getByRole('radio', { name: /Kore/ }))
+    await user.click(within(femaleBox).getByRole('radio', { name: /Kore/ }))
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Firm')
 
-    await selectGender(user, 'Male')
-    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(16)
+    const maleBox = await openGenderBox(user, 'Male')
+    expect(within(maleBox).getAllByRole('radio')).toHaveLength(16)
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Female')
 
     // Picking a Male voice updates the selected ID cleanly; returning to Female does not revert it.
-    await user.click(screen.getByRole('radio', { name: /Zubenelgenubi/ }))
+    await user.click(within(maleBox).getByRole('radio', { name: /Zubenelgenubi/ }))
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Zubenelgenubi')
     expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Casual')
 
-    await selectGender(user, 'Female')
+    await openGenderBox(user, 'Female')
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
   })
 
-  it('filters voices by name and style, preserves selected voice, and handles empty search with Clear search', async () => {
+  it('filters voices by name and style inside the cascading box and restores all voices on Clear search', async () => {
     const user = userEvent.setup()
     const onChoice = vi.fn()
     render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
-    await user.click(screen.getByRole('radio', { name: /Kore/ }))
+    const femaleBox = await openGenderBox(user, 'Female')
+    await user.click(within(femaleBox).getByRole('radio', { name: /Kore/ }))
 
+    // Reopen Female box and filter by style ("warm").
+    await openGenderBox(user, 'Female')
     const search = screen.getByRole('searchbox', { name: 'Search voices' })
-    const voiceGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
-
-    // Filter by style ("warm").
     await user.type(search, 'warm')
-    expect(within(voiceGroup).getAllByRole('radio')).toHaveLength(1)
-    expect(within(voiceGroup).getByText('Sulafat')).not.toBeNull()
+    const filteredFemale = screen.getByRole('radiogroup', { name: 'Female voices' })
+    expect(within(filteredFemale).getAllByRole('radio')).toHaveLength(1)
+    expect(within(filteredFemale).getByText('Sulafat')).not.toBeNull()
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
-    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
 
-    // Clear and filter by name ("zub") in Male option.
-    await user.clear(search)
-    await selectGender(user, 'Male')
-    await user.type(search, 'zub')
-    const maleGroup = screen.getByRole('radiogroup', { name: 'Ready-made voices' })
-    expect(within(maleGroup).getAllByRole('radio')).toHaveLength(1)
-    expect(within(maleGroup).getByText('Zubenelgenubi')).not.toBeNull()
+    // Switching gender clears previous search; filter by name ("zub") in Male box.
+    await openGenderBox(user, 'Male')
+    const maleSearch = screen.getByRole('searchbox', { name: 'Search voices' })
+    await user.type(maleSearch, 'zub')
+    const filteredMale = screen.getByRole('radiogroup', { name: 'Male voices' })
+    expect(within(filteredMale).getAllByRole('radio')).toHaveLength(1)
+    expect(within(filteredMale).getByText('Zubenelgenubi')).not.toBeNull()
 
-    // Non-matching search shows empty state with working Clear search button.
-    await user.clear(search)
-    await user.type(search, 'no-such-voice')
+    // Non-matching search shows empty state inside the box with working Clear search button.
+    await user.clear(maleSearch)
+    await user.type(maleSearch, 'no-such-voice')
     expect(screen.getByRole('heading', { name: 'No matching voices' })).not.toBeNull()
-    expect(screen.getByTestId('selected-voice-summary').textContent).toContain('Kore')
     await user.click(screen.getByRole('button', { name: 'Clear search' }))
-    expect(within(screen.getByRole('radiogroup', { name: 'Ready-made voices' })).getAllByRole('radio')).toHaveLength(16)
+    expect(within(screen.getByRole('radiogroup', { name: 'Male voices' })).getAllByRole('radio')).toHaveLength(16)
   })
 })
 

@@ -136,22 +136,21 @@ test.describe('voice flows', () => {
     await pickVoice(page, 'Choose a ready-made voice')
     await page.getByRole('button', { name: /Voice gender/i }).click()
     await page.getByRole('option', { name: /^Male/ }).click()
-    const voiceGroup = page.getByRole('radiogroup', { name: 'Ready-made voices' })
-    const voices = voiceGroup.locator('label')
-    expect(await voices.count()).toBeGreaterThan(0)
-    await voices.first().click()
+    const maleVoicesBox = page.getByRole('radiogroup', { name: 'Male voices' })
+    expect(await maleVoicesBox.locator('label').count()).toBeGreaterThan(0)
     const sampleRes = page.waitForResponse((r) => r.url().includes('/api/v1/voice-presets/') && r.url().includes('/sample'))
-    await page.getByRole('button', { name: /^Play the .* sample$/ }).first().click()
+    await maleVoicesBox.getByRole('button', { name: /^Play the .* sample$/ }).first().click()
     const res = await sampleRes
     expect(res.status()).toBe(200)
     expect(res.headers()['content-type']).toContain('audio')
     await expect(
-      page
+      maleVoicesBox
         .getByRole('button', { name: /^Stop the .* sample$/ })
-        .or(page.getByRole('button', { name: /^Replay the .* sample$/ }))
-        .or(page.getByRole('button', { name: /^Play the .* sample$/ })),
+        .or(maleVoicesBox.getByRole('button', { name: /^Replay the .* sample$/ }))
+        .or(maleVoicesBox.getByRole('button', { name: /^Play the .* sample$/ })),
     ).toBeVisible()
     await expect(page.getByRole('alert').filter({ hasText: /sample/i })).toHaveCount(0)
+    await maleVoicesBox.locator('label').first().click()
     await tickPhotoConsent(page)
     const jobRes = page.waitForResponse((r) => r.url().endsWith('/api/v1/jobs') && r.request().method() === 'POST')
     await page.getByRole('button', { name: /^Make my voice/ }).click()
