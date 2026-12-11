@@ -1,0 +1,100 @@
+# Voice Sample Listening Sheet
+
+- **Config source:** `http://127.0.0.1:8000/api/v1/config`
+- **Samples directory:** `/home/sama/frame-forge/backend/data/voice-samples`
+- **Silence threshold:** `-40.0 dBFS`
+- **Technical summary:** `90/90` passed, `0` failed, `0` disk mismatches
+- **Allowed verdicts:** `correct` | `wrong voice` | `distorted` | `wrong language`
+
+| # | Voice ID | Name | Gender | Language | Exists | Opens | Sample Rate | Duration (s) | Peak (dBFS) | Tech Status | Verdict |
+|---:|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `kore` | Kore | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 2 | `kore` | Kore | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 3 | `kore` | Kore | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 4 | `zephyr` | Zephyr | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 5 | `zephyr` | Zephyr | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 6 | `zephyr` | Zephyr | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 7 | `aoede` | Aoede | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 8 | `aoede` | Aoede | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 9 | `aoede` | Aoede | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 10 | `leda` | Leda | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 11 | `leda` | Leda | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 12 | `leda` | Leda | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 13 | `despina` | Despina | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 14 | `despina` | Despina | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 15 | `despina` | Despina | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 16 | `puck` | Puck | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 17 | `puck` | Puck | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 18 | `puck` | Puck | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 19 | `charon` | Charon | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 20 | `charon` | Charon | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 21 | `charon` | Charon | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 22 | `fenrir` | Fenrir | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 23 | `fenrir` | Fenrir | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 24 | `fenrir` | Fenrir | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 25 | `orus` | Orus | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 26 | `orus` | Orus | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 27 | `orus` | Orus | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 28 | `achird` | Achird | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 29 | `achird` | Achird | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 30 | `achird` | Achird | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 31 | `achernar` | Achernar | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 32 | `achernar` | Achernar | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 33 | `achernar` | Achernar | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 34 | `autonoe` | Autonoe | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 35 | `autonoe` | Autonoe | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 36 | `autonoe` | Autonoe | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 37 | `callirrhoe` | Callirrhoe | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 38 | `callirrhoe` | Callirrhoe | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 39 | `callirrhoe` | Callirrhoe | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 40 | `erinome` | Erinome | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 41 | `erinome` | Erinome | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 42 | `erinome` | Erinome | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 43 | `gacrux` | Gacrux | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 44 | `gacrux` | Gacrux | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 45 | `gacrux` | Gacrux | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 46 | `laomedeia` | Laomedeia | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 47 | `laomedeia` | Laomedeia | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 48 | `laomedeia` | Laomedeia | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 49 | `pulcherrima` | Pulcherrima | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 50 | `pulcherrima` | Pulcherrima | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 51 | `pulcherrima` | Pulcherrima | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 52 | `sulafat` | Sulafat | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 53 | `sulafat` | Sulafat | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 54 | `sulafat` | Sulafat | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 55 | `vindemiatrix` | Vindemiatrix | female | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 56 | `vindemiatrix` | Vindemiatrix | female | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 57 | `vindemiatrix` | Vindemiatrix | female | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 58 | `algenib` | Algenib | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 59 | `algenib` | Algenib | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 60 | `algenib` | Algenib | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 61 | `algieba` | Algieba | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 62 | `algieba` | Algieba | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 63 | `algieba` | Algieba | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 64 | `alnilam` | Alnilam | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 65 | `alnilam` | Alnilam | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 66 | `alnilam` | Alnilam | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 67 | `enceladus` | Enceladus | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 68 | `enceladus` | Enceladus | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 69 | `enceladus` | Enceladus | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 70 | `iapetus` | Iapetus | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 71 | `iapetus` | Iapetus | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 72 | `iapetus` | Iapetus | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 73 | `rasalgethi` | Rasalgethi | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 74 | `rasalgethi` | Rasalgethi | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 75 | `rasalgethi` | Rasalgethi | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 76 | `sadachbia` | Sadachbia | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 77 | `sadachbia` | Sadachbia | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 78 | `sadachbia` | Sadachbia | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 79 | `sadaltager` | Sadaltager | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 80 | `sadaltager` | Sadaltager | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 81 | `sadaltager` | Sadaltager | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 82 | `schedar` | Schedar | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 83 | `schedar` | Schedar | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 84 | `schedar` | Schedar | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 85 | `umbriel` | Umbriel | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 86 | `umbriel` | Umbriel | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 87 | `umbriel` | Umbriel | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
+| 88 | `zubenelgenubi` | Zubenelgenubi | male | English | yes | yes | 16000 Hz | 3.667 | -14.75 | PASS | tone only, not quality evidence |
+| 89 | `zubenelgenubi` | Zubenelgenubi | male | Hindi | yes | yes | 16000 Hz | 3.200 | -14.75 | PASS | tone only, not quality evidence |
+| 90 | `zubenelgenubi` | Zubenelgenubi | male | Punjabi | yes | yes | 16000 Hz | 4.267 | -14.75 | PASS | tone only, not quality evidence |
