@@ -288,13 +288,22 @@ export const myVoiceKey = (id: string) => ['my-voices', 'one', id] as const
 export const listMyVoices = () => request<MyVoices>('/api/v1/my-voices')
 export const getMyVoice = (id: string) => request<MyVoice>(`/api/v1/my-voices/${encodeURIComponent(id)}`)
 /** Starts the copy (202, status `cloning`; poll `getMyVoice`). `consentVersion` is the wording the customer saw. */
-export function createMyVoice(name: string, sample: Blob, consentVersion: string): Promise<MyVoice> {
+export function createMyVoice(
+  name: string,
+  sample: Blob,
+  consentVersion: string,
+  idempotencyKey?: string,
+): Promise<MyVoice> {
   const body = new FormData()
   body.append('name', name)
   body.append('sample', sample, sample.type.includes('mp4') ? 'sample.m4a' : 'sample.webm')
   body.append('voice_consent', 'true')
   body.append('voice_consent_version', consentVersion)
-  return request<MyVoice>('/api/v1/my-voices', { method: 'POST', body })
+  return request<MyVoice>('/api/v1/my-voices', {
+    method: 'POST',
+    body,
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+  })
 }
 export const deleteMyVoice = (id: string) =>
   request<void>(`/api/v1/my-voices/${encodeURIComponent(id)}`, { method: 'DELETE' })

@@ -210,7 +210,7 @@ describe('My voices (T-593)', () => {
     vi.mocked(getMyVoice).mockResolvedValueOnce(voice({ id: 'new', name: 'Mine', status: 'cloning' }))
     vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'ready' }))
     await submitClone(user)
-    expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1')
+    expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1', expect.any(String))
     expect(await screen.findByText(/This can take a minute/)).not.toBeNull()
     expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
     expect(getMyVoice).toHaveBeenCalledWith('new')
@@ -350,6 +350,141 @@ describe('My voices (T-593)', () => {
     await waitFor(() => expect(vi.mocked(deleteMyVoice).mock.calls[0][0]).toBe('v1'))
     await waitFor(() => expect(vi.mocked(listMyVoices).mock.calls.length).toBeGreaterThan(1))
   })
+
+  it('R-93 double-clicking submit while cloning is in flight sends only one request', async () => {
+    let resolveCreate!: (v: MyVoice) => void
+    vi.mocked(createMyVoice).mockReturnValue(new Promise((r) => (resolveCreate = r)))
+    const { user } = renderPicker()
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.type(screen.getByLabelText('Name this voice'), 'Mine')
+    await record(user, 2)
+    await user.click(screen.getByRole('checkbox'))
+    const submit = screen.getByRole('button', { name: /Make this voice for 150 credits/ }) as HTMLButtonElement
+    await user.click(submit)
+    expect(submit.disabled).toBe(true)
+    expect(screen.getByText('Creating voice…')).not.toBeNull()
+    await user.click(submit)
+    expect(createMyVoice).toHaveBeenCalledTimes(1)
+    await act(async () => resolveCreate(voice({ id: 'new', name: 'Mine', status: 'ready' })))
+  }, 15000)
+
+  it('R-93 live highlights spoken words and blocks incomplete script even when duration passes', async () => {
+    let lastSpeech: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class FakeSpeechRecognition {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onerror: ((e: { error: string }) => void) | null = null
+      onend: (() => void) | null = null
+      start() {
+        lastSpeech = this
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', FakeSpeechRecognition)
+
+    const { user } = renderPicker()
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    expect(screen.getByText('Spoken: 0 of 4 words')).not.toBeNull()
+
+    await user.type(screen.getByLabelText('Name this voice'), 'Mine')
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await screen.findByRole('timer')
+
+    // Emit partial speech ("Welcome to"): only 2 of 4 words highlighted.
+    await act(async () => {
+      lastSpeech?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+      })
+    })
+    expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
+
+    // Wait >= min_seconds (2s) and stop without finishing the script.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 2100))
+    })
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await screen.findByRole('button', { name: 'Record again' })
+    expect(screen.getByText(/Read the complete script aloud before submitting \(2 of 4 words spoken\)/)).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Your recording' })).not.toBeNull()
+
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+    expect(createMyVoice).not.toHaveBeenCalled()
+
+    // Re-record and speak the full script -> submission succeeds.
+    await user.click(screen.getByRole('button', { name: 'Record again' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await screen.findByRole('timer')
+    await act(async () => {
+      lastSpeech?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Welcome to our store' } }],
+      })
+      await new Promise((r) => setTimeout(r, 2100))
+    })
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    expect(screen.getByText('All script words spoken.')).not.toBeNull()
+
+    vi.mocked(createMyVoice).mockResolvedValueOnce(voice({ id: 'new', name: 'Mine', status: 'ready' }))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+    await waitFor(() => expect(createMyVoice).toHaveBeenCalledTimes(1))
+  }, 15000)
+
+  it('R-93 shows honest unsupported notice when SpeechRecognition is unavailable', async () => {
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    expect(screen.getByText(/Live word highlighting is unavailable in this browser/)).not.toBeNull()
+  })
+
+  it('R-93 re-enables the clone button on API failure so the user can retry', async () => {
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValueOnce(new ApiError(500, 'Server error', 'server_error'))
+    await submitClone(user)
+    const submit = (await screen.findByRole('button', { name: /Make this voice for 150 credits/ })) as HTMLButtonElement
+    expect(submit.disabled).toBe(false)
+  }, 15000)
+
+  it('R-93 reuses the same Idempotency-Key on retry and rotates it for a new attempt', async () => {
+    const { NetworkError } = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
+    const { user } = renderPicker()
+    vi.mocked(createMyVoice).mockRejectedValueOnce(new NetworkError())
+    await submitClone(user)
+    const firstKey = vi.mocked(createMyVoice).mock.calls[0][3]
+    expect(typeof firstKey).toBe('string')
+    expect(firstKey!.length).toBeGreaterThan(0)
+
+    // Retry the same attempt after network error -> reuses the exact same key.
+    vi.mocked(createMyVoice).mockResolvedValueOnce(voice({ id: 'new', name: 'Mine', status: 'cloning' }))
+    vi.mocked(getMyVoice).mockResolvedValue(voice({ id: 'new', name: 'Mine', status: 'failed', failure_reason: 'Silent.' }))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+    expect(vi.mocked(createMyVoice).mock.calls[1][3]).toBe(firstKey)
+
+    // User clicks "Record again" for a new attempt -> generates a new key.
+    await user.click(await screen.findByRole('button', { name: 'Record again' }))
+    await record(user, 2)
+    if (!(screen.getByRole('checkbox') as HTMLInputElement).checked) {
+      await user.click(screen.getByRole('checkbox'))
+    }
+    vi.mocked(createMyVoice).mockResolvedValueOnce(voice({ id: 'new2', name: 'Mine', status: 'ready' }))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+    await waitFor(() => expect(createMyVoice).toHaveBeenCalledTimes(3))
+    const thirdKey = vi.mocked(createMyVoice).mock.calls[2][3]
+    expect(thirdKey).not.toBe(firstKey)
+  }, 15000)
 })
 
 describe('My voices requests (T-593)', () => {
@@ -357,10 +492,11 @@ describe('My voices requests (T-593)', () => {
     const real = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')
     const f = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 202 }))
     vi.stubGlobal('fetch', f)
-    await real.createMyVoice('Mine', new Blob(['a'], { type: 'audio/webm' }), 'cv1')
+    await real.createMyVoice('Mine', new Blob(['a'], { type: 'audio/webm' }), 'cv1', 'idem-123')
     const [url, init] = f.mock.calls[0]
     expect(url).toBe('/api/v1/my-voices')
     expect(init.method).toBe('POST')
+    expect(init.headers).toEqual({ 'Idempotency-Key': 'idem-123' })
     const body = init.body as FormData
     expect(body.get('name')).toBe('Mine')
     expect(body.get('voice_consent')).toBe('true')

@@ -97,7 +97,9 @@ describe('clone dialog inside the job form (T-595)', () => {
     await user.click(within(dialog).getByRole('checkbox'))
     await user.click(within(dialog).getByRole('button', { name: /Make this voice for 150 credits/ }))
 
-    await waitFor(() => expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1'))
+    await waitFor(() =>
+      expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1', expect.any(String)),
+    )
     expect(createJob).not.toHaveBeenCalled()
   })
 })

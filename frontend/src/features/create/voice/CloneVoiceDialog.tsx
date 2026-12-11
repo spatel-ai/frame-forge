@@ -12,13 +12,14 @@ import {
   type MyVoice,
 } from '../../../api/client'
 import { Banner, Dialog, DialogActions } from '../../../components/feedback'
-import { Button, Checkbox, TextField } from '../../../components/form'
+import { AudioPlayer, Button, Checkbox, TextField } from '../../../components/form'
 import { invalidateWallet, useWallet } from '../../../lib/wallet'
 import { formatCredits } from '../credits'
 import { NotEnoughCredits } from '../NotEnoughCredits'
 import { clock } from './clock'
 import type { CloneOptions } from './types'
 import { useRecorder } from './useRecorder'
+import { useSpeechProgress } from './useSpeechProgress'
 import styles from './CloneVoiceDialog.module.css'
 
 const NAME_MAX = 40
@@ -72,13 +73,16 @@ function CloneForm({
   const { data: wallet } = useWallet()
   const rec = useRecorder({ maxSeconds: clone.max_seconds })
   const text = clone.sample_texts[language] ?? Object.values(clone.sample_texts)[0] ?? ''
+  const speech = useSpeechProgress({ script: text, language })
   const [name, setName] = useState('')
   const [consent, setConsent] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [serverErrors, setServerErrors] = useState<Errors>({})
   const [failure, setFailure] = useState<Failure | null>(null)
   const [started, setStarted] = useState<MyVoice | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const sent = useRef(false)
+  const idempotencyKeyRef = useRef<string>(crypto.randomUUID())
   const nameRef = useRef<HTMLInputElement>(null)
   const consentRef = useRef<HTMLInputElement>(null)
 
@@ -93,8 +97,34 @@ function CloneForm({
     }
   }, [rec.blob])
 
+  const { start: startSpeech, stop: stopSpeech } = speech
+  useEffect(() => {
+    if (rec.state === 'recording') {
+      startSpeech()
+    } else if (rec.state !== 'requesting') {
+      stopSpeech()
+    }
+  }, [rec.state, startSpeech, stopSpeech])
+
+  const startRecording = async () => {
+    await rec.start()
+  }
+
+  const stopRecording = () => {
+    speech.stop()
+    rec.stop()
+  }
+
+  const resetRecording = () => {
+    speech.reset()
+    rec.reset()
+  }
+
   const tooShort = rec.state === 'recorded' && rec.seconds < clone.min_seconds
   const tooShortMessage = `That recording is under ${clone.min_seconds} seconds. Record again and read the whole paragraph.`
+  const incompleteScript =
+    rec.state === 'recorded' && speech.supported && !speech.isComplete
+  const incompleteMessage = `Read the complete script aloud before submitting (${speech.matchedCount} of ${speech.totalWords} words spoken).`
   const price = formatCredits(clone.price_credits)
 
   const validate = (): Errors => {
@@ -103,14 +133,17 @@ function CloneForm({
     if (trimmed.length < 1 || trimmed.length > NAME_MAX) next.name = `Give the voice a name of 1 to ${NAME_MAX} characters.`
     if (!rec.blob) next.sample = 'Record your voice reading the paragraph.'
     else if (tooShort) next.sample = tooShortMessage
+    else if (incompleteScript) next.sample = incompleteMessage
     if (!consent) next.consent = 'Tick the box to confirm this is your own voice.'
     return next
   }
 
   const create = useMutation({
-    mutationFn: (blob: Blob) => createMyVoice(name.trim(), blob, clone.consent_version),
+    mutationFn: (blob: Blob) =>
+      createMyVoice(name.trim(), blob, clone.consent_version, idempotencyKeyRef.current),
     onSettled: () => {
       sent.current = false
+      setSubmitting(false)
       void invalidateWallet(queryClient)
       void queryClient.invalidateQueries({ queryKey: myVoicesKey })
     },
@@ -122,7 +155,20 @@ function CloneForm({
       if (err instanceof NetworkError) return setFailure({ title: 'We could not reach Frameforge', message: UNCONFIRMED })
       if (!(err instanceof ApiError))
         return setFailure({ title: 'Something went wrong', message: UNCONFIRMED })
+      if (err.status === 401) {
+        return setFailure({ title: 'Session expired', message: err.message })
+      }
       if (err.status === 402) return setFailure({ title: 'Not enough credits', message: err.message, credits: true })
+      if (err.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: myVoicesKey })
+        return setFailure({ title: 'Could not start your voice copy', message: err.message })
+      }
+      if (err.code === 'recording_unavailable') {
+        return setFailure({
+          title: 'Audio processing is unavailable on the server',
+          message: err.message,
+        })
+      }
       if (err.code === 'email_not_verified') {
         void queryClient.invalidateQueries({ queryKey: meKey })
         return setFailure({ title: 'Confirm your email first', message: err.message })
@@ -159,7 +205,7 @@ function CloneForm({
     event.preventDefault()
     // React bubbles a submit through the component tree, even across a portal: keep it from the job form.
     event.stopPropagation()
-    if (sent.current || create.isPending) return
+    if (sent.current || submitting || create.isPending) return
     setSubmitted(true)
     const next = validate()
     if (next.name) return nameRef.current?.focus()
@@ -167,6 +213,7 @@ function CloneForm({
     if (next.consent) return consentRef.current?.focus()
     if (!rec.blob) return
     sent.current = true
+    setSubmitting(true)
     setFailure(null)
     setServerErrors({})
     create.mutate(rec.blob)
@@ -183,8 +230,9 @@ function CloneForm({
         onReady={onReady}
         onClose={onClose}
         onRetry={() => {
+          idempotencyKeyRef.current = crypto.randomUUID()
           setStarted(null)
-          rec.reset()
+          resetRecording()
         }}
       />
     )
@@ -206,10 +254,40 @@ function CloneForm({
 
       <section className={styles.section} aria-labelledby="h-clone-read">
         <h3 id="h-clone-read" className={styles.heading}>Read the text below for at least {clone.min_seconds} seconds</h3>
-        <p className={styles.script}>{text}</p>
+        <p className={styles.script} aria-label="Recording script">
+          {speech.supported && speech.words.length > 0
+            ? speech.words.map((word, index) => (
+                <span key={`${index}-${word}`}>
+                  <span
+                    className={
+                      index < speech.matchedCount
+                        ? styles.wordSpoken
+                        : index === speech.matchedCount && rec.state === 'recording'
+                          ? styles.wordCurrent
+                          : undefined
+                    }
+                  >
+                    {word}
+                  </span>
+                  {index < speech.words.length - 1 ? ' ' : ''}
+                </span>
+              ))
+            : text}
+        </p>
+        {speech.supported ? (
+          <p className={styles.note} role="status">
+            {speech.isComplete
+              ? 'All script words spoken.'
+              : `Spoken: ${speech.matchedCount} of ${speech.totalWords} words`}
+          </p>
+        ) : (
+          <p className={styles.note}>
+            Live word highlighting is unavailable in this browser. Read the entire script aloud before stopping.
+          </p>
+        )}
         {rec.state === 'error' && rec.error && <Banner tone="warning" title="We could not record">{rec.error}</Banner>}
         {(rec.state === 'idle' || rec.state === 'error') && (
-          <Button variant="secondary" onClick={() => void rec.start()}>
+          <Button variant="secondary" onClick={() => void startRecording()}>
             {rec.state === 'error' ? 'Try again' : 'Start recording'}
           </Button>
         )}
@@ -219,18 +297,29 @@ function CloneForm({
             <p className={styles.timer} role="timer" aria-label="Recording time">
               {clock(rec.seconds)} / {clock(clone.max_seconds)}
             </p>
-            <Button variant="danger" onClick={rec.stop}>Stop recording</Button>
+            <Button variant="danger" onClick={stopRecording}>Stop recording</Button>
           </div>
         )}
         {rec.state === 'recorded' && (
           <div className={styles.stack}>
             <p className={styles.note}>Your recording, {rec.seconds} seconds.</p>
-            {playbackUrl && <audio className={styles.audio} controls src={playbackUrl} aria-label="Your recording" />}
-            <Button variant="secondary" onClick={rec.reset}>Record again</Button>
+            {playbackUrl && (
+              <AudioPlayer
+                src={playbackUrl}
+                label="Your recording"
+                fallbackDuration={rec.seconds}
+              />
+            )}
+            <Button variant="secondary" onClick={resetRecording}>Record again</Button>
           </div>
         )}
         {tooShort && <p className={styles.error} role="alert">{tooShortMessage}</p>}
-        {messages.sample && !tooShort && <p className={styles.error} role="alert">{messages.sample}</p>}
+        {incompleteScript && !tooShort && (
+          <p className={styles.error} role="alert">{incompleteMessage}</p>
+        )}
+        {messages.sample && !tooShort && !incompleteScript && (
+          <p className={styles.error} role="alert">{messages.sample}</p>
+        )}
       </section>
 
       <Checkbox
@@ -253,7 +342,12 @@ function CloneForm({
         ))}
 
       <DialogActions>
-        <Button type="submit" busy={create.isPending} busyLabel="Starting…">
+        <Button
+          type="submit"
+          disabled={submitting || create.isPending}
+          busy={submitting || create.isPending}
+          busyLabel="Creating voice…"
+        >
           {`Make this voice for ${price} credits`}
         </Button>
         <Button variant="quiet" onClick={onClose}>Cancel</Button>

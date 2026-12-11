@@ -9,6 +9,8 @@ import tempfile
 import uuid
 import wave
 import zlib
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -43,6 +45,22 @@ class CloneOutcomeUnknown(Exception):
     """The clone was queued at fal but we could not learn how it ended (timeout). Not a
     ProviderError: the caller keeps the charge and flags the voice (money rule 5)."""
 
+    def __init__(self, message: str = "", *, request_id: str | None = None):
+        super().__init__(message)
+        self.request_id = request_id
+
+
+_clone_accepted_callback: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "_clone_accepted_callback", default=None
+)
+
+
+def notify_clone_accepted(request_id: str) -> None:
+    """Invoke the active clone-accepted hook (if any) so the caller can persist request_id."""
+    cb = _clone_accepted_callback.get()
+    if cb is not None:
+        cb(request_id)
+
 
 class CloneLockInFailed(Exception):
     """The clone was made (and paid for) but the lock-in speech call failed. Not a ProviderError:
@@ -71,6 +89,13 @@ class VideoPoll:
     data: bytes | None = None  # the video itself (mock): written to our disk
     error: str | None = None
     url: str | None = None  # the provider's link to the video (fal, D-065): never downloaded
+
+
+@dataclass
+class ClonePoll:
+    state: str  # "pending" | "done" | "failed" | "unknown"
+    provider_voice_id: str | None = None
+    error: str | None = None
 
 
 async def audio_duration_seconds(data: bytes) -> float:
@@ -168,6 +193,8 @@ class Provider(Protocol):
         ...
 
     async def poll_video(self, request_id: str) -> VideoPoll: ...
+
+    async def poll_clone(self, request_id: str) -> ClonePoll: ...
 
     def reframe_portrait(self, image: Image.Image, target_ratio: float) -> Image.Image:
         """D-084: return a portrait version of `image` (width/height = `target_ratio`) with the
@@ -327,6 +354,7 @@ class FalProvider:
         # an unknown outcome (money rule 5): it is raised as a non-ProviderError so the caller
         # keeps the charge and flags the voice for staff. It is never retried.
         request_id = handle.request_id
+        notify_clone_accepted(request_id)
         try:
             result = await asyncio.wait_for(
                 self._wait_for_clone(model, request_id),
@@ -336,7 +364,8 @@ class FalProvider:
             await self._cancel_quietly(model, request_id)
             raise CloneOutcomeUnknown(
                 f"Voice cloning {request_id} did not finish within "
-                f"{self._settings.voice_timeout_seconds:.0f} seconds."
+                f"{self._settings.voice_timeout_seconds:.0f} seconds.",
+                request_id=request_id,
             ) from exc
         voice_id = result.get("custom_voice_id") if isinstance(result, dict) else None
         if not voice_id:
@@ -436,6 +465,27 @@ class FalProvider:
             return VideoPoll("failed", error="Provider returned no video.")
         return VideoPoll("done", url=url)
 
+    async def poll_clone(self, request_id: str) -> ClonePoll:
+        """Query an existing queued clone once without ever submitting a new clone."""
+        from fal_client.client import Completed, FalClientHTTPError
+
+        model = self._settings.clone_model
+        status = await self._fal.status_async(model, request_id)
+        if not isinstance(status, Completed):
+            return ClonePoll("pending")
+        if status.error:
+            return ClonePoll("failed", error=f"Voice cloning failed: {status.error}")
+        try:
+            result = await self._fal.result_async(model, request_id)
+        except FalClientHTTPError as exc:
+            if 400 <= exc.status_code < 500 and exc.status_code not in UNKNOWN_OUTCOME_4XX:
+                return ClonePoll("failed", error=self._explain("Voice cloning", exc))
+            return ClonePoll("unknown", error=str(exc))
+        voice_id = result.get("custom_voice_id") if isinstance(result, dict) else None
+        if not voice_id:
+            return ClonePoll("unknown", error="The clone response had no custom_voice_id.")
+        return ClonePoll("done", provider_voice_id=voice_id)
+
 
 class MockProvider:
     """Free stand-in: a tone for speech, and a still-image video made with ffmpeg."""
@@ -447,8 +497,12 @@ class MockProvider:
     def __init__(self, settings: Settings):
         self._settings = settings
         self._videos: dict[str, dict] = {}
+        self._clones: dict[str, dict] = {}
         self.submit_count = 0
         self.clone_count = 0
+        # Deterministic scenario selector for the next clone_voice() call:
+        # "done" | "delayed" | "lock_in_fails" | "confirmed_failure" | "unknown".
+        self.next_clone_outcome: str = "done"
         # The `custom_voice_id` of every speech call, in order (None for other voices).
         self.custom_voice_calls: list[str | None] = []
 
@@ -462,8 +516,50 @@ class MockProvider:
                 "The voice sample is silent. Please record again, speaking clearly."
             )
         voice_id = f"mock-clone-{zlib.crc32(data):08x}"
+        request_id = f"mock-clone-req-{zlib.crc32(data):08x}-{self.clone_count}"
+        notify_clone_accepted(request_id)
+        outcome = self.next_clone_outcome
+        self.next_clone_outcome = "done"
+        if outcome == "delayed":
+            self._clones[request_id] = {
+                "outcome": "done",
+                "provider_voice_id": voice_id,
+                "polls": 0,
+            }
+            raise CloneOutcomeUnknown("Mock clone delayed.", request_id=request_id)
+        if outcome == "confirmed_failure":
+            self._clones[request_id] = {
+                "outcome": "failed",
+                "error": "Mock clone failed.",
+                "polls": 0,
+            }
+            raise CloneOutcomeUnknown("Mock clone failed after queue.", request_id=request_id)
+        if outcome == "unknown":
+            self._clones[request_id] = {"outcome": "unknown", "polls": 0}
+            raise CloneOutcomeUnknown("Mock clone outcome unknown.", request_id=request_id)
+        if outcome == "lock_in_fails":
+            self._clones[request_id] = {
+                "outcome": "done",
+                "provider_voice_id": voice_id,
+                "polls": 0,
+            }
+            raise CloneLockInFailed(voice_id)
+        self._clones[request_id] = {"outcome": "done", "provider_voice_id": voice_id, "polls": 0}
         preview = await self.synthesize_speech(lock_in_text, language, custom_voice_id=voice_id)
         return ClonedVoice(provider_voice_id=voice_id, preview=preview)
+
+    async def poll_clone(self, request_id: str) -> ClonePoll:
+        entry = self._clones.get(request_id)
+        if entry is None:
+            return ClonePoll("unknown", error="Unknown mock clone request.")
+        entry["polls"] += 1
+        if entry["outcome"] == "done":
+            if entry["polls"] < self.polls_before_done:
+                return ClonePoll("pending")
+            return ClonePoll("done", provider_voice_id=entry["provider_voice_id"])
+        if entry["outcome"] == "failed":
+            return ClonePoll("failed", error=entry.get("error"))
+        return ClonePoll("unknown")
 
     async def synthesize_speech(
         self,

@@ -6,7 +6,7 @@ import logging
 from datetime import timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from ..auth.deps import CurrentUser, current_user
@@ -26,6 +26,7 @@ _ERR: dict[str, Any] = {"model": ErrorOut}
 _OWNED: dict[int | str, dict[str, Any]] = {401: _ERR, 404: _ERR, 422: _ERR}
 
 MAX_NAME = 40
+MAX_IDEMPOTENCY_KEY = 64
 _SAMPLE_CODES = {"recording_too_short": "sample_too_short", "recording_too_long": "sample_too_long"}
 
 
@@ -87,9 +88,19 @@ async def create_my_voice(
     sample: UploadFile | None = None,
     voice_consent: Annotated[bool | None, Form()] = None,
     voice_consent_version: Annotated[str | None, Form()] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> MyVoiceOut:
     settings = _settings(request)
     service = _service(request)
+    clean_key: str | None = None
+    if idempotency_key is not None:
+        clean_key = idempotency_key.strip()
+        if not 1 <= len(clean_key) <= MAX_IDEMPOTENCY_KEY:
+            raise _invalid(
+                "validation_error",
+                "idempotency_key",
+                f"Idempotency-Key must be 1 to {MAX_IDEMPOTENCY_KEY} characters.",
+            )
     # D-073: own voice only, with the clone consent (its own wording and version). The form
     # fields keep the interface sheet's names.
     if voice_consent is not True:
@@ -104,13 +115,19 @@ async def create_my_voice(
             "voice_consent",
             "The voice consent wording has changed. Reload the page and try again.",
         )
-    # Same rule as making a video: a confirmed email (403 email_not_verified).
-    require_confirmed_email(user)
+    # Same rule as making a video: a confirmed email (403 email_not_verified),
+    # unless the local development + mock-provider testing exception is explicitly enabled.
+    if not settings.allows_unverified_voice_cloning:
+        require_confirmed_email(user)
     clean_name = (name or "").strip()
     if not 1 <= len(clean_name) <= MAX_NAME:
         raise _invalid(
             "validation_error", "name", f"Give the voice a name of 1 to {MAX_NAME} characters."
         )
+    if clean_key is not None:
+        existing = service.get_by_idempotency_key(user.id, clean_key)
+        if existing is not None:
+            return _out(existing)
     service.check_cap(user.id)  # early answer; checked again under the wallet lock
     if sample is None:
         raise _invalid("validation_error", "sample", "Record a sample of your voice.")
@@ -142,7 +159,9 @@ async def create_my_voice(
             "Making a voice is not available right now. Please try again later.",
             "recording_unavailable",
         ) from None
-    voice = service.create(user.id, clean_name, recording, settings.clone_consent_version)
+    voice = service.create(
+        user.id, clean_name, recording, settings.clone_consent_version, idempotency_key=clean_key
+    )
     return _out(voice)
 
 

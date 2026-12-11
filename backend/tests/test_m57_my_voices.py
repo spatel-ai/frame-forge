@@ -124,12 +124,14 @@ def owner(client, sign_up, grant):
     return client
 
 
-def post(client, sample: bytes | None, name: str | None = "My voice", **form):
+def post(
+    client, sample: bytes | None, name: str | None = "My voice", headers: dict | None = None, **form
+):
     data = {**CONSENT, **form}
     if name is not None:
         data["name"] = name
     files = {"sample": ("voice.webm", sample, "audio/webm")} if sample is not None else None
-    return client.post("/api/v1/my-voices", data=data, files=files)
+    return client.post("/api/v1/my-voices", data=data, files=files, headers=headers)
 
 
 def sql(client, query: str, **params):
@@ -231,6 +233,74 @@ def test_unconfirmed_email_is_403_and_charges_nothing(client, sign_up, grant, sa
     assert r.json()["code"] == "email_not_verified"
     assert nothing_written(client) == (0, 0)
     assert balance(client, user) == CREDITS
+
+
+def test_unconfirmed_email_allowed_only_in_local_dev_mock_with_flag(
+    settings, sign_up, grant, samples
+):
+    """Local testing exception allows unverified POST /my-voices only when
+    allow_unverified_voice_cloning_local=True, environment=development, and provider=mock.
+    Consent, credits, cap, and other email-verified endpoints (POST /jobs) remain enforced."""
+    local_settings = replace(
+        settings,
+        environment="development",
+        provider="mock",
+        allow_unverified_voice_cloning_local=True,
+    )
+    with start(local_settings) as c:
+        user = sign_up(c, confirmed=False)
+        grant(c, user, CREDITS)
+        # Consent still required.
+        bad = post(c, samples["good"], voice_consent="false")
+        assert bad.status_code == 422 and bad.json()["code"] == "voice_consent_required"
+        # Valid clone succeeds and charges 150 credits.
+        r = post(c, samples["good"], name="Local test voice")
+        assert r.status_code == 202, r.text
+        wait_status(c, r.json()["id"])
+        assert balance(c, user) == CREDITS - 150
+        # Other email-verification-protected endpoints (e.g. POST /jobs) remain protected.
+        job_resp = c.post(
+            "/api/v1/jobs",
+            data={"script": "Hello world.", "language": "English", "consent": "true"},
+        )
+        assert job_resp.status_code == 403 and job_resp.json()["code"] == "email_not_verified"
+
+
+@pytest.mark.parametrize(
+    "env, provider",
+    [
+        ("production", "mock"),
+        ("development", "fal"),
+    ],
+)
+def test_unconfirmed_email_rejected_when_not_dev_and_mock_even_with_flag(
+    settings, sign_up, grant, samples, env, provider
+):
+    """Even if allow_unverified_voice_cloning_local=True, production or non-mock rejects 403."""
+    extra: dict[str, object] = {}
+    if env == "production":
+        extra.update(
+            payments="razorpay",
+            razorpay_key_id="rzp_live_test",
+            razorpay_key_secret="secret",
+            smtp_username="t@example.com",
+            smtp_password="pw",
+            s3_bucket="test-bucket",
+        )
+    s = replace(
+        settings,
+        environment=env,
+        provider=provider,
+        cloning_enabled=True,
+        allow_unverified_voice_cloning_local=True,
+        **extra,  # type: ignore[arg-type]
+    )
+    assert s.allows_unverified_voice_cloning is False
+    with start(s) as c:
+        user = sign_up(c, confirmed=False)
+        grant(c, user, CREDITS)
+        r = post(c, samples["good"])
+        assert r.status_code == 403 and r.json()["code"] == "email_not_verified"
 
 
 @pytest.mark.parametrize(
@@ -601,3 +671,217 @@ def test_cloning_disabled_routes_answer_404(settings, sign_up):
             ("DELETE", "/api/v1/my-voices/abc"),
         ):
             assert c.request(method, path).status_code == 404, (method, path)
+
+
+def test_real_provider_with_cloning_disabled_blocks_routes(
+    monkeypatch, tmp_path, database_url, sign_up
+):
+    """US-042 AC5: with AVATAR_PROVIDER=fal and AVATAR_CLONING_ENABLED unset, cloning is off and
+    all /my-voices routes reject requests with 404."""
+    monkeypatch.setenv("AVATAR_PROVIDER", "fal")
+    monkeypatch.setenv("FAL_KEY", "test-fal-key-not-used")
+    monkeypatch.delenv("AVATAR_CLONING_ENABLED", raising=False)
+    real_settings = replace(Settings(), data_dir=tmp_path, database_url=database_url)
+    assert real_settings.provider == "fal"
+    assert real_settings.cloning_enabled is False
+    with start(real_settings) as c:
+        sign_up(c)
+        assert c.get("/api/v1/config").json()["voice_options"]["clone"] is None
+        assert c.get("/api/v1/my-voices").status_code == 404
+        assert c.post("/api/v1/my-voices").status_code == 404
+
+
+def test_consent_acceptance_is_persisted(owner, settings, samples):
+    """US-042 AC6: accepted clone consent records consent_version and consent_at on the voice."""
+    r = post(owner, samples["good"], name="Consent voice")
+    assert r.status_code == 202, r.text
+    voice_id = r.json()["id"]
+    wait_status(owner, voice_id)
+    with owner.app.state.service.store.engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT consent_version, consent_at FROM cloned_voices WHERE id = :i"),
+            {"i": voice_id},
+        ).one()
+    assert row.consent_version == settings.clone_consent_version
+    assert row.consent_at is not None
+
+
+def test_needs_review_voice_marked_ready_appears_in_list(owner, settings):
+    """US-042 AC2 Case B: a provider-trained voice in needs_review keeps the 150-credit charge
+    and appears in My Voices as ready once reconciled."""
+    engine = owner.app.state.service.store.engine
+    voice_id = seed_voice(owner, owner.user_id, "needs_review")
+    with engine.begin() as conn:
+        ledger.clone_charge(conn, owner.user_id, voice_id, 150)
+    assert (
+        staff.main(["mark-ready", voice_id, "--voice-id", "fal-reconciled-1"], settings=settings)
+        == 0
+    )
+    listed = owner.get("/api/v1/my-voices").json()
+    assert [(v["id"], v["status"]) for v in listed["voices"]] == [(voice_id, "ready")]
+    assert balance(owner, owner.user_id) == CREDITS - 150
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 0
+
+
+# ---- HTTP Idempotency-Key (US-042 Part A) ----------------------------------------------------
+
+
+def test_idempotency_key_submitted_twice_charges_once(owner, samples):
+    """US-042 AC1: same Idempotency-Key twice creates one clone and one 150-credit debit."""
+    headers = {"Idempotency-Key": "req-key-1"}
+    r1 = post(owner, samples["good"], name="Once", headers=headers)
+    assert r1.status_code == 202, r1.text
+    r2 = post(owner, samples["good"], name="Once", headers=headers)
+    assert r2.status_code == 202, r2.text
+    assert r2.json()["id"] == r1.json()["id"]
+    wait_status(owner, r1.json()["id"])
+    assert scalar(owner, "SELECT count(*) FROM cloned_voices") == 1
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_charge'") == 1
+    assert balance(owner, owner.user_id) == CREDITS - 150
+    assert owner.app.state.my_voices.provider.clone_count == 1
+
+
+def test_concurrent_requests_same_idempotency_key_create_one_clone(owner, samples):
+    """US-042 AC1: concurrent service.create() calls with the same key produce one clone."""
+    from app.media.recording import PreparedRecording
+
+    service = owner.app.state.my_voices
+    recording = PreparedRecording(data=samples["good"], extension="wav", duration_seconds=12.0)
+    ids: list[str] = []
+    barrier = threading.Barrier(2)
+
+    async def create():
+        return service.create(
+            owner.user_id, "RaceKey", recording, VERSION, idempotency_key="same-race-key"
+        )
+
+    def run():
+        barrier.wait()
+        ids.append(asyncio.run(create())["id"])
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(ids)) == 1
+    assert scalar(owner, "SELECT count(*) FROM cloned_voices") == 1
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_charge'") == 1
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+
+def test_different_keys_and_no_key_create_separate_clones(owner, samples):
+    """US-042 AC1: distinct Idempotency-Keys and omitted keys create separate clones."""
+    r1 = post(owner, samples["good"], name="K1", headers={"Idempotency-Key": "k1"})
+    r2 = post(owner, samples["good"], name="K2", headers={"Idempotency-Key": "k2"})
+    r3 = post(owner, samples["good"], name="NoKey1")
+    r4 = post(owner, samples["good"], name="NoKey2")
+    assert all(r.status_code == 202 for r in (r1, r2, r3, r4))
+    assert len({r.json()["id"] for r in (r1, r2, r3, r4)}) == 4
+    assert balance(owner, owner.user_id) == CREDITS - 600
+
+
+def test_invalid_idempotency_key_is_422(owner, samples):
+    for bad in ("", "   ", "x" * 65):
+        r = post(owner, samples["good"], name="BadKey", headers={"Idempotency-Key": bad})
+        assert r.status_code == 422 and r.json()["code"] == "validation_error"
+
+
+def test_failed_attempt_can_be_retried_with_same_idempotency_key(owner, samples):
+    """US-042 AC1: after a refunded failure, the same Idempotency-Key can be retried safely."""
+    headers = {"Idempotency-Key": "retry-after-fail"}
+    r1 = post(owner, samples["silent"], name="FailFirst", headers=headers)
+    assert r1.status_code == 202
+    v1 = wait_status(owner, r1.json()["id"])
+    assert v1["status"] == "failed"
+    assert balance(owner, owner.user_id) == CREDITS
+
+    r2 = post(owner, samples["good"], name="RetryGood", headers=headers)
+    assert r2.status_code == 202 and r2.json()["id"] != v1["id"]
+    v2 = wait_status(owner, r2.json()["id"])
+    assert v2["status"] == "ready"
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+
+# ---- needs_review automatic reconciliation (US-042 Part B) ------------------------------------
+
+
+def test_delayed_clone_persists_request_id_and_reconciles_to_ready(owner, samples):
+    """US-042 AC2 Case B: delayed clone goes to needs_review with provider_request_id kept,
+    then reconcile_once() transitions it to ready without re-calling clone_voice or refunding."""
+    provider = owner.app.state.my_voices.provider
+    provider.next_clone_outcome = "delayed"
+    r = post(owner, samples["good"], name="Delayed")
+    assert r.status_code == 202
+    voice_id = r.json()["id"]
+    v = wait_status(owner, voice_id)
+    assert v["status"] == "needs_review"
+    req_id = scalar(
+        owner, "SELECT provider_request_id FROM cloned_voices WHERE id = :i", i=voice_id
+    )
+    assert req_id and req_id.startswith("mock-clone-req-")
+    assert provider.clone_count == 1
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+    # First reconcile poll returns pending; second returns done -> ready with preview.
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "needs_review"
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 1
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "ready"
+    assert owner.get(f"/api/v1/my-voices/{voice_id}/preview").status_code == 200
+    assert provider.clone_count == 1  # never re-submitted
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 0
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+
+def test_lock_in_failure_reconciles_preview_without_recloning(owner, samples):
+    """US-042 AC2 Case B: lock_in_fails keeps provider_voice_id in needs_review; reconcile_once()
+    recovers the preview and marks ready without calling clone_voice again."""
+    provider = owner.app.state.my_voices.provider
+    provider.next_clone_outcome = "lock_in_fails"
+    r = post(owner, samples["good"], name="LockInFail")
+    assert r.status_code == 202
+    voice_id = r.json()["id"]
+    assert wait_status(owner, voice_id)["status"] == "needs_review"
+    assert provider.clone_count == 1
+
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 1
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "ready"
+    assert owner.get(f"/api/v1/my-voices/{voice_id}/preview").status_code == 200
+    assert provider.clone_count == 1
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+
+def test_confirmed_failure_reconciles_to_failed_and_refunds_once(owner, samples):
+    """US-042 AC2: confirmed provider failure during reconciliation refunds 150 exactly once."""
+    provider = owner.app.state.my_voices.provider
+    provider.next_clone_outcome = "confirmed_failure"
+    r = post(owner, samples["good"], name="ConfirmFail")
+    assert r.status_code == 202
+    voice_id = r.json()["id"]
+    assert wait_status(owner, voice_id)["status"] == "needs_review"
+    assert balance(owner, owner.user_id) == CREDITS - 150
+
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 1
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "failed"
+    assert balance(owner, owner.user_id) == CREDITS
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 1
+    # Subsequent reconciliation cycles do nothing and never duplicate refunds.
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 1
+
+
+def test_unknown_provider_status_keeps_needs_review_and_charge(owner, samples):
+    """US-042 AC2: unknown provider status during reconciliation keeps needs_review and charge."""
+    provider = owner.app.state.my_voices.provider
+    provider.next_clone_outcome = "unknown"
+    r = post(owner, samples["good"], name="Unknown")
+    assert r.status_code == 202
+    voice_id = r.json()["id"]
+    assert wait_status(owner, voice_id)["status"] == "needs_review"
+
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "needs_review"
+    assert balance(owner, owner.user_id) == CREDITS - 150
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 0

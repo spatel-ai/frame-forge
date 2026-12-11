@@ -6,7 +6,7 @@ ledger reference and for jobs that used the voice."""
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Double, ForeignKey, Index, Text
+from sqlalchemy import CheckConstraint, DateTime, Double, ForeignKey, Index, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..auth import models as _auth_models  # noqa: F401  (registers `users` for the foreign key)
@@ -29,6 +29,13 @@ class ClonedVoice(Base):
         CheckConstraint("char_length(name) BETWEEN 1 AND 40", name="ck_cloned_voices_name_length"),
         Index("ix_cloned_voices_user_id", "user_id"),
         Index("ix_cloned_voices_status", "status"),
+        Index(
+            "ix_cloned_voices_user_idempotency_key",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -37,6 +44,10 @@ class ClonedVoice(Base):
     status: Mapped[str] = mapped_column(Text)
     # The provider's id for the clone; set once it is ready (or by staff, `mark-ready`).
     provider_voice_id: Mapped[str | None] = mapped_column(Text)
+    # Provider request/job reference persisted as soon as the clone is accepted.
+    provider_request_id: Mapped[str | None] = mapped_column(Text)
+    # Optional client Idempotency-Key (scoped per user while not failed).
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
     # Comma list, from `clone_languages` when the voice was made.
     languages: Mapped[str] = mapped_column(Text)
     sample_seconds: Mapped[float] = mapped_column(Double)

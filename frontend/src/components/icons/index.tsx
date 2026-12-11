@@ -34,6 +34,7 @@ export const WalletIcon = createIcon('WalletIcon', <><rect x="3" y="6" width="18
 export const UserIcon = createIcon('UserIcon', <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>)
 export const UploadIcon = createIcon('UploadIcon', <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />)
 export const PlayIcon = createIcon('PlayIcon', <path d="M8 5l12 7-12 7z" />)
+export const PauseIcon = createIcon('PauseIcon', <><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></>)
 export const CheckIcon = createIcon('CheckIcon', <path d="M5 12.5l4.5 4.5L19 7.5" />)
 export const AlertIcon = createIcon('AlertIcon', <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5h.01" /></>)
 export const InfoIcon = createIcon('InfoIcon', <><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></>)
@@ -54,7 +55,7 @@ export const RefreshIcon = createIcon('RefreshIcon', <path d="M20 12a8 8 0 1 1-2
 
 export const icons = {
   HomeIcon, PlusCircleIcon, VideoIcon, ScriptIcon, WalletIcon, UserIcon, UploadIcon, PlayIcon,
-  CheckIcon, AlertIcon, InfoIcon, CloseIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon,
+  PauseIcon, CheckIcon, AlertIcon, InfoIcon, CloseIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon,
   TrashIcon, MailIcon, KeyIcon, ClockIcon, CoinIcon, LogoutIcon, EyeIcon, EyeOffIcon, MenuIcon,
   RefreshIcon,
 }
