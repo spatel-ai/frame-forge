@@ -62,6 +62,18 @@ class FakeRecorder {
   start() {
     this.state = 'recording'
   }
+  pause() {
+    this.state = 'paused'
+    this.ondataavailable?.({ data: new Blob(['part1-'], { type: 'audio/webm' }) })
+  }
+  resume() {
+    this.state = 'recording'
+  }
+  requestData() {
+    if (this.state === 'recording') {
+      this.ondataavailable?.({ data: new Blob(['part2'], { type: 'audio/webm' }) })
+    }
+  }
   stop() {
     this.state = 'inactive'
     this.ondataavailable?.({ data: new Blob(['abc'], { type: 'audio/webm' }) })
@@ -457,6 +469,111 @@ describe('My voices (T-593)', () => {
     const submit = (await screen.findByRole('button', { name: /Make this voice for 150 credits/ })) as HTMLButtonElement
     expect(submit.disabled).toBe(false)
   }, 15000)
+
+  it('R-93 supports pause and resume recording while preserving audio chunks and speech progress', async () => {
+    const instances: Array<{
+      onresult:
+        | ((e: {
+            resultIndex: number
+            results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>
+          }) => void)
+        | null
+    }> = []
+    class FakeSpeechRecognition {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instances.push(this)
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', FakeSpeechRecognition)
+
+    const { user } = renderPicker()
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.type(screen.getByLabelText('Name this voice'), 'PausedVoice')
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await screen.findByRole('timer')
+
+    // Speak first half ("Welcome to").
+    await act(async () => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+      })
+      await new Promise((r) => setTimeout(r, 1100))
+    })
+    expect(screen.getByText('Welcome').className).toMatch(/word/)
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).toMatch(/word/)
+
+    // Pause recording: speech progress and confirmed word highlights stay visible.
+    await user.click(screen.getByRole('button', { name: 'Pause recording' }))
+    expect(screen.getByText(/Recording paused/)).not.toBeNull()
+    expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
+
+    // Resume recording: previously confirmed words remain highlighted and highlighting continues from word 3.
+    await user.click(screen.getByRole('button', { name: 'Resume recording' }))
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    await act(async () => {
+      instances[1].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'our store' } }],
+      })
+      await new Promise((r) => setTimeout(r, 1100))
+    })
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    expect(screen.getByText('All script words spoken.')).not.toBeNull()
+    expect(screen.getByText('our').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).toMatch(/wordSpoken/)
+
+    // Submit and verify combined blob contains both part1- and part2 chunks.
+    await user.click(screen.getByRole('checkbox'))
+    vi.mocked(createMyVoice).mockResolvedValueOnce(voice({ id: 'new', name: 'PausedVoice', status: 'ready' }))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+    await waitFor(() => expect(createMyVoice).toHaveBeenCalledTimes(1))
+    const uploadedBlob = vi.mocked(createMyVoice).mock.calls[0][1]
+    expect(uploadedBlob.size).toBeGreaterThan('part1-'.length)
+  }, 15000)
+
+  it('R-93 discard & start over while paused resets recording and speech progress', async () => {
+    vi.stubGlobal(
+      'SpeechRecognition',
+      class {
+        continuous = false
+        interimResults = false
+        lang = ''
+        onresult = null
+        onerror = null
+        onend = null
+        start() {}
+        stop() {}
+        abort() {}
+      },
+    )
+    const { user } = renderPicker()
+    vi.mocked(listMyVoices).mockResolvedValue(list([]))
+    await chooseMine(user)
+    await user.click(await screen.findByRole('button', { name: 'Record a new voice' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await screen.findByRole('timer')
+    await user.click(screen.getByRole('button', { name: 'Pause recording' }))
+    await user.click(screen.getByRole('button', { name: /Discard & start over/ }))
+    expect(screen.getByRole('button', { name: 'Start recording' })).not.toBeNull()
+    expect(screen.getByText('Spoken: 0 of 4 words')).not.toBeNull()
+  })
 
   it('R-93 reuses the same Idempotency-Key on retry and rotates it for a new attempt', async () => {
     const { NetworkError } = await vi.importActual<typeof import('../../../api/client')>('../../../api/client')

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type RecorderState = 'idle' | 'requesting' | 'recording' | 'recorded' | 'error'
+export type RecorderState = 'idle' | 'requesting' | 'recording' | 'paused' | 'recorded' | 'error'
 
 const MIME_TYPES = ['audio/webm', 'audio/mp4']
 
@@ -31,17 +31,22 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
   const recorder = useRef<MediaRecorder | null>(null)
   const stream = useRef<MediaStream | null>(null)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const elapsedRef = useRef(0)
   // Set before any await so a second press cannot open a second recording.
   const starting = useRef(false)
   // Bumped by discard/reset/unmount: a getUserMedia that resolves after that must not start recording.
   const generation = useRef(0)
 
-  const release = useCallback(() => {
+  const clearTimer = useCallback(() => {
     if (timer.current) clearInterval(timer.current)
     timer.current = null
+  }, [])
+
+  const release = useCallback(() => {
+    clearTimer()
     stream.current?.getTracks().forEach((t) => t.stop())
     stream.current = null
-  }, [])
+  }, [clearTimer])
 
   // Detaches and stops the recorder without producing a result.
   const discard = useCallback(() => {
@@ -57,8 +62,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
   }, [release])
 
   const stop = useCallback(() => {
-    if (timer.current) clearInterval(timer.current)
-    timer.current = null
+    clearTimer()
     const rec = recorder.current
     if (rec && rec.state !== 'inactive') {
       if (rec.state === 'recording' && typeof rec.requestData === 'function') {
@@ -70,11 +74,62 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
       }
       rec.stop()
     }
-  }, [])
+  }, [clearTimer])
+
+  const startTimer = useCallback(() => {
+    clearTimer()
+    timer.current = setInterval(() => {
+      elapsedRef.current += 1
+      setSeconds(elapsedRef.current)
+      if (elapsedRef.current >= maxSeconds) stop()
+    }, 1000)
+  }, [clearTimer, maxSeconds, stop])
+
+  const pause = useCallback(() => {
+    const rec = recorder.current
+    if (!rec || rec.state !== 'recording') return
+    if (typeof rec.pause !== 'function') {
+      setError('Pausing a recording is not supported in this browser.')
+      return
+    }
+    clearTimer()
+    if (typeof rec.requestData === 'function') {
+      try {
+        rec.requestData()
+      } catch {
+        /* ignore if unsupported */
+      }
+    }
+    try {
+      rec.pause()
+      setState('paused')
+    } catch {
+      startTimer()
+      setError('Could not pause the recording in this browser.')
+    }
+  }, [clearTimer, startTimer])
+
+  const resume = useCallback(() => {
+    const rec = recorder.current
+    if (!rec || rec.state !== 'paused') return
+    if (typeof rec.resume !== 'function') {
+      setError('Resuming a recording is not supported in this browser.')
+      return
+    }
+    try {
+      rec.resume()
+      setError(null)
+      setState('recording')
+      startTimer()
+    } catch {
+      setError('Could not resume the recording in this browser.')
+    }
+  }, [startTimer])
 
   const reset = useCallback(() => {
     discard()
     starting.current = false
+    elapsedRef.current = 0
     setBlob(null)
     setSeconds(0)
     setError(null)
@@ -90,6 +145,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
     }
     starting.current = true
     const mine = generation.current
+    elapsedRef.current = 0
     setError(null)
     setBlob(null)
     setSeconds(0)
@@ -117,12 +173,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
       recorder.current = rec
       rec.start(250)
       setState('recording')
-      let elapsed = 0
-      timer.current = setInterval(() => {
-        elapsed += 1
-        setSeconds(elapsed)
-        if (elapsed >= maxSeconds) stop()
-      }, 1000)
+      startTimer()
     } catch (err) {
       if (mine !== generation.current) return
       release()
@@ -130,10 +181,10 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
       setError(describe(err))
       setState('error')
     }
-  }, [maxSeconds, release, stop])
+  }, [release, startTimer])
 
   // Leaving the screen mid-recording frees the microphone and drops the audio.
   useEffect(() => discard, [discard])
 
-  return { state, seconds, blob, start, stop, reset, error }
+  return { state, seconds, blob, start, pause, resume, stop, reset, error }
 }
