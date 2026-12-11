@@ -75,6 +75,18 @@
   max-width: calc(100vw - 2 * var(--space-4));
 }
 
+@media (min-width: 768px) {
+  .genderPopover {
+    top: 0;
+    left: calc(100% + var(--space-2));
+    max-width: none;
+  }
+
+  .genderTrigger[aria-expanded='true'] .genderChevron {
+    transform: rotate(-90deg);
+  }
+}
+
 .genderMenu {
   display: flex;
   flex-direction: column;
@@ -157,7 +169,7 @@
 .voiceSubmenu {
   display: flex;
   flex-direction: column;
-  width: min(560px, calc(100vw - 220px));
+  width: min(460px, calc(100vw - 500px));
   max-width: calc(100vw - 2 * var(--space-4));
   background: var(--color-surface);
   border: var(--line-width) solid var(--color-line);
@@ -206,7 +218,7 @@
 
   .genderMenu,
   .voiceSubmenu {
-    width: min(380px, calc(100vw - 2 * var(--space-4)));
+    width: min(350px, calc(100vw - 80px));
     min-width: 0;
   }
 }
