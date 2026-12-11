@@ -933,5 +933,27 @@
     "trade_off": "2 MB in the image; Latin only (Gurmukhi needs Noto Sans Gurmukhi plus complex-script shaping, R-101).",
     "validation": "Branding tests render text with it; `render_brand_clips` refuses with a clear error if the file is missing.",
     "date": "2026-11-20"
+  },
+  {
+    "id": "D-087",
+    "decision": "Paid fal.ai Gemini is the default speech route; Kokoro or Piper sit behind the voice adapter as fallback (US-048)",
+    "status": "Proposed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "Keep the paid `fal.ai` route (`fal-ai/gemini-3.1-flash-tts`) as the default speech route rather than Google AI Studio's free tier. Name **`Kokoro`** (already integrated via `AVATAR_VOICE=kokoro` in `FalProvider.synthesize_speech`) or **`Piper`** (self-hosted local TTS) as the fallback behind the `Provider` voice adapter (`docs/GEMINI-VOICE-ROUTE-DECISION.md`).",
+    "trade_off": "Every live speech request pays fal.ai (`$0.05` per `1,000` characters for Gemini; `$0.02` for Kokoro fallback on English/Hindi) instead of `$0.00` free-tier quota, and Kokoro lacks Punjabi/30-voice parity while Piper would require hosting voice models on the backend server.",
+    "validation": "`backend/app/voice_presets/bench_limits.py` (`20` sequential + `5` parallel harness with `--confirm-paid-run` Gate C guard) and `backend/tests/test_us048_voice_limits.py` (`MOCK-VERIFIED`: 20+5 mock run, simulated `429` tracking, Gate C refusal, and Kokoro fallback routing). Live `fal.ai` run awaits owner approval (`Gate C`).",
+    "date": "2026-12-11"
+  },
+  {
+    "id": "D-088",
+    "decision": "The reconciler makes at most two paid preview calls per voice",
+    "status": "Proposed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "For a `needs_review` voice that has a provider voice id but no preview, the reconciler makes the paid preview speech call at most `clone_preview_recovery_max_attempts` times (2). Each try is counted in `cloned_voices.preview_recovery_attempts` (migration 0019) with a compare-and-set before the call, so a crash mid-call also counts. After the last try the voice stays `needs_review` and staff finish it (`python -m app.my_voices.staff`). Polling a queued clone is not limited.",
+    "trade_off": "A voice whose two tries both fail waits for staff even if the provider recovers later; staff then use `mark-ready` (no preview clip) or `refund`. Worst case per voice: two speech calls of the short lock-in sentence (well under $0.01 at $0.10 per 1,000 characters).",
+    "validation": "`backend/tests/test_m57_my_voices.py`: `test_preview_recovery_stops_after_the_capped_number_of_paid_tries` and `test_preview_recovery_counts_a_successful_try`; `backend/tests/test_m57_migration.py::test_0019_up_and_down`. MOCK-VERIFIED; no live run.",
+    "date": "2026-12-11"
   }
 ]

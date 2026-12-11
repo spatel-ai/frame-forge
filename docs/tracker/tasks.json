@@ -1905,6 +1905,36 @@
     "evidence": "Preview frame-forge-hwa6a1f3h-imshubhampatels-projects.vercel.app built and Ready (vercel@50, from git archive of voice-integration ba188da); behind Vercel Authentication so page render not checked by engineering; production waits for the backend deploy"
   },
   {
+    "id": "T-598",
+    "milestone": "M5.7",
+    "area": "Backend",
+    "lane": "BE-Voices",
+    "owner": "Opus",
+    "need": "Safety",
+    "traces_to": "R-93, R-94",
+    "starts_after": "T-596",
+    "task": "Ready the real-provider path for the live test: at most two paid preview calls per voice in the reconciler (D-088, migration 0019); tests of the fal success path, `poll_clone` and record → clone → saved id → script on the real provider class with a fake fal client; the voice list refreshes while a voice is being checked; regenerated API types; dated fal facts in code and HLD §5.7",
+    "acceptance": "`./check.sh` and `npm run check` pass on mocks; no fal call made",
+    "status": "Done",
+    "verification": "MOCK-VERIFIED",
+    "evidence": "Branch fix/clone-live-readiness, 2026-12-11. Backend ./check.sh on the mock provider: ruff, format, mypy and all pytest pass (new: test_preview_recovery_stops_after_the_capped_number_of_paid_tries, test_preview_recovery_counts_a_successful_try, test_0019_up_and_down, test_fal_clone_success_returns_the_id_and_a_preview, test_fal_poll_clone_states, test_fal_provider_path_record_clone_save_id_then_speak_a_script). Frontend npm run check passes (myVoicesRefetchInterval tests). Fixed two failures that came with US-049 (access-matrix rows for /scripts/languages and /scripts/generate; invalid_input code). No fal.ai call made; the fal path is shown only with a fake client (R-94 stays Needs Verification until T-599)."
+  },
+  {
+    "id": "T-599",
+    "milestone": "M5.7",
+    "area": "Backend",
+    "lane": "Review",
+    "owner": "Owner",
+    "need": "Acceptance",
+    "traces_to": "R-94",
+    "starts_after": "T-598",
+    "task": "Live clone test: one clone, one English and one Hindi voice with it, no video approved ([checklist](verification/VOICE_CLONING_LIVE_TEST_CHECKLIST.md))",
+    "acceptance": "The owner ran it with `AVATAR_CLONING_ENABLED=true`; field names, cost and English and Hindi quality recorded; R-94 moved to Confirmed or the fix listed",
+    "status": "To do",
+    "verification": "",
+    "evidence": ""
+  },
+  {
     "id": "T-620",
     "milestone": "M5.8",
     "area": "Backend",

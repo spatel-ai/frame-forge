@@ -1385,3 +1385,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** Every live speech request pays fal.ai (`$0.05` per `1,000` characters for Gemini; `$0.02` for Kokoro fallback on English/Hindi) instead of `$0.00` free-tier quota, and Kokoro lacks Punjabi/30-voice parity while Piper would require hosting voice models on the backend server.
 
 **Validation:** `backend/app/voice_presets/bench_limits.py` (`20` sequential + `5` parallel harness with `--confirm-paid-run` Gate C guard) and `backend/tests/test_us048_voice_limits.py` (`MOCK-VERIFIED`: 20+5 mock run, simulated `429` tracking, Gate C refusal, and Kokoro fallback routing). Live `fal.ai` run awaits owner approval (`Gate C`).
+
+## D-088 — The reconciler makes at most two paid preview calls per voice
+
+**Status:** Proposed (engineering default under money rule 5, 2026-12-11; owner to confirm) · 2026-12-11 · Area: backend
+
+**Choice:** For a `needs_review` voice that has a provider voice id but no preview, the reconciler makes the paid preview speech call at most `clone_preview_recovery_max_attempts` times (2). Each try is counted in `cloned_voices.preview_recovery_attempts` (migration 0019) with a compare-and-set before the call, so a crash mid-call also counts. After the last try the voice stays `needs_review` and staff finish it (`python -m app.my_voices.staff`). Polling a queued clone is not limited.
+
+**Alternatives:** Keep retrying every 30 s with no limit (as US-042 shipped); make no automatic preview call at all and leave every such voice to staff.
+
+**Why:** With the real provider each try is a paid MiniMax call, and a call that keeps failing (for example a voice id the speech model refuses) would be paid for every 30 s for ever. Money rule 5 forbids repeating paid calls without a bound. Two tries still recover a voice after a one-off failure without staff.
+
+**Trade-off:** A voice whose two tries both fail waits for staff even if the provider recovers later; staff then use `mark-ready` (no preview clip) or `refund`. Worst case per voice: two speech calls of the short lock-in sentence (well under $0.01 at $0.10 per 1,000 characters).
+
+**Validation:** `backend/tests/test_m57_my_voices.py`: `test_preview_recovery_stops_after_the_capped_number_of_paid_tries` and `test_preview_recovery_counts_a_successful_try`; `backend/tests/test_m57_migration.py::test_0019_up_and_down`. MOCK-VERIFIED; no live run.

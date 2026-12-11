@@ -374,7 +374,9 @@ class MyVoiceService:
     # ---- needs_review reconciliation -------------------------------------------------------
 
     async def reconcile_once(self) -> int:
-        """Reconcile `needs_review` voices without ever re-submitting `clone_voice()`.
+        """Reconcile `needs_review` voices without ever re-submitting `clone_voice()`. Polling a
+        queued clone repeats every run; the paid preview speech call is made at most
+        `clone_preview_recovery_max_attempts` times per voice.
         Returns the number of voices transitioned to `ready` or `failed`."""
         with self.engine.connect() as conn:
             rows = conn.execute(
@@ -420,8 +422,33 @@ class MyVoiceService:
 
         return await self._recover_preview_and_mark_ready(voice_id, provider_voice_id)
 
+    def _claim_preview_attempt(self, voice_id: str) -> int | None:
+        """Count one paid preview try before it is made (compare-and-set on `needs_review` and the
+        cap). Returns the try's number, or None when the voice is no longer in `needs_review` or
+        its tries are used up; the voice then waits for staff (`python -m app.my_voices.staff`)."""
+        limit = self.settings.clone_preview_recovery_max_attempts
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                update(voices)
+                .where(
+                    voices.c.id == voice_id,
+                    voices.c.status == NEEDS_REVIEW,
+                    voices.c.deleted_at.is_(None),
+                    voices.c.preview_recovery_attempts < limit,
+                )
+                .values(
+                    preview_recovery_attempts=voices.c.preview_recovery_attempts + 1,
+                    updated_at=_now(),
+                )
+                .returning(voices.c.preview_recovery_attempts)
+            ).first()
+        return None if row is None else row.preview_recovery_attempts
+
     async def _recover_preview_and_mark_ready(self, voice_id: str, provider_voice_id: str) -> bool:
         language = self.settings.clone_languages[0]
+        attempt = self._claim_preview_attempt(voice_id)
+        if attempt is None:
+            return False
         try:
             preview = await self.provider.synthesize_speech(
                 self.settings.clone_lock_in_text[language],
@@ -433,7 +460,13 @@ class MyVoiceService:
             preview_file = f"preview.{preview.extension}"
             (folder / preview_file).write_bytes(preview.data)
         except Exception:
-            log.exception("recovering preview for voice %s failed", voice_id)
+            log.exception("recovering preview for voice %s failed (try %d)", voice_id, attempt)
+            if attempt >= self.settings.clone_preview_recovery_max_attempts:
+                log.warning(
+                    "voice %s: preview recovery stopped after %d tries; it waits for staff",
+                    voice_id,
+                    attempt,
+                )
             return False
         return finish(
             self.engine,

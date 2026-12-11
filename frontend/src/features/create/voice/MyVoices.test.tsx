@@ -13,6 +13,7 @@ import {
   type MyVoice,
   type MyVoices,
 } from '../../../api/client'
+import { myVoicesRefetchInterval } from './myVoices'
 import type { VoiceChoice, VoiceOptions } from './types'
 import { VoicePicker } from './VoicePicker'
 
@@ -630,5 +631,21 @@ describe('My voices requests (T-593)', () => {
     expect(body.get('voice_kind')).toBe('my_voice')
     expect(body.get('my_voice_id')).toBe('v1')
     expect(body.get('voice_recording')).toBeNull()
+  })
+})
+
+describe('myVoicesRefetchInterval', () => {
+  it('R-93 refreshes every 2 s while a voice is being made', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'ready' }), voice({ id: 'b', status: 'cloning' })])).toBe(2000)
+  })
+
+  it('R-93 keeps refreshing every 30 s while a voice is being checked, so a recovered voice shows Ready', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'needs_review' })])).toBe(30000)
+    expect(myVoicesRefetchInterval([voice({ status: 'cloning' }), voice({ id: 'b', status: 'needs_review' })])).toBe(2000)
+  })
+
+  it('R-93 stops refreshing when every voice is ready or failed', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'ready' }), voice({ id: 'b', status: 'failed' })])).toBe(false)
+    expect(myVoicesRefetchInterval(undefined)).toBe(false)
   })
 })

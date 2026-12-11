@@ -415,7 +415,12 @@ voice can be used only in a job whose language it was made for; otherwise 422
    removed.
 4. The dialog polls `GET /api/v1/my-voices/{id}` every 2 s until the status leaves `cloning`.
    A `ready` voice can be chosen in the picker for its language. `GET /api/v1/my-voices/{id}/preview`
-   serves the preview clip once the voice is `ready`.
+   serves the preview clip once the voice is `ready`. The My voices list refreshes every 2 s while
+   a voice is `cloning` and every 30 s while one is `needs_review`, so a voice the reconciler
+   recovers shows as Ready without a reload.
+5. A job with `voice_kind=my_voice` and `my_voice_id` sends the script to the speech model with
+   the voice's saved provider id (`provider_voice_id`) as `custom_voice_id`; the fal provider puts
+   it in `voice_setting.voice_id` of `fal-ai/minimax/speech-02-hd`.
 
 **Statuses.**
 
@@ -452,6 +457,19 @@ cancels the rest; recovery below handles them (T-596).
 `needs_review` with a message that making it was interrupted. Its charge is kept, and it is not
 cloned again. Recovery only changes the row: it does not remove a sample file left on disk.
 
+**Reconciliation (US-042, D-088).** Every 30 s the server looks at `needs_review` voices and never
+submits a clone again:
+
+- A voice with only a provider request id (`provider_request_id`, saved as soon as fal queued the
+  clone) is polled once per run. Finished with an error, or refused with a 4xx other than
+  408/409/429: `failed` and the 150 credits are returned, once. Done: the voice id is saved.
+  Anything else: it stays as it is.
+- A voice with a provider voice id but no preview gets one paid speech call to make the preview;
+  on success it becomes `ready`. That call is made at most `clone_preview_recovery_max_attempts`
+  times (2) per voice. Each try is counted in `preview_recovery_attempts` before the call, so a
+  crash mid-call also counts. After the last try the voice stays `needs_review` for staff.
+- A voice with neither id is left for staff.
+
 **Staff command.** `uv run python -m app.my_voices.staff` never calls the provider. Exit 0 means
 done, 1 means nothing changed, 2 means refused.
 
@@ -483,16 +501,26 @@ delete it was found. The owner accepted this on 2026-11-18: deleting a voice del
 and the customer is told so. A job that used a deleted voice keeps its record, and the voice's name
 is still shown on it.
 
+**Checked on fal.ai's model pages on 2026-12-11 (read only, not run).**
+
+- `fal-ai/minimax/voice-clone`: input `audio_url` (a sample of at least 10 s), optional
+  `noise_reduction` and `need_volume_normalization`; output `custom_voice_id`; $1.50 per clone.
+- A clone not used with a speech endpoint within 7 days is deleted; the lock-in call covers this.
+- `fal-ai/minimax/speech-02-hd`: `language_boost` lists Hindi and not Punjabi, so cloned voices
+  are English and Hindi only (D-079). For Punjabi in their own voice a customer records the script
+  (§5.6). $0.10 per 1,000 characters.
+
 **Not verified — requires documentation review, execution, or live integration testing (R-94).**
 
-- The speech model accepts a cloned voice id as `voice_setting.voice_id`. No fal.ai page shows it
-  (`providers.py`; D-079).
-- The clone answer has a `custom_voice_id` key, and the lock-in call takes the voice in the field
-  the code uses (`providers.py`).
+- The speech model accepts a cloned voice id as `voice_setting.voice_id`. The speech-02-hd page
+  has no custom-voice field and calls `voice_id` a "predefined voice ID" (`providers.py`; D-079).
 - fal treats a 4xx as a definite refusal, and whether it bills a refused clone (`providers.py`).
-- fal keeps an unused clone for 7 days (code comment in `config.py`; not checked).
 - A cloned voice sounds acceptable in English and in Hindi (R-94).
-- The owner-run live test (about $1.60: one clone and two speech calls, D-079) has not been run.
+- The real fal code path is covered only by tests with a fake fal client
+  (`tests/test_m57_provider.py`, and `test_fal_provider_path_record_clone_save_id_then_speak_a_script`
+  in `tests/test_m57_my_voices.py`): they show what our code sends, not what fal accepts.
+- The owner-run live test (about $1.60: one clone and two speech calls, D-079; task T-599) has not
+  been run.
 
 ## 6. API surface (proposed)
 

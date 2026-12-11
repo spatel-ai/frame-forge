@@ -210,6 +210,15 @@ ROWS: list[Row] = [
     # Saving a script on its own: any logged-in caller saves into their own library only.
     *[Row("POST", "/api/v1/scripts", actor, 201) for actor in ("owner", "other", "admin")],
     Row("POST", "/api/v1/scripts", "anonymous", 401, "not_authenticated"),
+    # US-049 idea-to-script generator: any logged-in caller; nothing is stored or charged. The
+    # matrix sends no body to /generate, so it is refused before any model call (mock or live).
+    *[Row("GET", "/api/v1/scripts/languages", actor, 200) for actor in ("owner", "other", "admin")],
+    Row("GET", "/api/v1/scripts/languages", "anonymous", 401, "not_authenticated"),
+    *[
+        Row("POST", "/api/v1/scripts/generate", actor, 422, "validation_error")
+        for actor in ("owner", "other", "admin")
+    ],
+    Row("POST", "/api/v1/scripts/generate", "anonymous", 401, "not_authenticated"),
     Row("GET", "/api/v1/scripts/{script_id}", "owner", 200),
     Row("DELETE", "/api/v1/scripts/{script_id}", "owner", 204),
     *[
