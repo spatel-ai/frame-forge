@@ -18,6 +18,8 @@
 }
 .stack { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; width: 100%; min-width: 0; box-sizing: border-box; }
 .stack > button, .section > button { min-height: var(--target-min); align-self: flex-start; }
+.buttonRow { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.buttonRow > button { min-height: var(--target-min); }
 .heading { margin: 0; font-size: var(--text-body-size); font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
 .note { margin: 0; color: var(--color-ink-soft); font-size: var(--text-caption-size); overflow-wrap: anywhere; }
 .price { margin: 0; font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
@@ -34,7 +36,12 @@
   border: var(--line-width) solid var(--color-line);
   border-radius: var(--radius-card);
 }
-.wordSpoken { background: var(--color-primary-soft); color: var(--color-primary-strong); border-radius: var(--space-1); padding: 0 2px; font-weight: var(--text-title-weight); transition: background var(--motion-fast) ease, color var(--motion-fast) ease; }
+/* Identical box metrics on .word, .wordSpoken, and .wordCurrent prevent horizontal/line reflow. */
+.word {
+  border-radius: var(--space-1);
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.wordSpoken { background: var(--color-primary-soft); color: var(--color-primary-strong); }
 .wordCurrent { text-decoration: underline; text-decoration-color: var(--color-primary); text-underline-offset: 3px; }
 .timer { margin: 0; font-weight: var(--text-title-weight); font-variant-numeric: tabular-nums; }
 .audio { width: 100%; max-width: 100%; min-height: var(--target-min); }

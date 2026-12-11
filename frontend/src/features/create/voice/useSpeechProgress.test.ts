@@ -183,4 +183,95 @@ describe('useSpeechProgress', () => {
 
     vi.useRealTimers()
   })
+
+  it('preserves confirmed words across pause and resume without resetting progress', () => {
+    const instances: Array<{
+      onresult:
+        | ((e: {
+            resultIndex: number
+            results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>
+          }) => void)
+        | null
+    }> = []
+
+    class FakeSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instances.push(this)
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', FakeSpeech)
+
+    const { result } = renderHook(() =>
+      useSpeechProgress({ script: 'Welcome to our store', language: 'English' }),
+    )
+    act(() => result.current.resume())
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+      })
+    })
+    expect(result.current.confirmedCount).toBe(2)
+
+    // Pause drops unconfirmed interim but preserves confirmedCount = 2.
+    act(() => result.current.pause())
+    expect(result.current.confirmedCount).toBe(2)
+    expect(result.current.matchedCount).toBe(2)
+
+    // Resume starts a fresh recognition session and keeps confirmedCount = 2.
+    act(() => result.current.resume())
+    expect(instances).toHaveLength(2)
+    expect(result.current.confirmedCount).toBe(2)
+
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'our store' } }],
+      })
+    })
+    expect(result.current.confirmedCount).toBe(4)
+    expect(result.current.isComplete).toBe(true)
+  })
+
+  it('finalizes pending spoken words flushed by rec.stop() when pausing', () => {
+    class FlushingSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult:
+        | ((e: {
+            resultIndex: number
+            results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>
+          }) => void)
+        | null = null
+      onerror: ((e: { error: string }) => void) | null = null
+      onend: (() => void) | null = null
+      start() {}
+      stop() {
+        this.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+        })
+        this.onend?.()
+      }
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', FlushingSpeech)
+
+    const { result } = renderHook(() =>
+      useSpeechProgress({ script: 'Welcome to our store', language: 'English' }),
+    )
+    act(() => result.current.resume())
+    act(() => result.current.pause())
+    expect(result.current.confirmedCount).toBe(2)
+    expect(result.current.matchedCount).toBe(2)
+  })
 })

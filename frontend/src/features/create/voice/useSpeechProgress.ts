@@ -129,21 +129,43 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     }
   }, [])
 
+  const stopGracefully = useCallback(() => {
+    const rec = recognitionRef.current
+    if (!rec) return
+    rec.onerror = null
+    // Keep rec.onresult attached until onend so rec.stop() flushes pending final words.
+    rec.onend = () => {
+      if (recognitionRef.current === rec) recognitionRef.current = null
+      rec.onresult = null
+      rec.onend = null
+      setMatchedCount(confirmedRef.current)
+    }
+    try {
+      rec.stop()
+    } catch {
+      if (recognitionRef.current === rec) recognitionRef.current = null
+      rec.onresult = null
+      rec.onend = null
+    }
+  }, [])
+
   const stop = useCallback(() => {
     activeRef.current = false
     clearRestartTimer()
-    detachCurrent()
+    stopGracefully()
     // Drop unconfirmed interim highlights when recognition stops.
     setMatchedCount(confirmedRef.current)
-  }, [clearRestartTimer, detachCurrent])
+  }, [clearRestartTimer, stopGracefully])
 
   const reset = useCallback(() => {
-    stop()
+    activeRef.current = false
+    clearRestartTimer()
+    detachCurrent()
     confirmedRef.current = 0
     processedFinalsRef.current.clear()
     setConfirmedCount(0)
     setMatchedCount(0)
-  }, [stop])
+  }, [clearRestartTimer, detachCurrent])
 
   const startSession = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor()
@@ -157,7 +179,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     rec.lang = SPEECH_LANG[language] ?? 'en-IN'
 
     rec.onresult = (event) => {
-      if (!activeRef.current) return
+      if (recognitionRef.current !== rec) return
       let interimTranscript = ''
       const startIndex = Math.max(0, event.resultIndex ?? 0)
       for (let i = startIndex; i < event.results.length; i++) {
@@ -215,6 +237,21 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     startSessionRef.current = startSession
   }, [startSession])
 
+  const pause = useCallback(() => {
+    activeRef.current = false
+    clearRestartTimer()
+    stopGracefully()
+    // Drop unconfirmed interim highlights when paused, keeping confirmedCount intact.
+    setMatchedCount(confirmedRef.current)
+  }, [clearRestartTimer, stopGracefully])
+
+  const resume = useCallback(() => {
+    if (activeRef.current) return
+    clearRestartTimer()
+    activeRef.current = true
+    startSession()
+  }, [clearRestartTimer, startSession])
+
   const start = useCallback(() => {
     if (activeRef.current) return
     clearRestartTimer()
@@ -238,6 +275,8 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     totalWords: words.length,
     isComplete,
     start,
+    pause,
+    resume,
     stop,
     reset,
   }

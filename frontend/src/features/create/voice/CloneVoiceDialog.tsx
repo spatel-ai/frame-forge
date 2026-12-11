@@ -97,21 +97,32 @@ function CloneForm({
     }
   }, [rec.blob])
 
-  const { start: startSpeech, stop: stopSpeech } = speech
+  const { pause: pauseSpeech, resume: resumeSpeech, stop: stopSpeech } = speech
   useEffect(() => {
     if (rec.state === 'recording') {
-      startSpeech()
+      resumeSpeech()
+    } else if (rec.state === 'paused') {
+      pauseSpeech()
     } else if (rec.state !== 'requesting') {
       stopSpeech()
     }
-  }, [rec.state, startSpeech, stopSpeech])
+  }, [rec.state, pauseSpeech, resumeSpeech, stopSpeech])
 
   const startRecording = async () => {
     await rec.start()
   }
 
+  const pauseRecording = () => {
+    pauseSpeech()
+    rec.pause()
+  }
+
+  const resumeRecording = () => {
+    rec.resume()
+  }
+
   const stopRecording = () => {
-    speech.stop()
+    stopSpeech()
     rec.stop()
   }
 
@@ -256,22 +267,22 @@ function CloneForm({
         <h3 id="h-clone-read" className={styles.heading}>Read the text below for at least {clone.min_seconds} seconds</h3>
         <p className={styles.script} aria-label="Recording script">
           {speech.supported && speech.words.length > 0
-            ? speech.words.map((word, index) => (
-                <span key={`${index}-${word}`}>
-                  <span
-                    className={
-                      index < speech.matchedCount
-                        ? styles.wordSpoken
-                        : index === speech.matchedCount && rec.state === 'recording'
-                          ? styles.wordCurrent
-                          : undefined
-                    }
-                  >
-                    {word}
+            ? speech.words.map((word, index) => {
+                const stateClass =
+                  index < speech.matchedCount
+                    ? styles.wordSpoken
+                    : index === speech.matchedCount && rec.state === 'recording'
+                      ? styles.wordCurrent
+                      : ''
+                return (
+                  <span key={`${index}-${word}`}>
+                    <span className={stateClass ? `${styles.word} ${stateClass}` : styles.word}>
+                      {word}
+                    </span>
+                    {index < speech.words.length - 1 ? ' ' : ''}
                   </span>
-                  {index < speech.words.length - 1 ? ' ' : ''}
-                </span>
-              ))
+                )
+              })
             : text}
         </p>
         {speech.supported ? (
@@ -297,7 +308,25 @@ function CloneForm({
             <p className={styles.timer} role="timer" aria-label="Recording time">
               {clock(rec.seconds)} / {clock(clone.max_seconds)}
             </p>
-            <Button variant="danger" onClick={stopRecording}>Stop recording</Button>
+            <div className={styles.buttonRow}>
+              <Button variant="secondary" onClick={pauseRecording}>Pause recording</Button>
+              <Button variant="danger" onClick={stopRecording}>Stop recording</Button>
+            </div>
+            {rec.error && <p className={styles.error} role="alert">{rec.error}</p>}
+          </div>
+        )}
+        {rec.state === 'paused' && (
+          <div className={styles.stack}>
+            <p className={styles.timer} role="timer" aria-label="Recording time">
+              {clock(rec.seconds)} / {clock(clone.max_seconds)} (Paused)
+            </p>
+            <p className={styles.note}>Recording paused. Resume to continue speaking or stop to finish.</p>
+            <div className={styles.buttonRow}>
+              <Button variant="secondary" onClick={resumeRecording}>Resume recording</Button>
+              <Button variant="danger" onClick={stopRecording}>Stop recording</Button>
+              <Button variant="quiet" onClick={resetRecording}>Discard &amp; start over</Button>
+            </div>
+            {rec.error && <p className={styles.error} role="alert">{rec.error}</p>}
           </div>
         )}
         {rec.state === 'recorded' && (
