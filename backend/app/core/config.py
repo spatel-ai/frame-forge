@@ -86,10 +86,36 @@ def _data_dir_from_env() -> Path:
     return path.resolve() if path.is_absolute() else (_BACKEND_DIR / path).resolve()
 
 
+def _voice_verified_languages_from_env() -> tuple[str, ...]:
+    raw = os.getenv("AVATAR_VOICE_VERIFIED_LANGUAGES", "English")
+    items: list[str] = []
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if cleaned and cleaned not in items:
+            items.append(cleaned)
+    if "English" not in items:
+        items.insert(0, "English")
+    return tuple(items)
+
+
 @dataclass(frozen=True)
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
     provider: str = field(default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock"))
+    # Server-only Claude API key for US-049 script generation; never exposed to the browser.
+    anthropic_api_key: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", "").strip(), repr=False
+    )
+    script_draft_model: str = field(
+        default_factory=lambda: os.getenv("AVATAR_SCRIPT_DRAFT_MODEL", "claude-sonnet-4-5").strip()
+    )
+    script_final_model: str = field(
+        default_factory=lambda: os.getenv("AVATAR_SCRIPT_FINAL_MODEL", "claude-opus-4-1").strip()
+    )
+    # US-049 AC 6: English required; Hindi/Punjabi enabled when voice checks pass.
+    voice_verified_languages: tuple[str, ...] = field(
+        default_factory=_voice_verified_languages_from_env
+    )
     data_dir: Path = field(default_factory=_data_dir_from_env)
     poll_interval_seconds: float = field(
         default_factory=lambda: float(os.getenv("AVATAR_POLL_INTERVAL", "5"))
@@ -415,6 +441,15 @@ class Settings:
         unknown = [lang for lang in self.spoken_languages if lang not in self.languages]
         if unknown:
             raise ValueError(f"spoken_languages must be among languages; not: {unknown}.")
+        unknown_verified = [
+            lang for lang in self.voice_verified_languages if lang not in self.languages
+        ]
+        if unknown_verified:
+            raise ValueError(
+                f"voice_verified_languages must be among languages; not: {unknown_verified}."
+            )
+        if "English" not in self.voice_verified_languages:
+            raise ValueError("English must be included in voice_verified_languages.")
         for language in self.clone_languages:
             if language not in self.languages:
                 raise ValueError(f"clone_languages must be among languages; not: {language!r}.")

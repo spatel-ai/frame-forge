@@ -29,6 +29,7 @@ from .payments.gateway import build_gateway
 from .payments.service import PaymentService
 from .providers import Provider, build_provider
 from .scripts import routes as script_routes
+from .scripts.generator import ScriptGeneratorService, ScriptLlmClient, build_script_client
 from .templates import routes as template_routes
 from .voice_presets import routes as voice_preset_routes
 from .wallet import routes as wallet_routes
@@ -44,6 +45,7 @@ def create_app(
     provider: Provider | None = None,
     start_poller: bool = True,
     email_sender: EmailSender | None = None,
+    script_client: ScriptLlmClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
 
@@ -68,6 +70,9 @@ def create_app(
         app.state.auth_service = AuthService(settings, AuthStore(store.engine), sender)
         payments = PaymentService(settings, store.engine, build_gateway(settings))
         app.state.payments = payments
+        app.state.script_generator = ScriptGeneratorService(
+            settings, script_client or build_script_client(settings)
+        )
         poller = asyncio.create_task(service.run_poller()) if start_poller else None
         # T-405: ask Razorpay about unpaid orders every 5 minutes, like the job poller.
         reconciler = asyncio.create_task(payments.run_reconciler()) if start_poller else None

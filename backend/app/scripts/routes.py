@@ -15,7 +15,16 @@ from starlette.concurrency import run_in_threadpool
 from ..auth.deps import CurrentUser, current_user
 from ..core.errors import ApiError, ErrorOut
 from . import service
-from .schemas import ScriptIn, ScriptOut, ScriptsOut
+from .generator import ScriptGenerationError, ScriptGeneratorService
+from .policy import PolicyViolationError
+from .schemas import (
+    GenerateScriptIn,
+    GenerateScriptOut,
+    ScriptIn,
+    ScriptOut,
+    ScriptsOut,
+    SupportedLanguagesOut,
+)
 
 router = APIRouter(prefix="/api/v1/scripts", tags=["scripts"])
 
@@ -25,6 +34,10 @@ _E: dict[str, Any] = {"model": ErrorOut}
 
 def _engine(request: Request) -> Engine:
     return request.app.state.service.store.engine
+
+
+def _generator(request: Request) -> ScriptGeneratorService:
+    return request.app.state.script_generator
 
 
 def _iso(value: datetime) -> str:
@@ -77,6 +90,39 @@ async def create_script(request: Request, body: ScriptIn, user: User) -> ScriptO
     text = request.app.state.service.check_script(body.text, body.language)
     row = await run_in_threadpool(service.save, _engine(request), user.id, body.language, text)
     return _out(row)
+
+
+@router.get(
+    "/languages",
+    response_model=SupportedLanguagesOut,
+    responses={401: _E},
+    summary="Supported languages for script generation (English required; Hindi/Punjabi gated)",
+)
+async def script_languages(request: Request, user: User) -> SupportedLanguagesOut:
+    del user
+    return _generator(request).supported_languages()
+
+
+@router.post(
+    "/generate",
+    response_model=GenerateScriptOut,
+    responses={401: _E, 422: _E, 502: _E},
+    summary="Turn one idea into a validated 10-20s script, character bible, 4 beats, and shot list",
+)
+async def generate_script(
+    request: Request, body: GenerateScriptIn, user: User
+) -> GenerateScriptOut:
+    del user
+    try:
+        return await _generator(request).generate(
+            body.idea,
+            body.language,
+            use_sonnet_draft=body.use_sonnet_draft,
+        )
+    except PolicyViolationError as exc:
+        raise ApiError(422, exc.message, exc.code, fields={exc.field: exc.message}) from None
+    except ScriptGenerationError as exc:
+        raise ApiError(exc.status_code, exc.detail, exc.code, fields=exc.fields) from None
 
 
 @router.get(

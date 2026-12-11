@@ -11,6 +11,7 @@ import { Pagination } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { scriptMeta, useScriptFilters, useScripts } from '../../lib/scripts'
 import { capSearch, HEADING_QUERY_CHARS, overLimitMessage, saveErrorText, shortQuery, validateScriptText } from './scriptText'
+import { IdeaGeneratorPanel } from './IdeaGeneratorPanel'
 import styles from './scripts.module.css'
 
 const SKELETON_ROWS = 3
@@ -147,6 +148,7 @@ function DeleteDialog({ script, onClose }: { script: SavedScript | null; onClose
 
 export default function ScriptsPage() {
   const [creating, setCreating] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const { config } = useOutletContext<ShellContext>()
   const f = useScriptFilters(PAGE_SIZE)
   const query = useScripts(f.params)
@@ -248,9 +250,15 @@ export default function ScriptsPage() {
     <section className={styles.page} aria-labelledby="h-scripts">
       <div className={styles.head}>
         <h1 id="h-scripts" className={styles.title}>My scripts</h1>
-        <Button onClick={() => setCreating(true)}>New script</Button>
+        <div className={styles.headActions}>
+          <Button variant="secondary" onClick={() => setGenerating((prev) => !prev)}>
+            {generating ? 'Hide idea generator' : 'Generate from idea'}
+          </Button>
+          <Button onClick={() => setCreating(true)}>New script</Button>
+        </div>
       </div>
       <p className={styles.intro}>{INTRO}</p>
+      {generating && <IdeaGeneratorPanel onClose={() => setGenerating(false)} />}
       {showControls && (
         <div className={styles.controls}>
           <TextField

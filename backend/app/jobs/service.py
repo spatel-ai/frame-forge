@@ -273,6 +273,12 @@ class JobService:
                     f"{language}. Select {name} in the language list and try again.",
                     "script",
                 )
+        from ..scripts.policy import PolicyViolationError, check_content_policy
+
+        try:
+            check_content_policy(script, field="script")
+        except PolicyViolationError as exc:
+            raise ValidationError(exc.message, exc.field) from None
         return script
 
     # ---- step 1: create the job and generate the voice ------------------

@@ -547,6 +547,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scripts/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn one idea into a validated 10-20s script, character bible, 4 beats, and shot list */
+        post: operations["generate_script_api_v1_scripts_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scripts/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Supported languages for script generation (English required; Hindi/Punjabi gated) */
+        get: operations["script_languages_api_v1_scripts_languages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scripts/{script_id}": {
         parameters: {
             query?: never;
@@ -732,6 +766,20 @@ export interface components {
             /** Items */
             items: components["schemas"]["BannerOut"][];
         };
+        /** BeatOut */
+        BeatOut: {
+            /**
+             * Beat
+             * @enum {string}
+             */
+            beat: "hook" | "setup" | "turn" | "payoff";
+            /** End Seconds */
+            end_seconds: number;
+            /** Start Seconds */
+            start_seconds: number;
+            /** Summary */
+            summary: string;
+        };
         /** Body_create_banner_api_v1_banners_post */
         Body_create_banner_api_v1_banners_post: {
             /** Image */
@@ -783,12 +831,49 @@ export interface components {
             /** Voice Consent Version */
             voice_consent_version?: string | null;
         };
+        /** CallTokenUsageOut */
+        CallTokenUsageOut: {
+            /** Attempt */
+            attempt: number;
+            /**
+             * Cache Creation Input Tokens
+             * @default 0
+             */
+            cache_creation_input_tokens: number;
+            /**
+             * Cache Read Input Tokens
+             * @default 0
+             */
+            cache_read_input_tokens: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Model */
+            model: string;
+            /** Output Tokens */
+            output_tokens: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "draft" | "final" | "repair";
+        };
         /** ChangePasswordIn */
         ChangePasswordIn: {
             /** Current Password */
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** CharacterBibleOut */
+        CharacterBibleOut: {
+            /** Name */
+            name: string;
+            /** Personality */
+            personality: string;
+            /** Visual Spec */
+            visual_spec: string;
+            /** Voice Direction */
+            voice_direction: string;
         };
         /**
          * CloneOptionsOut
@@ -902,6 +987,63 @@ export interface components {
         ForgotPasswordIn: {
             /** Email */
             email: string;
+        };
+        /**
+         * GenerateScriptIn
+         * @description Customer input for turning one idea into a validated script and shot list.
+         */
+        GenerateScriptIn: {
+            /** Idea */
+            idea: string;
+            /**
+             * Language
+             * @default English
+             */
+            language: string;
+            /**
+             * Use Sonnet Draft
+             * @default false
+             */
+            use_sonnet_draft: boolean;
+        };
+        /** GenerateScriptOut */
+        GenerateScriptOut: {
+            /** Draft Model */
+            draft_model?: string | null;
+            /** Model */
+            model: string;
+            plan: components["schemas"]["GeneratedScriptPlan"];
+            /** Prompt Version */
+            prompt_version: string;
+            /** Repair Attempts */
+            repair_attempts: number;
+            /** Supported Languages */
+            supported_languages: string[];
+            token_usage: components["schemas"]["TokenUsageSummaryOut"];
+            /** Voice Verified Languages */
+            voice_verified_languages: string[];
+            /** Word Count */
+            word_count: number;
+            /** Words Per Second */
+            words_per_second: number;
+        };
+        /**
+         * GeneratedScriptPlan
+         * @description Strict validated script and shot list returned by Claude (US-049).
+         */
+        GeneratedScriptPlan: {
+            /** Beats */
+            beats: components["schemas"]["BeatOut"][];
+            character_bible: components["schemas"]["CharacterBibleOut"];
+            /** Language */
+            language: string;
+            publishing_copy: components["schemas"]["PublishingCopyOut"];
+            /** Script Lines */
+            script_lines: components["schemas"]["ScriptLineOut"][];
+            /** Shot List */
+            shot_list: components["schemas"]["ShotOut"][];
+            /** Total Duration Seconds */
+            total_duration_seconds: number;
         };
         /** HealthOut */
         HealthOut: {
@@ -1131,6 +1273,17 @@ export interface components {
              */
             status: "created" | "paid" | "failed";
         };
+        /** PublishingCopyOut */
+        PublishingCopyOut: {
+            /** Cover Text */
+            cover_text: string;
+            /** Description */
+            description: string;
+            /** Hashtags */
+            hashtags: string[];
+            /** Title */
+            title: string;
+        };
         /**
          * QuoteOut
          * @description What a purchase of `credits` costs (D-060): the customer pays the payment fee, and GST on
@@ -1199,6 +1352,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ScriptLineOut */
+        ScriptLineOut: {
+            /**
+             * Beat
+             * @enum {string}
+             */
+            beat: "hook" | "setup" | "turn" | "payoff";
+            /** Speaker */
+            speaker: string;
+            /** Text */
+            text: string;
+        };
         /** ScriptOut */
         ScriptOut: {
             /** Created At */
@@ -1223,6 +1388,32 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ShotOut */
+        ShotOut: {
+            /**
+             * Beat
+             * @enum {string}
+             */
+            beat: "hook" | "setup" | "turn" | "payoff";
+            /** Camera Move */
+            camera_move: string;
+            /** Caption Safe Zone */
+            caption_safe_zone: string;
+            /** Dialogue Line */
+            dialogue_line: string;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** On Screen Text */
+            on_screen_text: string;
+            /** Scene Number */
+            scene_number: number;
+            /** Sfx */
+            sfx: string;
+            /** Shot Size */
+            shot_size: string;
+            /** Transition */
+            transition: string;
+        };
         /** SignupIn */
         SignupIn: {
             /** Email */
@@ -1245,6 +1436,22 @@ export interface components {
             languages: string[];
             /** Max Seconds */
             max_seconds: number;
+        };
+        /** SupportedLanguagesOut */
+        SupportedLanguagesOut: {
+            /** All Configured Languages */
+            all_configured_languages: string[];
+            /** Prompt Version */
+            prompt_version: string;
+            /**
+             * Required Language
+             * @default English
+             */
+            required_language: string;
+            /** Supported Languages */
+            supported_languages: string[];
+            /** Voice Verified Languages */
+            voice_verified_languages: string[];
         };
         /** TemplateOut */
         TemplateOut: {
@@ -1283,6 +1490,27 @@ export interface components {
         TokenIn: {
             /** Token */
             token: string;
+        };
+        /** TokenUsageSummaryOut */
+        TokenUsageSummaryOut: {
+            /**
+             * Cache Creation Input Tokens
+             * @default 0
+             */
+            cache_creation_input_tokens: number;
+            /**
+             * Cache Read Input Tokens
+             * @default 0
+             */
+            cache_read_input_tokens: number;
+            /** Calls Count */
+            calls_count: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Per Call */
+            per_call: components["schemas"]["CallTokenUsageOut"][];
         };
         /** TransactionsOut */
         TransactionsOut: {
@@ -3115,6 +3343,86 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    generate_script_api_v1_scripts_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateScriptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateScriptOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    script_languages_api_v1_scripts_languages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportedLanguagesOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
