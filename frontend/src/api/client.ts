@@ -218,10 +218,14 @@ export function listJobs(params: JobListParams = {}) {
 // Saved scripts (M5 contract, T-504). Script text is plain text; the server decides what counts as a duplicate.
 export type SavedScript = components['schemas']['ScriptOut']
 export type ScriptsPage = components['schemas']['ScriptsOut']
+export type ScriptLanguagesInfo = components['schemas']['SupportedLanguagesOut']
+export type GenerateScriptRequest = components['schemas']['GenerateScriptIn']
+export type GeneratedScriptResult = components['schemas']['GenerateScriptOut']
 export type ScriptListParams = { q?: string; language?: string; page?: number; page_size?: number }
 
 /** Prefix of every saved-script query: invalidate it after a delete or a job that saves or touches a script. */
 export const scriptsKey = ['scripts'] as const
+export const scriptLanguagesKey = ['scripts', 'languages'] as const
 export const scriptListKey = (params: ScriptListParams = {}) => ['scripts', 'list', params] as const
 export const scriptKey = (id: string) => ['scripts', 'one', id] as const
 
@@ -232,6 +236,9 @@ export function listScripts(params: ScriptListParams = {}) {
   return request<ScriptsPage>(`/api/v1/scripts${query ? `?${query}` : ''}`)
 }
 export const getScript = (id: string) => request<SavedScript>(`/api/v1/scripts/${encodeURIComponent(id)}`)
+export const getScriptLanguages = () => request<ScriptLanguagesInfo>('/api/v1/scripts/languages')
+export const generateScriptFromIdea = (body: GenerateScriptRequest) =>
+  request<GeneratedScriptResult>('/api/v1/scripts/generate', json(body))
 /** My scripts → New script: saved without making a voice; the server applies the Create checks. */
 export const createScript = (language: string, text: string) =>
   request<SavedScript>('/api/v1/scripts', json({ language, text }))

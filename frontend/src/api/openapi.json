@@ -74,6 +74,47 @@
         "title": "BannersOut",
         "type": "object"
       },
+      "BeatOut": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": {
+            "enum": [
+              "hook",
+              "setup",
+              "turn",
+              "payoff"
+            ],
+            "title": "Beat",
+            "type": "string"
+          },
+          "end_seconds": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 20.0,
+            "title": "End Seconds",
+            "type": "number"
+          },
+          "start_seconds": {
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Start Seconds",
+            "type": "number"
+          },
+          "summary": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "beat",
+          "start_seconds",
+          "end_seconds",
+          "summary"
+        ],
+        "title": "BeatOut",
+        "type": "object"
+      },
       "Body_create_banner_api_v1_banners_post": {
         "properties": {
           "image": {
@@ -313,6 +354,54 @@
         "title": "Body_create_my_voice_api_v1_my_voices_post",
         "type": "object"
       },
+      "CallTokenUsageOut": {
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "cache_creation_input_tokens": {
+            "default": 0,
+            "title": "Cache Creation Input Tokens",
+            "type": "integer"
+          },
+          "cache_read_input_tokens": {
+            "default": 0,
+            "title": "Cache Read Input Tokens",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "draft",
+              "final",
+              "repair"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "attempt",
+          "model",
+          "input_tokens",
+          "output_tokens"
+        ],
+        "title": "CallTokenUsageOut",
+        "type": "object"
+      },
       "ChangePasswordIn": {
         "properties": {
           "current_password": {
@@ -329,6 +418,43 @@
           "new_password"
         ],
         "title": "ChangePasswordIn",
+        "type": "object"
+      },
+      "CharacterBibleOut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "personality": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Personality",
+            "type": "string"
+          },
+          "visual_spec": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Visual Spec",
+            "type": "string"
+          },
+          "voice_direction": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Voice Direction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "personality",
+          "visual_spec",
+          "voice_direction"
+        ],
+        "title": "CharacterBibleOut",
         "type": "object"
       },
       "CloneOptionsOut": {
@@ -666,6 +792,162 @@
           "email"
         ],
         "title": "ForgotPasswordIn",
+        "type": "object"
+      },
+      "GenerateScriptIn": {
+        "description": "Customer input for turning one idea into a validated script and shot list.",
+        "properties": {
+          "idea": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Idea",
+            "type": "string"
+          },
+          "language": {
+            "default": "English",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "use_sonnet_draft": {
+            "default": false,
+            "title": "Use Sonnet Draft",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "idea"
+        ],
+        "title": "GenerateScriptIn",
+        "type": "object"
+      },
+      "GenerateScriptOut": {
+        "properties": {
+          "draft_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Model"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/GeneratedScriptPlan"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "repair_attempts": {
+            "title": "Repair Attempts",
+            "type": "integer"
+          },
+          "supported_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Languages",
+            "type": "array"
+          },
+          "token_usage": {
+            "$ref": "#/components/schemas/TokenUsageSummaryOut"
+          },
+          "voice_verified_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Voice Verified Languages",
+            "type": "array"
+          },
+          "word_count": {
+            "title": "Word Count",
+            "type": "integer"
+          },
+          "words_per_second": {
+            "title": "Words Per Second",
+            "type": "number"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "model",
+          "repair_attempts",
+          "word_count",
+          "words_per_second",
+          "supported_languages",
+          "voice_verified_languages",
+          "token_usage",
+          "plan"
+        ],
+        "title": "GenerateScriptOut",
+        "type": "object"
+      },
+      "GeneratedScriptPlan": {
+        "additionalProperties": false,
+        "description": "Strict validated script and shot list returned by Claude (US-049).",
+        "properties": {
+          "beats": {
+            "items": {
+              "$ref": "#/components/schemas/BeatOut"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Beats",
+            "type": "array"
+          },
+          "character_bible": {
+            "$ref": "#/components/schemas/CharacterBibleOut"
+          },
+          "language": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "publishing_copy": {
+            "$ref": "#/components/schemas/PublishingCopyOut"
+          },
+          "script_lines": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptLineOut"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Script Lines",
+            "type": "array"
+          },
+          "shot_list": {
+            "items": {
+              "$ref": "#/components/schemas/ShotOut"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Shot List",
+            "type": "array"
+          },
+          "total_duration_seconds": {
+            "title": "Total Duration Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "language",
+          "total_duration_seconds",
+          "character_bible",
+          "beats",
+          "script_lines",
+          "shot_list",
+          "publishing_copy"
+        ],
+        "title": "GeneratedScriptPlan",
         "type": "object"
       },
       "HealthOut": {
@@ -1396,6 +1678,46 @@
         "title": "OrderStatusOut",
         "type": "object"
       },
+      "PublishingCopyOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cover_text": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Cover Text",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 600,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "hashtags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 15,
+            "minItems": 1,
+            "title": "Hashtags",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "hashtags",
+          "cover_text"
+        ],
+        "title": "PublishingCopyOut",
+        "type": "object"
+      },
       "QuoteOut": {
         "description": "What a purchase of `credits` costs (D-060): the customer pays the payment fee, and GST on\nthat fee when the owner turns it on. All in paise; the browser shows these, never computes\nthem. amount_paise = price_paise + fee_paise + fee_gst_paise.",
         "properties": {
@@ -1541,6 +1863,40 @@
         "title": "ScriptIn",
         "type": "object"
       },
+      "ScriptLineOut": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": {
+            "enum": [
+              "hook",
+              "setup",
+              "turn",
+              "payoff"
+            ],
+            "title": "Beat",
+            "type": "string"
+          },
+          "speaker": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 800,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text",
+          "beat"
+        ],
+        "title": "ScriptLineOut",
+        "type": "object"
+      },
       "ScriptOut": {
         "properties": {
           "created_at": {
@@ -1605,6 +1961,88 @@
         "title": "ScriptsOut",
         "type": "object"
       },
+      "ShotOut": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": {
+            "enum": [
+              "hook",
+              "setup",
+              "turn",
+              "payoff"
+            ],
+            "title": "Beat",
+            "type": "string"
+          },
+          "camera_move": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Camera Move",
+            "type": "string"
+          },
+          "caption_safe_zone": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Caption Safe Zone",
+            "type": "string"
+          },
+          "dialogue_line": {
+            "maxLength": 800,
+            "minLength": 1,
+            "title": "Dialogue Line",
+            "type": "string"
+          },
+          "duration_seconds": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 20.0,
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "on_screen_text": {
+            "maxLength": 120,
+            "title": "On Screen Text",
+            "type": "string"
+          },
+          "scene_number": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Scene Number",
+            "type": "integer"
+          },
+          "sfx": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Sfx",
+            "type": "string"
+          },
+          "shot_size": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Shot Size",
+            "type": "string"
+          },
+          "transition": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Transition",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_number",
+          "beat",
+          "duration_seconds",
+          "shot_size",
+          "camera_move",
+          "on_screen_text",
+          "dialogue_line",
+          "sfx",
+          "transition",
+          "caption_safe_zone"
+        ],
+        "title": "ShotOut",
+        "type": "object"
+      },
       "SignupIn": {
         "properties": {
           "email": {
@@ -1658,6 +2096,48 @@
           "max_seconds"
         ],
         "title": "SpokenVoiceOut",
+        "type": "object"
+      },
+      "SupportedLanguagesOut": {
+        "properties": {
+          "all_configured_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "All Configured Languages",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "required_language": {
+            "default": "English",
+            "title": "Required Language",
+            "type": "string"
+          },
+          "supported_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Languages",
+            "type": "array"
+          },
+          "voice_verified_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Voice Verified Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "supported_languages",
+          "voice_verified_languages",
+          "all_configured_languages",
+          "prompt_version"
+        ],
+        "title": "SupportedLanguagesOut",
         "type": "object"
       },
       "TemplateOut": {
@@ -1748,6 +2228,47 @@
           "token"
         ],
         "title": "TokenIn",
+        "type": "object"
+      },
+      "TokenUsageSummaryOut": {
+        "properties": {
+          "cache_creation_input_tokens": {
+            "default": 0,
+            "title": "Cache Creation Input Tokens",
+            "type": "integer"
+          },
+          "cache_read_input_tokens": {
+            "default": 0,
+            "title": "Cache Read Input Tokens",
+            "type": "integer"
+          },
+          "calls_count": {
+            "title": "Calls Count",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "per_call": {
+            "items": {
+              "$ref": "#/components/schemas/CallTokenUsageOut"
+            },
+            "title": "Per Call",
+            "type": "array"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "calls_count",
+          "per_call"
+        ],
+        "title": "TokenUsageSummaryOut",
         "type": "object"
       },
       "TransactionsOut": {
@@ -4085,6 +4606,98 @@
           }
         },
         "summary": "Save a script to My scripts without making a voice (same checks as Create)",
+        "tags": [
+          "scripts"
+        ]
+      }
+    },
+    "/api/v1/scripts/generate": {
+      "post": {
+        "operationId": "generate_script_api_v1_scripts_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateScriptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateScriptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "summary": "Turn one idea into a validated 10-20s script, character bible, 4 beats, and shot list",
+        "tags": [
+          "scripts"
+        ]
+      }
+    },
+    "/api/v1/scripts/languages": {
+      "get": {
+        "operationId": "script_languages_api_v1_scripts_languages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportedLanguagesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Supported languages for script generation (English required; Hindi/Punjabi gated)",
         "tags": [
           "scripts"
         ]
