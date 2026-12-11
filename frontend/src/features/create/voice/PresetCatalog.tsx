@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { EmptyState, ErrorState, Pill, Skeleton, SkeletonGroup } from '../../../components/feedback'
 import { Button } from '../../../components/form'
-import { CheckIcon, ChevronRightIcon } from '../../../components/icons'
+import { CheckIcon, PlayIcon } from '../../../components/icons'
 import type { SampleState } from './useSamplePlayer'
 import type { VoiceCatalogItem, VoiceGender } from './types'
 import { hasVoiceSample } from './voiceCatalog'
@@ -13,6 +13,8 @@ const GENDER_OPTIONS: { value: VoiceGender; label: string }[] = [
   { value: 'female', label: 'Female' },
   { value: 'male', label: 'Male' },
 ]
+
+const VISIBLE_ROW_ESTIMATE = 5
 
 function matchesSearch(voice: VoiceCatalogItem, query: string): boolean {
   if (!query) return true
@@ -56,35 +58,30 @@ export function PresetCatalog({
 }) {
   const [search, setSearch] = useState('')
   const [openForLanguage, setOpenForLanguage] = useState<string | null>(null)
-  const [submenuGender, setSubmenuGender] = useState<VoiceGender | null>(null)
   const searchId = useId()
-  const genderLabelId = useId()
-  const genderValueId = useId()
-  const genderMenuId = useId()
-  const voiceSubmenuId = useId()
+  const labelId = useId()
+  const valueId = useId()
+  const panelId = useId()
   const dropdownRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const genderOpen = openForLanguage === language
+  const isOpen = openForLanguage === language
 
-  const closeMenus = () => {
+  const closeMenu = () => {
     setOpenForLanguage(null)
-    setSubmenuGender(null)
     setSearch('')
   }
 
   useEffect(() => {
-    if (!genderOpen) return
+    if (!isOpen) return
     const onPointerDown = (event: PointerEvent) => {
       if (!dropdownRef.current?.contains(event.target as Node)) {
         setOpenForLanguage(null)
-        setSubmenuGender(null)
         setSearch('')
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpenForLanguage(null)
-        setSubmenuGender(null)
         setSearch('')
         triggerRef.current?.focus()
       }
@@ -95,7 +92,7 @@ export function PresetCatalog({
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [genderOpen])
+  }, [isOpen])
 
   if (catalogStatus === 'loading') {
     return (
@@ -140,39 +137,43 @@ export function PresetCatalog({
   }
   const selectedVoice = selectedId ? (languageVoices.find((v) => v.id === selectedId) ?? null) : null
   const summaryStyle = selectedVoice ? (selectedVoice.characteristics[0] ?? selectedVoice.style ?? null) : null
-  const activeSubmenuGender = genderOpen ? submenuGender : null
-  const submenuGenderVoices = activeSubmenuGender
-    ? languageVoices.filter((v) => v.gender === activeSubmenuGender)
-    : []
+  const genderVoices = languageVoices.filter((v) => v.gender === gender)
   const query = search.trim().toLowerCase()
-  const submenuMatches = query
-    ? submenuGenderVoices.filter((v) => matchesSearch(v, query))
-    : submenuGenderVoices
-  const submenuLabel = activeSubmenuGender === 'female' ? 'Female voices' : 'Male voices'
+  const matches = query ? genderVoices.filter((v) => matchesSearch(v, query)) : genderVoices
+  const genderTitle = gender === 'female' ? 'Female voices' : 'Male voices'
 
   const triggerText = selectedVoice
-    ? `${selectedVoice.name} · ${selectedVoice.gender === 'female' ? 'Female' : 'Male'}`
-    : `Select voice (${languageVoices.length})`
+    ? `${selectedVoice.name}${summaryStyle ? ` · ${summaryStyle}` : ''} · ${selectedVoice.gender === 'female' ? 'Female' : 'Male'}`
+    : 'Select a voice'
+
+  const voiceCountLabel = `${languageVoices.length} ${languageVoices.length === 1 ? 'voice' : 'voices'} in ${language}`
+
+  const footerText =
+    genderVoices.length === 0
+      ? `No ${gender} voices in ${language}`
+      : matches.length === 0
+        ? `0 of ${genderVoices.length} ${gender} voices`
+        : !query && matches.length > VISIBLE_ROW_ESTIMATE
+          ? `Showing ${VISIBLE_ROW_ESTIMATE} of ${genderVoices.length} ${gender} voices · scroll for more`
+          : `Showing ${matches.length} of ${genderVoices.length} ${gender} voices`
 
   const handleToggleTrigger = () => {
-    if (genderOpen) {
-      closeMenus()
+    if (isOpen) {
+      closeMenu()
     } else {
       setOpenForLanguage(language)
-      setSubmenuGender(null)
       setSearch('')
     }
   }
 
   const handleSelectGender = (nextGender: VoiceGender) => {
     onGenderChange(nextGender)
-    setSubmenuGender(nextGender)
     setSearch('')
   }
 
   const handlePickVoice = (voiceId: string) => {
     onSelectVoice(voiceId)
-    closeMenus()
+    closeMenu()
   }
 
   const renderSampleFeedback = (voice: VoiceCatalogItem) => {
@@ -295,205 +296,202 @@ export function PresetCatalog({
         aria-label={`Play the ${voice.name} sample`}
         onClick={() => onPlaySample(voice)}
       >
-        Play sample
+        <PlayIcon size={13} className={styles.playIcon} />
+        <span>Play sample</span>
       </Button>
     )
   }
 
   return (
     <div className={styles.catalog}>
-      <div className={styles.controls}>
-        <div className={styles.genderDropdown} ref={dropdownRef}>
-          <span id={genderLabelId} className={styles.srOnly}>
-            Voice gender
-          </span>
-          <button
-            ref={triggerRef}
-            type="button"
-            className={styles.genderTrigger}
-            aria-haspopup="listbox"
-            aria-expanded={genderOpen}
-            aria-controls={genderMenuId}
-            aria-labelledby={`${genderLabelId} ${genderValueId}`}
-            onClick={handleToggleTrigger}
-          >
-            <span id={genderValueId}>{triggerText}</span>
-            <svg
-              aria-hidden="true"
-              className={styles.genderChevron}
-              width={16}
-              height={16}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
-          </button>
+      <div className={styles.headerRow}>
+        <span id={labelId} className={styles.fieldLabel}>
+          Ready-made voice
+        </span>
+        <span className={styles.voiceTotalCount}>{voiceCountLabel}</span>
+      </div>
 
-          {genderOpen && (
-            <div className={styles.genderPopover}>
-              <div id={genderMenuId} role="listbox" aria-label="Voice gender" className={styles.genderMenu}>
+      <div className={styles.dropdownWrap} ref={dropdownRef}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={styles.dropdownTrigger}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? panelId : undefined}
+          aria-labelledby={`${labelId} ${valueId}`}
+          onClick={handleToggleTrigger}
+        >
+          <span
+            id={valueId}
+            className={selectedVoice ? styles.triggerValue : styles.triggerPlaceholder}
+          >
+            {triggerText}
+          </span>
+          <svg
+            aria-hidden="true"
+            className={styles.triggerChevron}
+            width={16}
+            height={16}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+
+        {isOpen && (
+          <div id={panelId} role="region" aria-label="Ready-made voices" className={styles.dropdownPanel}>
+            <div className={styles.panelToolbar}>
+              <div role="tablist" aria-label="Voice gender" className={styles.genderTabs}>
                 {GENDER_OPTIONS.map((opt) => {
-                  const isOptionSelected = gender === opt.value
-                  const isSubmenuOpen = activeSubmenuGender === opt.value
+                  const isActive = gender === opt.value
                   return (
                     <button
                       key={opt.value}
                       type="button"
-                      role="option"
-                      aria-selected={isOptionSelected}
-                      aria-haspopup="listbox"
-                      aria-expanded={isSubmenuOpen}
-                      aria-controls={isSubmenuOpen ? voiceSubmenuId : undefined}
-                      className={isSubmenuOpen ? `${styles.genderOption} ${styles.genderOptionActive}` : styles.genderOption}
+                      role="tab"
+                      aria-selected={isActive}
+                      className={isActive ? `${styles.genderTab} ${styles.genderTabActive}` : styles.genderTab}
                       onClick={() => handleSelectGender(opt.value)}
                     >
-                      <span className={styles.genderOptionLabel}>
-                        <span>{opt.label}</span>
-                        <span className={styles.genderCount}>({counts[opt.value]})</span>
-                      </span>
-                      <ChevronRightIcon size={16} className={styles.submenuChevron} />
+                      <span>{opt.label}</span>
+                      <span className={styles.genderCount}>{counts[opt.value]}</span>
                     </button>
                   )
                 })}
               </div>
 
-              {activeSubmenuGender && (
-                <div
-                  id={voiceSubmenuId}
-                  role="region"
-                  aria-label={submenuLabel}
-                  className={styles.voiceSubmenu}
-                >
-                  {submenuGenderVoices.length > 0 && (
-                    <div className={styles.submenuSearchBar}>
-                      <div className={styles.searchWrap}>
-                        <svg
-                          aria-hidden="true"
-                          className={styles.searchIcon}
-                          width={16}
-                          height={16}
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth={1.8}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <circle cx="11" cy="11" r="7" />
-                          <path d="M20 20l-3.5-3.5" />
-                        </svg>
-                        <label htmlFor={searchId} className={styles.srOnly}>
-                          Search voices
-                        </label>
-                        <input
-                          id={searchId}
-                          type="search"
-                          className={styles.searchInput}
-                          placeholder={`Search ${activeSubmenuGender} voices by name or style`}
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={styles.submenuScroll}>
-                    {submenuGenderVoices.length === 0 ? (
-                      <div className={styles.submenuEmptyWrap}>
-                        <EmptyState
-                          title={`No ${activeSubmenuGender} voices in ${language}`}
-                          action={
-                            counts[activeSubmenuGender === 'female' ? 'male' : 'female'] > 0 ? (
-                              <Button
-                                variant="secondary"
-                                onClick={() =>
-                                  handleSelectGender(activeSubmenuGender === 'female' ? 'male' : 'female')
-                                }
-                              >
-                                Show {activeSubmenuGender === 'female' ? 'male' : 'female'} voices
-                              </Button>
-                            ) : undefined
-                          }
-                        >
-                          {counts[activeSubmenuGender === 'female' ? 'male' : 'female'] > 0
-                            ? `Switch to ${activeSubmenuGender === 'female' ? 'male' : 'female'} voices to see what is available in ${language}.`
-                            : `Try another language or choose a different voice option above.`}
-                        </EmptyState>
-                      </div>
-                    ) : submenuMatches.length === 0 ? (
-                      <div className={styles.submenuEmptyWrap}>
-                        <EmptyState
-                          title="No matching voices"
-                          action={
-                            <Button variant="secondary" onClick={() => setSearch('')}>
-                              Clear search
-                            </Button>
-                          }
-                        >
-                          No {activeSubmenuGender} voices matched &ldquo;{search.trim()}&rdquo;. Try another voice name or style.
-                        </EmptyState>
-                      </div>
-                    ) : (
-                      <div className={styles.list} role="radiogroup" aria-label={submenuLabel}>
-                        {submenuMatches.map((voice) => {
-                          const isSelected = voice.id === selectedId
-                          return (
-                            <div
-                              key={voice.id}
-                              className={isSelected ? `${styles.row} ${styles.rowSelected}` : styles.row}
-                            >
-                              <label className={styles.rowSelect}>
-                                <input
-                                  type="radio"
-                                  className={styles.radioInput}
-                                  name="voice-preset-submenu"
-                                  value={voice.id}
-                                  checked={isSelected}
-                                  onChange={() => handlePickVoice(voice.id)}
-                                />
-                                <span className={styles.radioIndicator} aria-hidden="true" />
-                                <span className={styles.rowText}>
-                                  <span className={styles.rowMain}>
-                                    <span className={styles.name}>{voice.name}</span>
-                                    {voice.characteristics.length > 0 && (
-                                      <span
-                                        className={styles.traits}
-                                        role="list"
-                                        aria-label={`${voice.name} characteristics`}
-                                      >
-                                        {voice.characteristics.map((trait) => (
-                                          <span key={trait} role="listitem">
-                                            <Pill tone="neutral">{trait}</Pill>
-                                          </span>
-                                        ))}
-                                      </span>
-                                    )}
-                                  </span>
-                                  {voice.description && (
-                                    <span className={styles.description}>{voice.description}</span>
-                                  )}
-                                </span>
-                                {isSelected && <span className={styles.selectedBadge}>Selected</span>}
-                              </label>
-
-                              <div className={styles.rowActions}>{renderSampleControls(voice)}</div>
-                              {renderSampleFeedback(voice)}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
+              {genderVoices.length > 0 && (
+                <div className={styles.searchWrap}>
+                  <svg
+                    aria-hidden="true"
+                    className={styles.searchIcon}
+                    width={16}
+                    height={16}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M20 20l-3.5-3.5" />
+                  </svg>
+                  <label htmlFor={searchId} className={styles.srOnly}>
+                    Search voices
+                  </label>
+                  <input
+                    id={searchId}
+                    type="search"
+                    className={styles.searchInput}
+                    placeholder={`Search ${gender} voices by name or style`}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
                 </div>
               )}
             </div>
-          )}
-        </div>
+
+            <div className={styles.panelScroll}>
+              {genderVoices.length === 0 ? (
+                <div className={styles.emptyWrap}>
+                  <EmptyState
+                    title={`No ${gender} voices in ${language}`}
+                    action={
+                      counts[gender === 'female' ? 'male' : 'female'] > 0 ? (
+                        <Button
+                          variant="secondary"
+                          onClick={() => handleSelectGender(gender === 'female' ? 'male' : 'female')}
+                        >
+                          Show {gender === 'female' ? 'male' : 'female'} voices
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {counts[gender === 'female' ? 'male' : 'female'] > 0
+                      ? `Switch to ${gender === 'female' ? 'male' : 'female'} voices to see what is available in ${language}.`
+                      : `Try another language or choose a different voice option above.`}
+                  </EmptyState>
+                </div>
+              ) : matches.length === 0 ? (
+                <div className={styles.emptyWrap}>
+                  <EmptyState
+                    title="No matching voices"
+                    action={
+                      <Button variant="secondary" onClick={() => setSearch('')}>
+                        Clear search
+                      </Button>
+                    }
+                  >
+                    No {gender} voices matched &ldquo;{search.trim()}&rdquo;. Try another voice name or style.
+                  </EmptyState>
+                </div>
+              ) : (
+                <div className={styles.list} role="radiogroup" aria-label={genderTitle}>
+                  {matches.map((voice) => {
+                    const isSelected = voice.id === selectedId
+                    return (
+                      <div
+                        key={voice.id}
+                        className={isSelected ? `${styles.row} ${styles.rowSelected}` : styles.row}
+                      >
+                        <label className={styles.rowSelect}>
+                          <input
+                            type="radio"
+                            className={styles.radioInput}
+                            name="voice-preset-catalog"
+                            value={voice.id}
+                            checked={isSelected}
+                            onChange={() => handlePickVoice(voice.id)}
+                          />
+                          <span className={styles.radioIndicator} aria-hidden="true" />
+                          <span className={styles.rowText}>
+                            <span className={styles.rowMain}>
+                              <span className={styles.name}>{voice.name}</span>
+                              {voice.characteristics.length > 0 && (
+                                <span
+                                  className={styles.traits}
+                                  role="list"
+                                  aria-label={`${voice.name} characteristics`}
+                                >
+                                  {voice.characteristics.map((trait) => (
+                                    <span key={trait} role="listitem">
+                                      <Pill tone="neutral">{trait}</Pill>
+                                    </span>
+                                  ))}
+                                </span>
+                              )}
+                            </span>
+                            {voice.description && (
+                              <span className={styles.description}>{voice.description}</span>
+                            )}
+                          </span>
+                          {isSelected && <span className={styles.selectedBadge}>Selected</span>}
+                        </label>
+
+                        <div className={styles.rowActions}>{renderSampleControls(voice)}</div>
+                        {renderSampleFeedback(voice)}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className={styles.panelFooter}>
+              <span className={styles.footerCount}>{footerText}</span>
+              <span className={styles.footerHint}>
+                <strong className={styles.escKey}>Esc</strong> to close
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {selectedVoice && (
@@ -513,8 +511,6 @@ export function PresetCatalog({
           {renderSampleFeedback(selectedVoice)}
         </div>
       )}
-
-      {!selectedId && <p className={styles.note}>Select a voice from the Female or Male menu above to continue.</p>}
     </div>
   )
 }

@@ -139,11 +139,15 @@ afterEach(() => {
 })
 
 async function openGenderBox(user: ReturnType<typeof userEvent.setup>, label: 'Female' | 'Male') {
-  const trigger = screen.getByRole('button', { name: /Voice gender/i })
+  const trigger = screen.getByRole('button', { name: /Ready-made voice/i })
   if (trigger.getAttribute('aria-expanded') !== 'true') {
     await user.click(trigger)
   }
-  await user.click(within(screen.getByRole('listbox', { name: 'Voice gender' })).getByRole('option', { name: new RegExp(`^${label}`) }))
+  await user.click(
+    within(screen.getByRole('tablist', { name: 'Voice gender' })).getByRole('tab', {
+      name: new RegExp(`^${label}`),
+    }),
+  )
   return screen.getByRole('radiogroup', { name: `${label} voices` })
 }
 
@@ -214,7 +218,8 @@ describe('VoicePicker (T-590)', () => {
 
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
     expect(onChoice).toHaveBeenLastCalledWith(null)
-    expect(screen.getByText('Select a voice from the Female or Male menu above to continue.')).not.toBeNull()
+    expect(screen.getByText('3 voices in English')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Ready-made voice Select a voice/i })).not.toBeNull()
 
     const femaleBox = await openGenderBox(user, 'Female')
     await user.click(within(femaleBox).getByRole('radio', { name: /Zephyr/ }))
@@ -365,8 +370,8 @@ describe('VoicePicker (T-590)', () => {
 
     // Hindi only has female Kore in fixture; switching to Male shows empty state with quick switch button.
     rerender(<Harness language="Hindi" catalogStatus="ready" onChoice={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: /Voice gender/i }))
-    await user.click(within(screen.getByRole('listbox', { name: 'Voice gender' })).getByRole('option', { name: /^Male/ }))
+    await user.click(screen.getByRole('button', { name: /Ready-made voice/i }))
+    await user.click(within(screen.getByRole('tablist', { name: 'Voice gender' })).getByRole('tab', { name: /^Male/ }))
     expect(screen.getAllByText('No male voices in Hindi').length).toBeGreaterThan(0)
     await user.click(screen.getAllByRole('button', { name: 'Show female voices' })[0])
     expect(screen.getByText('Kore')).not.toBeNull()
@@ -463,54 +468,60 @@ describe('VoicePicker (T-590)', () => {
     expect(screen.getByText('This browser cannot record audio.')).not.toBeNull()
   })
 
-  it('gender dropdown is collapsed by default, opens cascading voice box with search & sample controls, collapses on pick/Escape/outside click, and previews selected voice', async () => {
+  it('dropdown is collapsed by default, opens unified panel with Female/Male tabs, search, footer, and collapses on pick/Escape/outside click', async () => {
     const user = userEvent.setup()
     const onChoice = vi.fn()
     render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
-    const trigger = screen.getByRole('button', { name: /Voice gender/i })
+    expect(screen.getByText('Ready-made voice')).not.toBeNull()
+    expect(screen.getByText('30 voices in English')).not.toBeNull()
+
+    const trigger = screen.getByRole('button', { name: /Ready-made voice/i })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.textContent).toContain('Select voice (30)')
-    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(trigger.textContent).toContain('Select a voice')
+    expect(screen.queryByRole('tablist', { name: 'Voice gender' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: /voices$/i })).toBeNull()
-    // No outside search bar is shown while closed.
     expect(screen.queryByRole('searchbox', { name: 'Search voices' })).toBeNull()
 
-    // Expands only Box 1 (Female / Male) when clicked; side voice box is not open yet.
+    // Clicking trigger opens unified dropdown with Female 14 active, search box, list, and footer.
     await user.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    const menu = screen.getByRole('listbox', { name: 'Voice gender' })
-    expect(within(menu).getByRole('option', { name: /^Female/ }).textContent).toContain('(14)')
-    expect(within(menu).getByRole('option', { name: /^Male/ }).textContent).toContain('(16)')
-    expect(screen.queryByRole('radiogroup', { name: /voices$/i })).toBeNull()
+    const tabs = screen.getByRole('tablist', { name: 'Voice gender' })
+    expect(within(tabs).getByRole('tab', { name: /^Female/ }).textContent).toContain('14')
+    expect(within(tabs).getByRole('tab', { name: /^Male/ }).textContent).toContain('16')
+    const femaleBox = screen.getByRole('radiogroup', { name: 'Female voices' })
+    expect(within(femaleBox).getAllByRole('radio')).toHaveLength(14)
+    expect(within(femaleBox).getByText('Sulafat')).not.toBeNull()
+    expect(within(femaleBox).queryByText('Zubenelgenubi')).toBeNull()
+    expect(screen.getByPlaceholderText('Search female voices by name or style')).not.toBeNull()
+    expect(screen.getByText('Showing 5 of 14 female voices · scroll for more')).not.toBeNull()
+    expect(screen.getByText('to close')).not.toBeNull()
 
-    // Clicking Male opens the Male voices box beside it with sticky search and male voices only.
-    await user.click(within(menu).getByRole('option', { name: /^Male/ }))
+    // Switching to Male updates tab, search placeholder, voice list, and footer count.
+    await user.click(within(tabs).getByRole('tab', { name: /^Male/ }))
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     const maleBox = screen.getByRole('radiogroup', { name: 'Male voices' })
     expect(within(maleBox).getAllByRole('radio')).toHaveLength(16)
     expect(within(maleBox).getByText('Zubenelgenubi')).not.toBeNull()
     expect(within(maleBox).queryByText('Kore')).toBeNull()
-    expect(screen.getByRole('searchbox', { name: 'Search voices' })).not.toBeNull()
+    expect(screen.getByPlaceholderText('Search male voices by name or style')).not.toBeNull()
+    expect(screen.getByText('Showing 5 of 16 male voices · scroll for more')).not.toBeNull()
 
-    // Switching to Female updates the side box to Female voices only.
-    await user.click(within(menu).getByRole('option', { name: /^Female/ }))
-    const femaleBox = screen.getByRole('radiogroup', { name: 'Female voices' })
-    expect(within(femaleBox).getAllByRole('radio')).toHaveLength(14)
-    expect(within(femaleBox).getByText('Sulafat')).not.toBeNull()
-    expect(within(femaleBox).queryByText('Zubenelgenubi')).toBeNull()
+    // Switching back to Female shows Female voices again.
+    await user.click(within(tabs).getByRole('tab', { name: /^Female/ }))
+    const reopenedFemale = screen.getByRole('radiogroup', { name: 'Female voices' })
 
-    // Playing and pausing a sample inside the side box keeps both boxes open.
-    await user.click(within(femaleBox).getByRole('button', { name: 'Play the Sulafat sample' }))
-    expect(await within(femaleBox).findByRole('button', { name: 'Pause the Sulafat sample' })).not.toBeNull()
+    // Playing and pausing a sample inside the box keeps the dropdown open.
+    await user.click(within(reopenedFemale).getByRole('button', { name: 'Play the Sulafat sample' }))
+    expect(await within(reopenedFemale).findByRole('button', { name: 'Pause the Sulafat sample' })).not.toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
 
-    // Picking a voice inside the side box selects it, updates trigger & summary, and collapses both boxes.
-    await user.click(within(femaleBox).getByRole('radio', { name: /Sulafat/ }))
+    // Picking a voice selects it, updates trigger & summary, and collapses the panel.
+    await user.click(within(reopenedFemale).getByRole('radio', { name: /Sulafat/ }))
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.textContent).toContain('Sulafat · Female')
-    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(trigger.textContent).toContain('Sulafat · Warm · Female')
+    expect(screen.queryByRole('tablist', { name: 'Voice gender' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Female voices' })).toBeNull()
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'sulafat' })
     const summary = screen.getByTestId('selected-voice-summary')
@@ -519,21 +530,21 @@ describe('VoicePicker (T-590)', () => {
     await user.click(within(summary).getByRole('button', { name: 'Stop the Sulafat sample' }))
     expect(within(summary).getByRole('button', { name: 'Play the Sulafat sample' })).not.toBeNull()
 
-    // Closes both boxes on Escape and restores focus to trigger.
+    // Closes dropdown on Escape and restores focus to trigger.
     await openGenderBox(user, 'Male')
     expect(screen.getByRole('radiogroup', { name: 'Male voices' })).not.toBeNull()
     await user.keyboard('{Escape}')
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('tablist', { name: 'Voice gender' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Male voices' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
 
-    // Closes both boxes on outside click.
+    // Closes dropdown on outside click.
     await openGenderBox(user, 'Female')
     expect(screen.getByRole('radiogroup', { name: 'Female voices' })).not.toBeNull()
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('listbox', { name: 'Voice gender' })).toBeNull()
+    expect(screen.queryByRole('tablist', { name: 'Voice gender' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Female voices' })).toBeNull()
   })
 
@@ -543,8 +554,8 @@ describe('VoicePicker (T-590)', () => {
     render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
     await user.click(screen.getByRole('radio', { name: /Choose a ready-made voice/ }))
 
-    const trigger = screen.getByRole('button', { name: /Voice gender/i })
-    expect(trigger.textContent).toContain('Select voice (30)')
+    const trigger = screen.getByRole('button', { name: /Ready-made voice/i })
+    expect(trigger.textContent).toContain('Select a voice')
     const femaleBox = await openGenderBox(user, 'Female')
     expect(within(femaleBox).getAllByRole('radio')).toHaveLength(14)
     expect((within(femaleBox).getByRole('button', { name: 'Play the Aria 14 sample' }) as HTMLButtonElement).disabled).toBe(true)
@@ -572,7 +583,7 @@ describe('VoicePicker (T-590)', () => {
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'zubenelgenubi' })
   })
 
-  it('filters voices by name and style inside the cascading box and restores all voices on Clear search', async () => {
+  it('filters voices by name and style inside the dropdown box and restores all voices on Clear search', async () => {
     const user = userEvent.setup()
     const onChoice = vi.fn()
     render(<Harness opts={thirtyPresets} onChoice={onChoice} />)
@@ -580,27 +591,30 @@ describe('VoicePicker (T-590)', () => {
     const femaleBox = await openGenderBox(user, 'Female')
     await user.click(within(femaleBox).getByRole('radio', { name: /Kore/ }))
 
-    // Reopen Female box and filter by style ("warm").
+    // Reopen Female tab and filter by style ("warm").
     await openGenderBox(user, 'Female')
     const search = screen.getByRole('searchbox', { name: 'Search voices' })
     await user.type(search, 'warm')
     const filteredFemale = screen.getByRole('radiogroup', { name: 'Female voices' })
     expect(within(filteredFemale).getAllByRole('radio')).toHaveLength(1)
     expect(within(filteredFemale).getByText('Sulafat')).not.toBeNull()
+    expect(screen.getByText('Showing 1 of 14 female voices')).not.toBeNull()
     expect(onChoice).toHaveBeenLastCalledWith({ kind: 'preset', presetId: 'kore' })
 
-    // Switching gender clears previous search; filter by name ("zub") in Male box.
+    // Switching gender clears previous search; filter by name ("zub") in Male tab.
     await openGenderBox(user, 'Male')
     const maleSearch = screen.getByRole('searchbox', { name: 'Search voices' })
     await user.type(maleSearch, 'zub')
     const filteredMale = screen.getByRole('radiogroup', { name: 'Male voices' })
     expect(within(filteredMale).getAllByRole('radio')).toHaveLength(1)
     expect(within(filteredMale).getByText('Zubenelgenubi')).not.toBeNull()
+    expect(screen.getByText('Showing 1 of 16 male voices')).not.toBeNull()
 
     // Non-matching search shows empty state inside the box with working Clear search button.
     await user.clear(maleSearch)
     await user.type(maleSearch, 'no-such-voice')
     expect(screen.getByRole('heading', { name: 'No matching voices' })).not.toBeNull()
+    expect(screen.getByText('0 of 16 male voices')).not.toBeNull()
     await user.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(within(screen.getByRole('radiogroup', { name: 'Male voices' })).getAllByRole('radio')).toHaveLength(16)
   })
