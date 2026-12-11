@@ -133,7 +133,12 @@ export function VoicePicker({
   return (
     <div className={styles.picker}>
       <SelectableCardGroup legend="Voice" hint="Who the voice should sound like." error={error}>
-        <SelectableCard label="Default voice" checked={mode === 'default'} onChange={() => setChosen('default')} />
+        <SelectableCard
+          label="Default voice"
+          description="A natural voice picked for your language."
+          checked={mode === 'default'}
+          onChange={() => setChosen('default')}
+        />
         <SelectableCard
           label="Choose a ready-made voice"
           checked={mode === 'preset'}
