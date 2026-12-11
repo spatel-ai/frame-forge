@@ -264,3 +264,80 @@ def test_mock_clone_ids_and_silence(settings, tmp_path):
     with pytest.raises(ProviderError):
         asyncio.run(mock.clone_voice(wav(tmp_path / "c.wav", silent=True), "Hello.", "English"))
     assert mock.clone_count == 3
+
+
+def test_mock_clone_deterministic_case_b_outcomes(settings, tmp_path):
+    """US-042 AC2 Case B: MockProvider deterministically simulates delayed completion,
+    lock_in_fails, confirmed_failure, and unknown without extra clone_voice calls."""
+    mock = MockProvider(settings)
+    sample = wav(tmp_path / "d.wav")
+    accepted: list[str] = []
+    token = providers._clone_accepted_callback.set(accepted.append)
+    try:
+        # 1. Delayed completion: pending on first poll, done on second poll.
+        mock.next_clone_outcome = "delayed"
+        with pytest.raises(providers.CloneOutcomeUnknown) as caught:
+            asyncio.run(mock.clone_voice(sample, "Hello.", "English"))
+        req_id = caught.value.request_id
+        assert req_id is not None and accepted[-1] == req_id
+        assert asyncio.run(mock.poll_clone(req_id)).state == "pending"
+        done = asyncio.run(mock.poll_clone(req_id))
+        assert done.state == "done" and done.provider_voice_id.startswith("mock-clone-")
+
+        # 2. Confirmed failure after acceptance.
+        mock.next_clone_outcome = "confirmed_failure"
+        with pytest.raises(providers.CloneOutcomeUnknown) as caught_fail:
+            asyncio.run(mock.clone_voice(sample, "Hello.", "English"))
+        assert asyncio.run(mock.poll_clone(caught_fail.value.request_id)).state == "failed"
+
+        # 3. Unknown outcome.
+        mock.next_clone_outcome = "unknown"
+        with pytest.raises(providers.CloneOutcomeUnknown) as caught_unk:
+            asyncio.run(mock.clone_voice(sample, "Hello.", "English"))
+        assert asyncio.run(mock.poll_clone(caught_unk.value.request_id)).state == "unknown"
+
+        # 4. Lock-in failure preserves provider_voice_id.
+        mock.next_clone_outcome = "lock_in_fails"
+        with pytest.raises(CloneLockInFailed) as caught_lock:
+            asyncio.run(mock.clone_voice(sample, "Hello.", "English"))
+        assert caught_lock.value.provider_voice_id.startswith("mock-clone-")
+    finally:
+        providers._clone_accepted_callback.reset(token)
+
+
+@pytest.mark.parametrize(
+    "flag, env, provider, expected",
+    [
+        (None, "development", "mock", False),
+        ("false", "development", "mock", False),
+        ("true", "development", "mock", True),
+        ("true", "production", "mock", False),
+        ("true", "development", "fal", False),
+        ("true", "production", "fal", False),
+    ],
+)
+def test_allows_unverified_voice_cloning_settings_guard(monkeypatch, flag, env, provider, expected):
+    """Local testing exception applies ONLY when flag=true, env=development, and provider=mock."""
+    if flag is None:
+        monkeypatch.delenv("ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL", raising=False)
+    else:
+        monkeypatch.setenv("ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL", flag)
+    monkeypatch.setenv("AVATAR_ENV", env)
+    monkeypatch.setenv("AVATAR_PROVIDER", provider)
+    if provider == "fal":
+        monkeypatch.setenv("FAL_KEY", "test-fal-key-not-used")
+    if env == "production":
+        monkeypatch.setenv("AVATAR_PAYMENTS", "razorpay")
+        monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_test")
+        monkeypatch.setenv("RAZORPAY_KEY_SECRET", "secret")
+        monkeypatch.setenv("USER_EMAIL", "test@example.com")
+        monkeypatch.setenv("USER_EMAIL_PASSWORD", "app-password")
+        monkeypatch.setenv("AVATAR_S3_BUCKET", "test-bucket")
+    s = Settings()
+    assert s.allows_unverified_voice_cloning is expected
+
+
+def test_allows_unverified_voice_cloning_rejects_invalid_value(monkeypatch):
+    monkeypatch.setenv("ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL", "maybe")
+    with pytest.raises(ValueError, match="ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL"):
+        Settings()

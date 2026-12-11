@@ -78,6 +78,18 @@ def _cloning_enabled_from_env() -> bool:
     return value == "true"
 
 
+def _allow_unverified_voice_cloning_local_from_env() -> bool:
+    """ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL as "true" or "false" (defaults to False)."""
+    value = os.getenv("ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL", "").strip().lower()
+    if not value:
+        return False
+    if value not in ("true", "false"):
+        raise ValueError(
+            f"ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL must be 'true' or 'false', not {value!r}."
+        )
+    return value == "true"
+
+
 def _data_dir_from_env() -> Path:
     """Resolve AVATAR_DATA_DIR; relative paths (including default "data") anchor to backend/
     so stored assets like voice-samples resolve consistently from any working directory."""
@@ -294,6 +306,11 @@ class Settings:
     # AVATAR_CLONING_ENABLED=true|false; unset, it is on only with the mock provider, so real
     # cloning stays off until the owner turns it on after the live test (R-94).
     cloning_enabled: bool = field(default_factory=lambda: _cloning_enabled_from_env())
+    # Local-testing-only flag allowing unverified users to test POST /my-voices when
+    # AVATAR_ENV=development and AVATAR_PROVIDER=mock. Defaults to False.
+    allow_unverified_voice_cloning_local: bool = field(
+        default_factory=_allow_unverified_voice_cloning_local_from_env
+    )
     # Cloning has its own consent (D-073 applies; the copy outlives a delete here, Q-23).
     clone_consent_text: str = (
         "This is my own voice. I agree to it being sent to our voice provider to make a copy of "
@@ -443,3 +460,12 @@ class Settings:
     def clone_tts_model(self) -> str:
         """The speech model that speaks in a cloned voice: the existing MiniMax model."""
         return self.minimax_model
+
+    @property
+    def allows_unverified_voice_cloning(self) -> bool:
+        """True only when local testing exception is explicitly enabled in development + mock."""
+        return (
+            self.allow_unverified_voice_cloning_local
+            and self.environment == "development"
+            and self.provider == "mock"
+        )

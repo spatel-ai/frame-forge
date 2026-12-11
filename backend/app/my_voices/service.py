@@ -14,11 +14,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import Connection, Engine, Row, Table, func, insert, select, update
+from sqlalchemy.exc import IntegrityError
 
 from ..core.config import Settings
 from ..core.errors import ApiError
 from ..media.recording import PreparedRecording
-from ..providers import CloneLockInFailed, Provider, ProviderError
+from ..providers import (
+    CloneLockInFailed,
+    CloneOutcomeUnknown,
+    Provider,
+    ProviderError,
+    _clone_accepted_callback,
+)
 from ..wallet import ledger
 from .models import CLONING, FAILED, NEEDS_REVIEW, READY, ClonedVoice
 
@@ -27,6 +34,7 @@ log = logging.getLogger("avatar")
 voices: Table = ClonedVoice.__table__  # type: ignore[assignment]
 
 SAMPLE_FILE = "sample.wav"
+RECONCILE_EVERY_SECONDS = 30.0
 
 CLEAR_FAILURE = (
     "We could not make a voice from this recording. The {price} credits were returned. "
@@ -134,6 +142,17 @@ class MyVoiceService:
             raise ApiError(404, "We could not find that voice.", "voice_not_found")
         return voice
 
+    def get_by_idempotency_key(self, user_id: str, idempotency_key: str) -> dict | None:
+        """Existing non-failed voice for `(user_id, idempotency_key)`, or None."""
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(voices).where(
+                    voices.c.user_id == user_id,
+                    voices.c.idempotency_key == idempotency_key,
+                )
+            ).first()
+        return to_dict(row) if row else None
+
     def check_cap(self, user_id: str) -> None:
         with self.engine.connect() as conn:
             used = count_active(conn, user_id)
@@ -150,12 +169,23 @@ class MyVoiceService:
     # ---- create ----------------------------------------------------------------------------
 
     def create(
-        self, user_id: str, name: str, recording: PreparedRecording, consent_version: str
+        self,
+        user_id: str,
+        name: str,
+        recording: PreparedRecording,
+        consent_version: str,
+        *,
+        idempotency_key: str | None = None,
     ) -> dict:
         """Insert the voice at `cloning` and charge `clone_price_credits` in ONE transaction, then
         start the clone in the background. The charge locks the user's wallet row first, so the
-        cap is counted again under that lock and two requests at once cannot pass it. If the
-        charge or the cap fails, no row, no ledger entry and no file remain."""
+        cap is counted again under that lock and two requests at once cannot pass it. If
+        `idempotency_key` is set and already exists for this user, return the existing row without
+        charging or cloning again (concurrent races roll back via the partial unique index)."""
+        if idempotency_key is not None:
+            existing = self.get_by_idempotency_key(user_id, idempotency_key)
+            if existing is not None:
+                return existing
         voice_id = uuid.uuid4().hex
         folder = self.voice_dir(voice_id)
         price = self.settings.clone_price_credits
@@ -174,6 +204,7 @@ class MyVoiceService:
                         user_id=user_id,
                         name=name,
                         status=CLONING,
+                        idempotency_key=idempotency_key,
                         languages=",".join(self.settings.clone_languages),
                         sample_seconds=recording.duration_seconds,
                         consent_version=consent_version,
@@ -183,6 +214,13 @@ class MyVoiceService:
                     )
                     .returning(*voices.c)
                 ).one()
+        except IntegrityError:
+            shutil.rmtree(folder, ignore_errors=True)
+            if idempotency_key is not None:
+                existing = self.get_by_idempotency_key(user_id, idempotency_key)
+                if existing is not None:
+                    return existing
+            raise
         except BaseException as exc:
             shutil.rmtree(folder, ignore_errors=True)
             if isinstance(exc, ledger.InsufficientCredits):
@@ -206,6 +244,9 @@ class MyVoiceService:
         # The lock-in is spoken in the first clone language; the voice serves all of them.
         language = self.settings.clone_languages[0]
         unknown = UNKNOWN_OUTCOME.format(price=price)
+        token = _clone_accepted_callback.set(
+            lambda request_id: self._record_request_id(voice_id, request_id)
+        )
         try:
             try:
                 cloned = await self.provider.clone_voice(
@@ -213,9 +254,14 @@ class MyVoiceService:
                 )
             except ProviderError:
                 # A clear refusal: nothing was cloned, so the charge is returned (D-079).
+                # Clear idempotency_key so a refunded failure can be retried with the same key.
                 log.exception("cloning voice %s failed", voice_id)
                 self._finish_logged(
-                    voice_id, FAILED, refund=True, failure_reason=CLEAR_FAILURE.format(price=price)
+                    voice_id,
+                    FAILED,
+                    refund=True,
+                    idempotency_key=None,
+                    failure_reason=CLEAR_FAILURE.format(price=price),
                 )
                 return
             except CloneLockInFailed as exc:
@@ -227,6 +273,13 @@ class MyVoiceService:
                     failure_reason=unknown,
                 )
                 return
+            except CloneOutcomeUnknown as exc:
+                log.exception("cloning voice %s ended with an unknown outcome", voice_id)
+                extra: dict[str, object] = {"failure_reason": unknown}
+                if exc.request_id:
+                    extra["provider_request_id"] = exc.request_id
+                self._finish_logged(voice_id, NEEDS_REVIEW, **extra)
+                return
             except Exception:
                 # Unknown outcome: the provider may have made (and billed) the clone. For staff.
                 log.exception("cloning voice %s ended with an unknown outcome", voice_id)
@@ -236,7 +289,7 @@ class MyVoiceService:
                 preview_file = f"preview.{cloned.preview.extension}"
                 (folder / preview_file).write_bytes(cloned.preview.data)
             except Exception:
-                # The paid clone succeeded; keep its id so staff can mark it ready.
+                # The paid clone succeeded; keep its id so reconciliation or staff can finish it.
                 log.exception("could not store the preview of voice %s", voice_id)
                 self._finish_logged(
                     voice_id,
@@ -252,8 +305,30 @@ class MyVoiceService:
                 preview_file=preview_file,
             )
         finally:
+            _clone_accepted_callback.reset(token)
             # The raw sample is not needed after the attempt; only the preview is kept.
             sample.unlink(missing_ok=True)
+
+    def _record_request_id(self, voice_id: str, request_id: str) -> None:
+        """Persist the provider request id as soon as the provider accepts the clone."""
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    update(voices)
+                    .where(voices.c.id == voice_id, voices.c.provider_request_id.is_(None))
+                    .values(provider_request_id=request_id, updated_at=_now())
+                )
+        except Exception:
+            log.exception("could not persist provider_request_id for voice %s", voice_id)
+
+    def _record_provider_voice_id(self, voice_id: str, provider_voice_id: str) -> None:
+        """Persist provider_voice_id on a needs_review voice without leaving needs_review."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                update(voices)
+                .where(voices.c.id == voice_id, voices.c.status == NEEDS_REVIEW)
+                .values(provider_voice_id=provider_voice_id, updated_at=_now())
+            )
 
     def _finish_logged(self, voice_id: str, status: str, **kwargs: object) -> None:
         try:
@@ -295,6 +370,88 @@ class MyVoiceService:
                 "%d voice(s) interrupted while cloning moved to needs_review", result.rowcount
             )
         return result.rowcount
+
+    # ---- needs_review reconciliation -------------------------------------------------------
+
+    async def reconcile_once(self) -> int:
+        """Reconcile `needs_review` voices without ever re-submitting `clone_voice()`.
+        Returns the number of voices transitioned to `ready` or `failed`."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(voices)
+                .where(voices.c.status == NEEDS_REVIEW, voices.c.deleted_at.is_(None))
+                .order_by(voices.c.created_at)
+            ).all()
+        resolved = 0
+        for row in rows:
+            voice = to_dict(row)
+            if await self._reconcile_one(voice):
+                resolved += 1
+        return resolved
+
+    async def _reconcile_one(self, voice: dict) -> bool:
+        voice_id = voice["id"]
+        provider_voice_id = voice.get("provider_voice_id")
+        provider_request_id = voice.get("provider_request_id")
+        price = self.settings.clone_price_credits
+
+        if not provider_voice_id:
+            if not provider_request_id:
+                return False
+            try:
+                poll = await self.provider.poll_clone(provider_request_id)
+            except Exception:
+                log.exception("reconciling clone %s failed while polling", voice_id)
+                return False
+            if poll.state == "failed":
+                return finish(
+                    self.engine,
+                    voice_id,
+                    FAILED,
+                    from_status=NEEDS_REVIEW,
+                    refund=True,
+                    idempotency_key=None,
+                    failure_reason=CLEAR_FAILURE.format(price=price),
+                )
+            if poll.state != "done" or not poll.provider_voice_id:
+                return False
+            provider_voice_id = poll.provider_voice_id
+            self._record_provider_voice_id(voice_id, provider_voice_id)
+
+        return await self._recover_preview_and_mark_ready(voice_id, provider_voice_id)
+
+    async def _recover_preview_and_mark_ready(self, voice_id: str, provider_voice_id: str) -> bool:
+        language = self.settings.clone_languages[0]
+        try:
+            preview = await self.provider.synthesize_speech(
+                self.settings.clone_lock_in_text[language],
+                language,
+                custom_voice_id=provider_voice_id,
+            )
+            folder = self.voice_dir(voice_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            preview_file = f"preview.{preview.extension}"
+            (folder / preview_file).write_bytes(preview.data)
+        except Exception:
+            log.exception("recovering preview for voice %s failed", voice_id)
+            return False
+        return finish(
+            self.engine,
+            voice_id,
+            READY,
+            from_status=NEEDS_REVIEW,
+            provider_voice_id=provider_voice_id,
+            preview_file=preview_file,
+            failure_reason=None,
+        )
+
+    async def run_reconciler(self) -> None:
+        while True:
+            await asyncio.sleep(RECONCILE_EVERY_SECONDS)
+            try:
+                await self.reconcile_once()
+            except Exception:
+                log.exception("voice clone reconciliation run failed")
 
     # ---- delete ----------------------------------------------------------------------------
 

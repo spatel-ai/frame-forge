@@ -59,7 +59,17 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
   const stop = useCallback(() => {
     if (timer.current) clearInterval(timer.current)
     timer.current = null
-    if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop()
+    const rec = recorder.current
+    if (rec && rec.state !== 'inactive') {
+      if (rec.state === 'recording' && typeof rec.requestData === 'function') {
+        try {
+          rec.requestData()
+        } catch {
+          /* ignore if unsupported */
+        }
+      }
+      rec.stop()
+    }
   }, [])
 
   const reset = useCallback(() => {
@@ -105,7 +115,7 @@ export function useRecorder({ maxSeconds }: { maxSeconds: number }) {
         setState('recorded')
       }
       recorder.current = rec
-      rec.start()
+      rec.start(250)
       setState('recording')
       let elapsed = 0
       timer.current = setInterval(() => {

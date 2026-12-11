@@ -71,10 +71,13 @@ def create_app(
         poller = asyncio.create_task(service.run_poller()) if start_poller else None
         # T-405: ask Razorpay about unpaid orders every 5 minutes, like the job poller.
         reconciler = asyncio.create_task(payments.run_reconciler()) if start_poller else None
+        my_voices_reconciler = (
+            asyncio.create_task(my_voices.run_reconciler()) if start_poller else None
+        )
         try:
             yield
         finally:
-            for task in (poller, reconciler):
+            for task in (poller, reconciler, my_voices_reconciler):
                 if task:
                     task.cancel()
                     with suppress(asyncio.CancelledError):

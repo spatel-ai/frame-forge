@@ -1,11 +1,40 @@
-.form { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.section { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.stack { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; min-width: 0; }
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  padding-inline: var(--space-2);
+  padding-bottom: var(--space-2);
+  box-sizing: border-box;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.stack { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; width: 100%; min-width: 0; box-sizing: border-box; }
 .stack > button, .section > button { min-height: var(--target-min); align-self: flex-start; }
 .heading { margin: 0; font-size: var(--text-body-size); font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
 .note { margin: 0; color: var(--color-ink-soft); font-size: var(--text-caption-size); overflow-wrap: anywhere; }
 .price { margin: 0; font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
 .error { margin: 0; color: var(--color-danger); font-size: var(--text-caption-size); overflow-wrap: anywhere; }
-.script { margin: 0; padding: var(--space-3); overflow-wrap: anywhere; background: var(--color-surface); border: var(--line-width) solid var(--color-line); border-radius: var(--radius-card); }
+.script {
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--space-3);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  line-height: var(--text-body-line);
+  background: var(--color-surface);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+.wordSpoken { background: var(--color-primary-soft); color: var(--color-primary-strong); border-radius: var(--space-1); padding: 0 2px; font-weight: var(--text-title-weight); transition: background var(--motion-fast) ease, color var(--motion-fast) ease; }
+.wordCurrent { text-decoration: underline; text-decoration-color: var(--color-primary); text-underline-offset: 3px; }
 .timer { margin: 0; font-weight: var(--text-title-weight); font-variant-numeric: tabular-nums; }
 .audio { width: 100%; max-width: 100%; min-height: var(--target-min); }

@@ -82,6 +82,7 @@ def refund(engine: Engine, voice_id: str, price: int) -> tuple[int, str]:
         FAILED,
         from_status=status,
         refund=True,
+        idempotency_key=None,
         failure_reason=REFUNDED.format(price=price),
     ):
         return 1, "The voice changed meanwhile; nothing written. Run the command again."
@@ -105,7 +106,12 @@ def mark_ready(engine: Engine, voice_id: str, provider_voice_id: str) -> tuple[i
 
 def mark_failed(engine: Engine, voice_id: str) -> tuple[int, str]:
     if not finish(
-        engine, voice_id, FAILED, from_status=NEEDS_REVIEW, failure_reason=FAILED_BY_STAFF
+        engine,
+        voice_id,
+        FAILED,
+        from_status=NEEDS_REVIEW,
+        idempotency_key=None,
+        failure_reason=FAILED_BY_STAFF,
     ):
         return 2, "Refused: only a needs_review voice can be marked failed."
     return 0, "The voice is now failed; the charge is kept."

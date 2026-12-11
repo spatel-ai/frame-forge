@@ -25,7 +25,7 @@ CHARGE = (
 
 def test_0016_up_and_down(empty_schema):
     cfg = empty_schema.alembic_config()
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0016")
     engine = create_engine(empty_schema.url, poolclass=NullPool)
     try:
         insp = inspect(engine)
@@ -54,6 +54,50 @@ def test_0016_up_and_down(empty_schema):
         with pytest.raises(IntegrityError, match="ck_ledger_entries_kind"):
             with engine.begin() as conn:
                 conn.execute(text(CHARGE), {"id": "c2"})
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
+
+
+def test_0018_up_and_down(empty_schema):
+    """US-042 migration 0018: idempotency_key (partial unique per user) and
+    provider_request_id go up and down cleanly while keeping NULL rows valid."""
+    cfg = empty_schema.alembic_config()
+    command.upgrade(cfg, "0017")
+    engine = create_engine(empty_schema.url, poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(USER))
+            conn.execute(text(VOICE), {"id": "v_existing", "name": "Existing", "status": "ready"})
+        command.upgrade(cfg, "0018")
+        insp = inspect(engine)
+        cols = {c["name"] for c in insp.get_columns("cloned_voices")}
+        assert {"idempotency_key", "provider_request_id"} <= cols
+        # Multiple NULL idempotency_key rows remain valid; duplicate non-NULL per user fails.
+        with engine.begin() as conn:
+            conn.execute(text(VOICE), {"id": "v_null_2", "name": "NullTwo", "status": "ready"})
+            conn.execute(
+                text(
+                    "INSERT INTO cloned_voices (id, user_id, name, status, idempotency_key, "
+                    "languages, sample_seconds, consent_version, consent_at, created_at, "
+                    "updated_at) VALUES ('v_k1', 'u1', 'K1', 'cloning', 'key-1', 'English', 12, "
+                    "'v', now(), now(), now())"
+                )
+            )
+        with pytest.raises(IntegrityError, match="ix_cloned_voices_user_idempotency_key"):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO cloned_voices (id, user_id, name, status, idempotency_key, "
+                        "languages, sample_seconds, consent_version, consent_at, created_at, "
+                        "updated_at) VALUES ('v_k2', 'u1', 'K2', 'cloning', 'key-1', 'English', "
+                        "12, 'v', now(), now(), now())"
+                    )
+                )
+        command.downgrade(cfg, "0017")
+        cols_after = {c["name"] for c in inspect(engine).get_columns("cloned_voices")}
+        assert "idempotency_key" not in cols_after
+        assert "provider_request_id" not in cols_after
         command.upgrade(cfg, "head")
     finally:
         engine.dispose()
