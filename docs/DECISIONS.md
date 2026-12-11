@@ -1371,3 +1371,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** 2 MB in the image; Latin only (Gurmukhi needs Noto Sans Gurmukhi plus complex-script shaping, R-101).
 
 **Validation:** Branding tests render text with it; `render_brand_clips` refuses with a clear error if the file is missing.
+
+## D-087 — Paid fal.ai Gemini is the default speech route; Kokoro or Piper sit behind the voice adapter as fallback (US-048)
+
+**Status:** Proposed (engineering default, 2026-12-11; live 20+5 benchmark awaits Gate C owner approval) · 2026-12-11 · Area: backend
+
+**Choice:** Keep the paid `fal.ai` route (`fal-ai/gemini-3.1-flash-tts`) as the default speech route rather than Google AI Studio's free tier. Name **`Kokoro`** (already integrated via `AVATAR_VOICE=kokoro` in `FalProvider.synthesize_speech`) or **`Piper`** (self-hosted local TTS) as the fallback behind the `Provider` voice adapter (`docs/GEMINI-VOICE-ROUTE-DECISION.md`).
+
+**Alternatives:** Route speech synthesis through Google AI Studio's unpaid free tier.
+
+**Why:** Google AI Studio's free tier imposes per-project RPM/TPM/RPD daily caps and its terms permit inputs/outputs to be used to improve Google products (including human review). Because customer video scripts are private, the paid route is the default unless the owner explicitly decides otherwise.
+
+**Trade-off:** Every live speech request pays fal.ai (`$0.05` per `1,000` characters for Gemini; `$0.02` for Kokoro fallback on English/Hindi) instead of `$0.00` free-tier quota, and Kokoro lacks Punjabi/30-voice parity while Piper would require hosting voice models on the backend server.
+
+**Validation:** `backend/app/voice_presets/bench_limits.py` (`20` sequential + `5` parallel harness with `--confirm-paid-run` Gate C guard) and `backend/tests/test_us048_voice_limits.py` (`MOCK-VERIFIED`: 20+5 mock run, simulated `429` tracking, Gate C refusal, and Kokoro fallback routing). Live `fal.ai` run awaits owner approval (`Gate C`).
