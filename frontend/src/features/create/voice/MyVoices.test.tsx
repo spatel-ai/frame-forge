@@ -137,7 +137,8 @@ describe('My voices (T-593)', () => {
   })
 
   it('R-93 the option is shown for a clone language and a ready voice is chosen', async () => {
-    const { user, onChoice } = renderPicker()
+    const onChoice = vi.fn()
+    const { user } = renderPicker(options, 'English', onChoice)
     await chooseMine(user)
     expect(await screen.findByRole('option', { name: 'Shop voice' })).not.toBeNull()
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v1' }))
@@ -225,10 +226,10 @@ describe('My voices (T-593)', () => {
     await submitClone(user)
     expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1', expect.any(String))
     expect(await screen.findByText(/This can take a minute/)).not.toBeNull()
+    vi.mocked(listMyVoices).mockResolvedValue(list([voice({ id: 'new', name: 'Mine' })]))
     expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
     expect(getMyVoice).toHaveBeenCalledWith('new')
     expect(vi.mocked(getWallet).mock.calls.length).toBeGreaterThan(1)
-    vi.mocked(listMyVoices).mockResolvedValue(list([voice({ id: 'new', name: 'Mine' })]))
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'new' }))
   }, 15000)
 
@@ -603,6 +604,77 @@ describe('My voices (T-593)', () => {
     const thirdKey = vi.mocked(createMyVoice).mock.calls[2][3]
     expect(thirdKey).not.toBe(firstKey)
   }, 15000)
+
+  it('R-93 keeps newly cloned voice selected when another ready voice already exists before list refetches', async () => {
+    const existing = voice({ id: 'v1', name: 'Existing voice', status: 'ready' })
+    const created = voice({ id: 'v2', name: 'Second voice', status: 'cloning' })
+    const readyNew = voice({ id: 'v2', name: 'Second voice', status: 'ready' })
+    let releaseRefetch!: (v: MyVoices) => void
+    const pendingRefetch = new Promise<MyVoices>((resolve) => {
+      releaseRefetch = resolve
+    })
+    vi.mocked(listMyVoices)
+      .mockResolvedValueOnce(list([existing]))
+      .mockReturnValue(pendingRefetch)
+    vi.mocked(createMyVoice).mockResolvedValue(created)
+    vi.mocked(getMyVoice).mockResolvedValue(readyNew)
+
+    const onChoice = vi.fn()
+    const { user } = renderPicker(options, 'English', onChoice)
+    await chooseMine(user)
+    expect(await screen.findByRole('option', { name: 'Existing voice' })).not.toBeNull()
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v1' }))
+
+    await user.click(screen.getByRole('button', { name: 'Record a new voice' }))
+    await user.type(screen.getByLabelText('Name this voice'), 'Second voice')
+    await record(user, 2)
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+
+    expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
+    // Even before the invalidated listMyVoices refetch finishes, selection stays on v2 and does not revert to v1.
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v2' }))
+    expect(onChoice.mock.calls.at(-1)?.[0]).toEqual({ kind: 'my_voice', myVoiceId: 'v2' })
+
+    await act(async () => {
+      releaseRefetch(list([readyNew, existing]))
+      await Promise.resolve()
+    })
+    expect(onChoice.mock.calls.at(-1)?.[0]).toEqual({ kind: 'my_voice', myVoiceId: 'v2' })
+  }, 15000)
+
+  it('R-93 clears stale delete error across dialogs and stops playing preview on delete', async () => {
+    const pauseSpy = vi.fn()
+    vi.stubGlobal('Audio', class { play = play; pause = pauseSpy; onended = null })
+    const v1 = voice({ id: 'v1', name: 'Voice A' })
+    const v2 = voice({ id: 'v2', name: 'Voice B' })
+    vi.mocked(listMyVoices).mockResolvedValue(list([v1, v2]))
+    vi.mocked(deleteMyVoice)
+      .mockRejectedValueOnce(new Error('Delete failed on A'))
+      .mockResolvedValueOnce(undefined)
+
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await screen.findByRole('option', { name: 'Voice A' })
+
+    // Trigger a failed delete on Voice A, then cancel.
+    await user.click(screen.getByRole('button', { name: 'Delete Voice A' }))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    expect(await screen.findByText('Delete failed on A')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Keep voice' }))
+
+    // Opening Delete for Voice B must not show Voice A's stale error.
+    await user.click(screen.getByRole('button', { name: 'Delete Voice B' }))
+    expect(screen.queryByText('Delete failed on A')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Keep voice' }))
+
+    // Start preview of Voice A, then delete Voice A -> playback stops.
+    await user.click(screen.getAllByRole('button', { name: 'Play the Voice A preview' })[0])
+    await waitFor(() => expect(play).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'Delete Voice A' }))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalled())
+  })
 })
 
 describe('My voices requests (T-593)', () => {

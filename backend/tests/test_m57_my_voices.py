@@ -538,7 +538,12 @@ def test_staff_list_refund_once_mark_ready_mark_failed(owner, settings, capsys):
 
     assert staff.main(["list"], settings=settings) == 0
     out = capsys.readouterr().out
-    assert all(v in out for v in (a, b, c)) and "3 voice(s) need review" in out
+    assert (
+        all(v in out for v in (a, b, c))
+        and "req_id=" in out
+        and "preview_tries=0" in out
+        and "3 voice(s) need review" in out
+    )
 
     assert staff.main(["refund", a], settings=settings) == 0
     assert staff.main(["refund", a], settings=settings) == 1  # once only
@@ -1018,7 +1023,9 @@ def test_fal_provider_path_record_clone_save_id_then_speak_a_script(
             client, "SELECT provider_voice_id FROM cloned_voices WHERE id = :i", i=voice["id"]
         )
         assert saved == "fal-voice-e2e"
-        assert client.get(f"/api/v1/my-voices/{voice['id']}/preview").status_code == 200
+        preview = client.get(f"/api/v1/my-voices/{voice['id']}/preview")
+        assert preview.status_code == 200
+        assert preview.headers.get("cache-control") == "private"
 
         job = client.post(
             "/api/v1/jobs",

@@ -10,6 +10,7 @@ import {
   myVoiceKey,
   myVoicesKey,
   type MyVoice,
+  type MyVoices,
 } from '../../../api/client'
 import { Banner, Dialog, DialogActions } from '../../../components/feedback'
 import { AudioPlayer, Button, Checkbox, TextField } from '../../../components/form'
@@ -409,10 +410,21 @@ function Progress({
   useEffect(() => {
     if (voice.status === 'cloning' || done.current) return
     done.current = true
+    // Keep the cached voice list aligned synchronously before onReady selects this voice,
+    // so MyVoicesPanel does not revert selection to an older voice while listMyVoices refetches.
+    queryClient.setQueryData<MyVoices>(myVoicesKey, (prev) => {
+      if (!prev) return prev
+      const exists = prev.voices.some((v) => v.id === voice.id)
+      const voices = exists
+        ? prev.voices.map((v) => (v.id === voice.id ? voice : v))
+        : [voice, ...prev.voices]
+      const used = voices.filter((v) => v.status !== 'failed').length
+      return { ...prev, voices, used }
+    })
     void invalidateWallet(queryClient)
     void queryClient.invalidateQueries({ queryKey: myVoicesKey })
     if (voice.status === 'ready') onReady(voice.id)
-  }, [voice.status, voice.id, queryClient, onReady])
+  }, [voice, queryClient, onReady])
 
   const gone = error instanceof ApiError && error.status === 404
   return (
