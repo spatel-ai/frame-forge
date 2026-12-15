@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { advanceExactWords, useSpeechProgress } from './useSpeechProgress'
+import { advanceExactWords, advanceLiveWords, normalizeWord, useSpeechProgress } from './useSpeechProgress'
 
 describe('advanceExactWords', () => {
   it('matches normalized words in exact order and ignores punctuation/case', () => {
@@ -44,7 +44,9 @@ describe('useSpeechProgress', () => {
       start() {
         instance = this
       }
-      stop() {}
+      stop() {
+        ;(this.onend as (() => void) | null)?.()
+      }
       abort() {}
     }
     vi.stubGlobal('SpeechRecognition', FakeSpeech)
@@ -135,7 +137,9 @@ describe('useSpeechProgress', () => {
       start() {
         instances.push(this)
       }
-      stop() {}
+      stop() {
+        ;(this.onend as (() => void) | null)?.()
+      }
       abort() {}
     }
     vi.stubGlobal('SpeechRecognition', FakeSpeech)
@@ -204,7 +208,9 @@ describe('useSpeechProgress', () => {
       start() {
         instances.push(this)
       }
-      stop() {}
+      stop() {
+        ;(this.onend as (() => void) | null)?.()
+      }
       abort() {}
     }
     vi.stubGlobal('SpeechRecognition', FakeSpeech)
@@ -273,5 +279,303 @@ describe('useSpeechProgress', () => {
     act(() => result.current.pause())
     expect(result.current.confirmedCount).toBe(2)
     expect(result.current.matchedCount).toBe(2)
+  })
+
+  it('handles split contractions and punctuation without highlighting unspoken words', () => {
+    const targets = "Hello! It's our store.".split(/\s+/).map(normalizeWord)
+    const matched = new Set<number>()
+    const cursor = advanceLiveWords(targets, 0, "hello it 's our", matched)
+    expect(cursor).toBe(3)
+    expect([...matched]).toEqual([0, 1, 2])
+    expect(matched.has(3)).toBe(false)
+  })
+
+  it('live highlights across skipped words and phrases without getting stuck', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class LiveSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {
+        ;(this.onend as (() => void) | null)?.()
+      }
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', LiveSpeech)
+
+    const script =
+      'Hello I am recording this short sample so that my videos can speak in my own voice.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Interim result skips "this" and "so that": immediately highlights matching words.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [
+          {
+            isFinal: false,
+            0: { transcript: 'Hello I am recording short sample my videos' },
+          },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this"
+    expect(result.current.spokenWordIndices.has(7)).toBe(false) // "so"
+    expect(result.current.spokenWordIndices.has(8)).toBe(false) // "that"
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short"
+    expect(result.current.spokenWordIndices.has(10)).toBe(true) // "videos"
+
+    // Final result continues seamlessly to the end.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [
+          {
+            isFinal: true,
+            0: { transcript: 'Hello I am recording short sample my videos can speak in my own voice.' },
+          },
+        ],
+      })
+    })
+    expect(result.current.confirmedCount).toBe(14)
+    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this"
+    expect(result.current.spokenWordIndices.has(7)).toBe(false) // "so"
+    expect(result.current.spokenWordIndices.has(8)).toBe(false) // "that"
+    expect(result.current.spokenWordIndices.has(16)).toBe(true) // "voice."
+  })
+
+  it('highlights only the first "in" when spoken once, and both when spoken twice', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class RepeatSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {
+        ;(this.onend as (() => void) | null)?.()
+      }
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', RepeatSpeech)
+
+    const script = 'I am speaking in my normal voice, in a quiet room.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Interim then final for "I am speaking in my normal voice." -> only first "in" (index 3) highlighted.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'I am speaking in' } }],
+      })
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'I am speaking in my normal voice.' } }],
+      })
+      // Duplicate final event at index 0 must not advance to the second "in".
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'I am speaking in my normal voice.' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(3)).toBe(true) // first "in"
+    expect(result.current.spokenWordIndices.has(7)).toBe(false) // second "in"
+    expect(result.current.confirmedCount).toBe(7)
+
+    // Speaking the second phrase highlights the second "in" (index 7).
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'I am speaking in my normal voice.' } },
+          { isFinal: true, 0: { transcript: 'in a quiet room.' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(7)).toBe(true)
+    expect(result.current.confirmedCount).toBe(11)
+  })
+
+  it('ignores distant single-word false match ("voice" -> "videos") and requires 2-word phrase beyond 4 words', () => {
+    const script =
+      'I am speaking in my voice at my normal pace, in a quiet room, and sharing my videos with you soon.'
+    const targets = script.split(/\s+/).map(normalizeWord)
+
+    // At cursor 5 ("voice"), speaking "videos" (distance 13 > 4) alone must NOT jump to "videos" (index 18).
+    const matched = new Set<number>([0, 1, 2, 3, 4])
+    const cursorAfterFalse = advanceLiveWords(targets, 5, 'videos', matched)
+    expect(cursorAfterFalse).toBe(5)
+    expect(matched.has(18)).toBe(false)
+
+    // Skipping 1-4 words ("voice at") and saying "my" (distance 3 <= 4) works with a single word.
+    const cursorAfterSmallSkip = advanceLiveWords(targets, 5, 'my normal pace', matched)
+    expect(matched.has(7)).toBe(true) // "my"
+    expect(matched.has(9)).toBe(true) // "pace,"
+    expect(cursorAfterSmallSkip).toBe(10)
+
+    // Jumping > 4 words (e.g. skipping "in a quiet room, and") works when 2 consecutive words match ("sharing my").
+    const cursorAfterPhrase = advanceLiveWords(targets, 10, 'sharing my videos', matched)
+    expect(matched.has(15)).toBe(true) // "sharing"
+    expect(matched.has(16)).toBe(true) // "my"
+    expect(matched.has(17)).toBe(true) // "videos"
+    expect(cursorAfterPhrase).toBe(18)
+  })
+
+  it('keeps confirmed highlights permanent across interim revisions, session restarts, pause/resume, and stop', () => {
+    const instances: Array<{
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+    }> = []
+    class StickySpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend: (() => void) | null = null
+      start() {
+        instances.push(this)
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', StickySpeech)
+    vi.useFakeTimers()
+
+    const script = 'I am reading clearly and at my normal pace.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Confirm "I am reading clearly and at my" via final result.
+    act(() => {
+      instances[0]?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'I am reading clearly and at my' } }],
+      })
+    })
+    expect(result.current.confirmedCount).toBe(7)
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "at"
+    expect(result.current.spokenWordIndices.has(6)).toBe(true) // "my"
+
+    // An interim revision that does not re-emit "at my" must NOT erase confirmed highlights,
+    // and an interim-only word ("normal") must NOT become permanently confirmed.
+    act(() => {
+      instances[0]?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'I am reading clearly and at my' } },
+          { isFinal: false, 0: { transcript: 'normal' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(5)).toBe(true)
+    expect(result.current.spokenWordIndices.has(6)).toBe(true)
+    expect(result.current.spokenWordIndices.has(7)).toBe(true) // interim "normal"
+    expect(result.current.confirmedCount).toBe(7)
+
+    // Session restart (onend while active) drops interim "normal" but keeps confirmed "at my".
+    act(() => {
+      instances[0]?.onend?.()
+      vi.advanceTimersByTime(200)
+    })
+    expect(instances.length).toBe(2)
+
+    // Pause and stop preserve confirmed "at my" while dropping unconfirmed interim highlights.
+    act(() => result.current.pause())
+    expect(result.current.spokenWordIndices.has(5)).toBe(true)
+    expect(result.current.spokenWordIndices.has(6)).toBe(true)
+    expect(result.current.spokenWordIndices.has(7)).toBe(false)
+
+    act(() => result.current.resume())
+    act(() => result.current.stop())
+    expect(result.current.spokenWordIndices.has(5)).toBe(true)
+    expect(result.current.spokenWordIndices.has(6)).toBe(true)
+    expect(result.current.confirmedCount).toBe(7)
+
+    vi.useRealTimers()
+  })
+
+  it('does not flicker on pause: waits for rec.stop() flush before dropping remaining interim highlights', () => {
+    class DeferredStopSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onerror = null
+      onend: (() => void) | null = null
+      stopCalls = 0
+      start() {
+        instance = this
+      }
+      stop() {
+        this.stopCalls += 1
+        // Do NOT call onend synchronously — simulates Chrome flushing asynchronously.
+      }
+      abort() {}
+    }
+    let instance: DeferredStopSpeech | null = null
+    vi.stubGlobal('SpeechRecognition', DeferredStopSpeech)
+
+    const { result } = renderHook(() =>
+      useSpeechProgress({ script: 'My name is Ananya today', language: 'English' }),
+    )
+    act(() => result.current.start())
+
+    // Confirm "My name" and show interim "is Ananya".
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [
+          { isFinal: true, 0: { transcript: 'My name' } },
+          { isFinal: false, 0: { transcript: 'is Ananya' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(2)).toBe(true) // "is"
+    expect(result.current.spokenWordIndices.has(3)).toBe(true) // "Ananya"
+
+    // Calling pause() (even twice) must NOT synchronously wipe "is Ananya" or call stop() twice.
+    act(() => {
+      result.current.pause()
+      result.current.pause()
+    })
+    expect((instance as DeferredStopSpeech | null)?.stopCalls).toBe(1)
+    expect(result.current.spokenWordIndices.has(2)).toBe(true)
+    expect(result.current.spokenWordIndices.has(3)).toBe(true)
+
+    // Chrome flushes "is" as final, leaves "Ananya" unconfirmed, then fires onend.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'My name' } },
+          { isFinal: true, 0: { transcript: 'is' } },
+        ],
+      })
+      instance?.onend?.()
+    })
+    expect(result.current.confirmedCount).toBe(3)
+    expect(result.current.spokenWordIndices.has(0)).toBe(true)
+    expect(result.current.spokenWordIndices.has(1)).toBe(true)
+    expect(result.current.spokenWordIndices.has(2)).toBe(true)
+    expect(result.current.spokenWordIndices.has(3)).toBe(false) // unconfirmed interim dropped after onend
   })
 })
