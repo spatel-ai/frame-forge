@@ -64,47 +64,85 @@ export function normalizeWord(word: string): string {
 const SMALL_SKIP_WINDOW = 4
 const MAX_PHRASE_LOOKAHEAD = 20
 
+export interface AdvanceLiveOptions {
+  /** Tracks recently skipped script indices so an earlier word recognized late can still match. */
+  pendingSkipped?: Set<number>
+  /** When true (interim previews), require 2 consecutive matching words before skipping ahead. */
+  requirePhraseToSkip?: boolean
+}
+
 /**
  * Advances `startCursor` forward through `normalizedTargets` using recognized `transcript` words.
  * - Matches at `startCursor` immediately, or within `SMALL_SKIP_WINDOW` (4 words) for a single-word skip.
  * - Jumps beyond 4 words (up to `MAX_PHRASE_LOOKAHEAD` = 20 words) ONLY when at least two consecutive
  *   spoken tokens match two consecutive script words, preventing single misrecognized words from jumping far ahead.
+ * - Records skipped indices in `options.pendingSkipped` so a subsequent result containing an earlier
+ *   unmatched word can still reconcile it in its original script position.
  * - Only adds actually matched script indices into `matchedIndices` (skipped words stay unhighlighted).
- * - Handles punctuation, capitalization, and split contractions without advancing on unrelated words.
  */
 export function advanceLiveWords(
   normalizedTargets: string[],
   startCursor: number,
   transcript: string,
   matchedIndices: Set<number>,
+  options?: AdvanceLiveOptions,
 ): number {
+  const pendingSkipped = options?.pendingSkipped
+  const requirePhraseToSkip = options?.requirePhraseToSkip ?? false
   let cursor = startCursor
   while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
     cursor += 1
   }
   const spoken = transcript.trim().split(/\s+/).map(normalizeWord).filter(Boolean)
   for (let i = 0; i < spoken.length; i += 1) {
-    if (cursor >= normalizedTargets.length) break
+    if (cursor >= normalizedTargets.length && (!pendingSkipped || pendingSkipped.size === 0)) break
     const token = spoken[i]
     const nextToken = spoken[i + 1]
 
     // Fast path: exact match (or split contraction) at the current cursor.
-    if (!matchedIndices.has(cursor) && normalizedTargets[cursor] === token) {
+    if (
+      cursor < normalizedTargets.length &&
+      !matchedIndices.has(cursor) &&
+      normalizedTargets[cursor] === token
+    ) {
       matchedIndices.add(cursor)
+      pendingSkipped?.delete(cursor)
       cursor += 1
       while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
         cursor += 1
       }
       continue
     }
-    if (!matchedIndices.has(cursor) && nextToken && `${token}${nextToken}` === normalizedTargets[cursor]) {
+    if (
+      cursor < normalizedTargets.length &&
+      !matchedIndices.has(cursor) &&
+      nextToken &&
+      `${token}${nextToken}` === normalizedTargets[cursor]
+    ) {
       matchedIndices.add(cursor)
+      pendingSkipped?.delete(cursor)
       cursor += 1
       i += 1
       while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
         cursor += 1
       }
       continue
+    }
+
+    // Reconcile an earlier pending skipped word if it is recognized later.
+    if (pendingSkipped && pendingSkipped.size > 0) {
+      let reconciled = -1
+      for (const idx of pendingSkipped) {
+        if (!matchedIndices.has(idx) && normalizedTargets[idx] === token) {
+          reconciled = idx
+          break
+        }
+      }
+      if (reconciled !== -1) {
+        matchedIndices.add(reconciled)
+        pendingSkipped.delete(reconciled)
+        continue
+      }
     }
 
     // Forward lookahead: up to 4 words for single-word skips; 5..20 words requires 2 consecutive matching words.
@@ -117,7 +155,14 @@ export function advanceLiveWords(
       const target = normalizedTargets[k]
       if (!target) continue
 
-      if (distance <= SMALL_SKIP_WINDOW) {
+      const hasTwoWordMatch =
+        nextToken !== undefined &&
+        k + 1 < normalizedTargets.length &&
+        !matchedIndices.has(k + 1) &&
+        target === token &&
+        normalizedTargets[k + 1] === nextToken
+
+      if (distance <= SMALL_SKIP_WINDOW && !requirePhraseToSkip) {
         if (target === token) {
           foundAt = k
           break
@@ -127,20 +172,22 @@ export function advanceLiveWords(
           usedPair = true
           break
         }
-      } else if (
-        nextToken !== undefined &&
-        k + 1 < normalizedTargets.length &&
-        !matchedIndices.has(k + 1) &&
-        target === token &&
-        normalizedTargets[k + 1] === nextToken
-      ) {
+      } else if (hasTwoWordMatch) {
         foundAt = k
         break
       }
     }
 
     if (foundAt !== -1) {
+      if (pendingSkipped) {
+        for (let skipped = cursor; skipped < foundAt; skipped += 1) {
+          if (normalizedTargets[skipped] && !matchedIndices.has(skipped)) {
+            pendingSkipped.add(skipped)
+          }
+        }
+      }
       matchedIndices.add(foundAt)
+      pendingSkipped?.delete(foundAt)
       cursor = foundAt + 1
       if (usedPair) i += 1
       while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
@@ -184,6 +231,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
 
   const confirmedRef = useRef(0)
   const confirmedIndicesRef = useRef<Set<number>>(new Set())
+  const pendingSkippedRef = useRef<Set<number>>(new Set())
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const stoppingRecRef = useRef<SpeechRecognitionInstance | null>(null)
   const activeRef = useRef(false)
@@ -261,6 +309,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     detachCurrent()
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
+    pendingSkippedRef.current = new Set()
     processedFinalsRef.current.clear()
     setLiveWordIndices(new Set())
     setConfirmedCount(0)
@@ -281,13 +330,12 @@ export function useSpeechProgress({ script, language }: { script: string; langua
 
     rec.onresult = (event) => {
       if (recognitionRef.current !== rec) return
-      const startIndex = Math.max(0, event.resultIndex ?? 0)
       let highestFinal = -1
       for (const idx of processedFinalsRef.current) {
         if (idx > highestFinal) highestFinal = idx
       }
       const interimParts: string[] = []
-      for (let i = startIndex; i < event.results.length; i++) {
+      for (let i = 0; i < event.results.length; i++) {
         const res = event.results[i]
         if (!res) continue
         const text = res[0]?.transcript ?? ''
@@ -300,6 +348,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
             confirmedRef.current,
             text,
             confirmedIndicesRef.current,
+            { pendingSkipped: pendingSkippedRef.current },
           )
         } else if (i > highestFinal) {
           interimParts.push(text)
@@ -307,12 +356,14 @@ export function useSpeechProgress({ script, language }: { script: string; langua
       }
       const interimTranscript = interimParts.join(' ').trim()
       const previewIndices = new Set(confirmedIndicesRef.current)
+      const previewPending = new Set(pendingSkippedRef.current)
       const previewCursor = interimTranscript
         ? advanceLiveWords(
             normalizedTargets,
             confirmedRef.current,
             interimTranscript,
             previewIndices,
+            { pendingSkipped: previewPending, requirePhraseToSkip: true },
           )
         : confirmedRef.current
       setConfirmedCount(confirmedIndicesRef.current.size)
@@ -376,6 +427,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     clearRestartTimer()
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
+    pendingSkippedRef.current = new Set()
     processedFinalsRef.current.clear()
     setLiveWordIndices(new Set())
     setConfirmedCount(0)

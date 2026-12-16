@@ -578,4 +578,86 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(2)).toBe(true)
     expect(result.current.spokenWordIndices.has(3)).toBe(false) // unconfirmed interim dropped after onend
   })
+
+  it('keeps "Hello" highlighted across interim revisions and reconciles an earlier word recognized late', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class ReconcileSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', ReconcileSpeech)
+
+    const script = 'Hello I am recording this short sample.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Test A: Confirm "Hello", then subsequent interim updates arrive (must never unhighlight "Hello").
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Hello' } }],
+      })
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello' } },
+          { isFinal: false, 0: { transcript: 'banana' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "Hello" stays highlighted
+    expect(result.current.confirmedCount).toBe(1)
+
+    // Test C: Interim single-word miss ("short" without "this") does not jump ahead out of order.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello' } },
+          { isFinal: false, 0: { transcript: 'I am recording short' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "Hello" still highlighted
+    expect(result.current.spokenWordIndices.has(5)).toBe(false) // "short" waits for "this" or 2-word phrase
+
+    // Test B: Final event misses "this" (matching "I am recording short sample"), then later recognizes "this".
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello' } },
+          { isFinal: true, 0: { transcript: 'I am recording short sample' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this" pending
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short"
+    expect(result.current.spokenWordIndices.has(6)).toBe(true) // "sample."
+
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 2,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello' } },
+          { isFinal: true, 0: { transcript: 'I am recording short sample' } },
+          { isFinal: true, 0: { transcript: 'this' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "this" reconciled in its original position
+    expect(result.current.confirmedCount).toBe(7)
+    expect(result.current.isComplete).toBe(true)
+  })
 })
