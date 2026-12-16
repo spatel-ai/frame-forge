@@ -292,10 +292,6 @@ export function useSpeechProgress({ script, language }: { script: string; langua
 
     rec.onresult = (event) => {
       if (recognitionRef.current !== rec) return
-      let highestFinal = -1
-      for (const idx of processedFinalsRef.current) {
-        if (idx > highestFinal) highestFinal = idx
-      }
       const interimParts: string[] = []
       for (let i = 0; i < event.results.length; i++) {
         const res = event.results[i]
@@ -304,14 +300,13 @@ export function useSpeechProgress({ script, language }: { script: string; langua
         if (res.isFinal) {
           if (processedFinalsRef.current.has(i)) continue
           processedFinalsRef.current.add(i)
-          if (i > highestFinal) highestFinal = i
           confirmedRef.current = advanceLiveWords(
             normalizedTargets,
             confirmedRef.current,
             text,
             confirmedIndicesRef.current,
           )
-        } else if (i > highestFinal) {
+        } else if (!processedFinalsRef.current.has(i)) {
           interimParts.push(text)
         }
       }

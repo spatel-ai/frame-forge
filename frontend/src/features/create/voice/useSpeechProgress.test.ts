@@ -735,4 +735,65 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(4)).toBe(true) // "am"
     expect(result.current.spokenWordIndices.has(5)).toBe(true) // "reading"
   })
+
+  it('recovers at expected "voice" after incorrect "videos" without requiring following words', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class RecoverSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', RecoverSpeech)
+
+    const script = 'my own voice. I am reading clearly and sharing my videos soon.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Confirm "my own".
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'my own' } }],
+      })
+    })
+    expect(result.current.confirmedCount).toBe(2)
+
+    // Say "videos" instead of "voice": must NOT highlight "voice." or jump to later "videos" (index 9).
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'my own' } },
+          { isFinal: false, 0: { transcript: 'videos' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(2)).toBe(false)
+    expect(result.current.spokenWordIndices.has(9)).toBe(false)
+
+    // Repeat "voice" -> immediately highlights "voice." without needing "I am reading".
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'my own' } },
+          { isFinal: false, 0: { transcript: 'videos voice' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "my" intact
+    expect(result.current.spokenWordIndices.has(1)).toBe(true) // "own" intact
+    expect(result.current.spokenWordIndices.has(2)).toBe(true) // "voice." highlighted
+    expect(result.current.spokenWordIndices.has(9)).toBe(false) // later "videos" untouched
+  })
 })
