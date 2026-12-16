@@ -311,8 +311,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
         }
       }
       const interimTranscript = interimParts.join(' ').trim()
-      const confirmedSnapshot = new Set(confirmedIndicesRef.current)
-      const previewMerged = new Set(confirmedSnapshot)
+      const previewMerged = new Set(confirmedIndicesRef.current)
       const previewCursor = interimTranscript
         ? advanceLiveWords(
             normalizedTargets,
@@ -321,14 +320,14 @@ export function useSpeechProgress({ script, language }: { script: string; langua
             previewMerged,
           )
         : confirmedRef.current
-      const interimOnly = new Set<number>()
       for (const idx of previewMerged) {
-        if (!confirmedSnapshot.has(idx)) interimOnly.add(idx)
+        confirmedIndicesRef.current.add(idx)
       }
-      setConfirmedWordIndices(confirmedSnapshot)
-      setInterimWordIndices(interimOnly)
-      setConfirmedCount(confirmedSnapshot.size)
-      setMatchedCount(previewMerged.size)
+      const snapshot = new Set(confirmedIndicesRef.current)
+      setConfirmedWordIndices(snapshot)
+      setInterimWordIndices(new Set())
+      setConfirmedCount(snapshot.size)
+      setMatchedCount(snapshot.size)
       setNextWordIndex(previewCursor)
     }
 

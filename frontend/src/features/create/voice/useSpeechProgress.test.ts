@@ -59,7 +59,7 @@ describe('useSpeechProgress', () => {
 
     act(() => result.current.start())
 
-    // 1. Interim result previews 2 words, but confirmedCount stays 0.
+    // 1. Interim result highlights 2 words persistently for the session.
     act(() => {
       instance?.onresult?.({
         resultIndex: 0,
@@ -67,14 +67,15 @@ describe('useSpeechProgress', () => {
       })
     })
     expect(result.current.matchedCount).toBe(2)
-    expect(result.current.confirmedCount).toBe(0)
+    expect(result.current.spokenWordIndices.has(0)).toBe(true)
+    expect(result.current.spokenWordIndices.has(1)).toBe(true)
     expect(result.current.isComplete).toBe(false)
 
-    // 2. Stopping before finalization drops unconfirmed interim highlight.
+    // 2. Stopping preserves highlighted words; start() resets for a new session.
     act(() => result.current.stop())
-    expect(result.current.matchedCount).toBe(0)
+    expect(result.current.matchedCount).toBe(2)
 
-    // 3. Restart and finalize "Hello" + incorrect "foo" -> only 1 word confirmed.
+    // 3. Restart via start() resets and finalizes "Hello" + incorrect "foo" -> only 1 word highlighted.
     act(() => result.current.start())
     act(() => {
       instance?.onresult?.({
@@ -475,8 +476,7 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(5)).toBe(true) // "at"
     expect(result.current.spokenWordIndices.has(6)).toBe(true) // "my"
 
-    // An interim revision that does not re-emit "at my" must NOT erase confirmed highlights,
-    // and an interim-only word ("normal") must NOT become permanently confirmed.
+    // An interim revision that does not re-emit "at my" must NOT erase previously highlighted words.
     act(() => {
       instances[0]?.onresult?.({
         resultIndex: 1,
@@ -488,27 +488,27 @@ describe('useSpeechProgress', () => {
     })
     expect(result.current.spokenWordIndices.has(5)).toBe(true)
     expect(result.current.spokenWordIndices.has(6)).toBe(true)
-    expect(result.current.spokenWordIndices.has(7)).toBe(true) // interim "normal"
-    expect(result.current.confirmedCount).toBe(7)
+    expect(result.current.spokenWordIndices.has(7)).toBe(true) // "normal"
+    expect(result.current.confirmedCount).toBe(8)
 
-    // Session restart (onend while active) drops interim "normal" but keeps confirmed "at my".
+    // Session restart (onend while active) preserves all highlighted words.
     act(() => {
       instances[0]?.onend?.()
       vi.advanceTimersByTime(200)
     })
     expect(instances.length).toBe(2)
 
-    // Pause and stop preserve confirmed "at my" while dropping unconfirmed interim highlights.
+    // Pause and stop preserve all highlighted words.
     act(() => result.current.pause())
     expect(result.current.spokenWordIndices.has(5)).toBe(true)
     expect(result.current.spokenWordIndices.has(6)).toBe(true)
-    expect(result.current.spokenWordIndices.has(7)).toBe(false)
+    expect(result.current.spokenWordIndices.has(7)).toBe(true)
 
     act(() => result.current.resume())
     act(() => result.current.stop())
     expect(result.current.spokenWordIndices.has(5)).toBe(true)
     expect(result.current.spokenWordIndices.has(6)).toBe(true)
-    expect(result.current.confirmedCount).toBe(7)
+    expect(result.current.confirmedCount).toBe(8)
 
     vi.useRealTimers()
   })
@@ -561,7 +561,7 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(2)).toBe(true)
     expect(result.current.spokenWordIndices.has(3)).toBe(true)
 
-    // Chrome flushes "is" as final, leaves "Ananya" unconfirmed, then fires onend.
+    // Chrome flushes "is" as final, then fires onend; previously highlighted words stay persistent.
     act(() => {
       instance?.onresult?.({
         resultIndex: 1,
@@ -572,11 +572,11 @@ describe('useSpeechProgress', () => {
       })
       instance?.onend?.()
     })
-    expect(result.current.confirmedCount).toBe(3)
+    expect(result.current.confirmedCount).toBe(4)
     expect(result.current.spokenWordIndices.has(0)).toBe(true)
     expect(result.current.spokenWordIndices.has(1)).toBe(true)
     expect(result.current.spokenWordIndices.has(2)).toBe(true)
-    expect(result.current.spokenWordIndices.has(3)).toBe(false) // unconfirmed interim dropped after onend
+    expect(result.current.spokenWordIndices.has(3)).toBe(true)
   })
 
   it('keeps "Hello" highlighted across interim revisions and reconciles an earlier word recognized late', () => {
@@ -795,5 +795,65 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(1)).toBe(true) // "own" intact
     expect(result.current.spokenWordIndices.has(2)).toBe(true) // "voice." highlighted
     expect(result.current.spokenWordIndices.has(9)).toBe(false) // later "videos" untouched
+  })
+
+  it('never removes already highlighted words when Chrome revises interim or final transcripts', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class RevisionSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', RevisionSpeech)
+
+    const { result } = renderHook(() =>
+      useSpeechProgress({ script: 'Hello I am recording my own voice.', language: 'English' }),
+    )
+    act(() => result.current.start())
+
+    // Interim highlights "Hello I am".
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Hello I am' } }],
+      })
+    })
+    expect([...result.current.spokenWordIndices]).toEqual([0, 1, 2])
+
+    // Chrome revises the interim text and omits "I" -> "Hello" and "I" MUST remain highlighted.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'recording my' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "Hello"
+    expect(result.current.spokenWordIndices.has(1)).toBe(true) // "I"
+    expect(result.current.spokenWordIndices.has(2)).toBe(true) // "am"
+    expect(result.current.spokenWordIndices.has(3)).toBe(true) // "recording"
+    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "my"
+
+    // Subsequent final result with different words keeps all prior highlights.
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'own voice' } }],
+      })
+    })
+    expect(result.current.isComplete).toBe(true)
+
+    // Starting a new recording session resets previous highlights.
+    act(() => result.current.reset())
+    expect(result.current.spokenWordIndices.size).toBe(0)
   })
 })
