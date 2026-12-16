@@ -63,6 +63,9 @@ export function normalizeWord(word: string): string {
  */
 const SMALL_SKIP_WINDOW = 4
 const MAX_PHRASE_LOOKAHEAD = 20
+// Number of matched words after an unresolved gap required before concluding the earlier word
+// was genuinely missed and recovering forward so continuous speech never freezes.
+const RECOVERY_PENDING_WORDS = 3
 
 export interface AdvanceLiveOptions {
   /** Holds matched indices > contiguous cursor until earlier unresolved words are matched. */
@@ -96,14 +99,45 @@ function releaseContiguous(
   return next
 }
 
+function recoverIfConfident(
+  normalizedTargets: string[],
+  cursor: number,
+  scanCursor: number,
+  matchedIndices: Set<number>,
+  pendingMatches: Set<number>,
+): number {
+  if (pendingMatches.size < RECOVERY_PENDING_WORDS) return cursor
+  // Require at least two consecutive pending matches so isolated noise never skips an earlier word.
+  let hasConsecutivePair = false
+  let maxPending = cursor
+  for (const idx of pendingMatches) {
+    if (idx > maxPending) maxPending = idx
+    if (pendingMatches.has(idx + 1)) hasConsecutivePair = true
+  }
+  if (!hasConsecutivePair) return cursor
+
+  for (let k = cursor; k <= maxPending; k += 1) {
+    if (pendingMatches.delete(k)) {
+      matchedIndices.add(k)
+    }
+  }
+  let next = Math.max(cursor, scanCursor, maxPending + 1)
+  while (next < normalizedTargets.length && normalizedTargets[next] === '') {
+    next += 1
+  }
+  return next
+}
+
 /**
  * Advances `startCursor` strictly in original script order through `normalizedTargets`.
  * - Only highlights contiguous words starting from `startCursor` (stored in `matchedIndices`).
- * - If a later word is recognized while an earlier word at `cursor` is still unresolved, the later
- *   match is buffered in `pendingMatches` (within `SMALL_SKIP_WINDOW` = 4 words for single words, or
- *   `MAX_PHRASE_LOOKAHEAD` = 20 words for 2+ consecutive words) and NOT highlighted yet.
- * - Once the earlier unresolved word is recognized, it highlights first and immediately releases
- *   subsequent pending matches in strict script order.
+ * - If 1–2 later words are recognized while an earlier word at `cursor` is still unresolved,
+ *   they are buffered in `pendingMatches` and NOT highlighted yet.
+ * - If the earlier unresolved word is recognized next, it highlights first and immediately
+ *   releases pending matches in strict script order.
+ * - If >= 3 words (including a consecutive 2-word phrase) are confidently matched past the gap,
+ *   the genuinely missed word remains unhighlighted and the cursor recovers forward so continuous
+ *   speech never freezes.
  */
 export function advanceLiveWords(
   normalizedTargets: string[],
@@ -184,6 +218,17 @@ export function advanceLiveWords(
       pendingMatches.add(foundAt)
       scanCursor = foundAt + 1
       if (usedPair) i += 1
+      const recovered = recoverIfConfident(
+        normalizedTargets,
+        cursor,
+        scanCursor,
+        matchedIndices,
+        pendingMatches,
+      )
+      if (recovered > cursor) {
+        cursor = recovered
+        if (scanCursor < cursor) scanCursor = cursor
+      }
     }
   }
 

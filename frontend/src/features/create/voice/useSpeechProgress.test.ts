@@ -427,26 +427,26 @@ describe('useSpeechProgress', () => {
     expect(matched.has(17)).toBe(false)
     expect(pendingMatches.has(17)).toBe(false)
 
-    // Skipping "voice at" and saying "my normal pace" buffers {7, 8, 9} without highlighting out of order.
-    const cursorAfterSmallSkip = advanceLiveWords(targets, 5, 'my normal pace', matched, {
+    // Skipping "voice at" and saying 2 words ("my normal") buffers {7, 8} without highlighting out of order.
+    const cursorAfterSmallSkip = advanceLiveWords(targets, 5, 'my normal', matched, {
       pendingMatches,
       scanCursorRef,
     })
     expect(cursorAfterSmallSkip).toBe(5)
     expect(matched.has(7)).toBe(false)
     expect(pendingMatches.has(7)).toBe(true) // "my"
-    expect(pendingMatches.has(9)).toBe(true) // "pace,"
+    expect(pendingMatches.has(8)).toBe(true) // "normal"
 
-    // Saying "voice at" releases "voice", "at", and the pending "my normal pace" in strict script order.
+    // Saying "voice at" releases "voice", "at", and the pending "my normal" in strict script order.
     const cursorAfterResolved = advanceLiveWords(targets, 5, 'voice at', matched, {
       pendingMatches,
       scanCursorRef,
     })
-    expect(cursorAfterResolved).toBe(10)
+    expect(cursorAfterResolved).toBe(9)
     expect(matched.has(5)).toBe(true)
     expect(matched.has(6)).toBe(true)
     expect(matched.has(7)).toBe(true)
-    expect(matched.has(9)).toBe(true)
+    expect(matched.has(8)).toBe(true)
   })
 
   it('keeps confirmed highlights permanent across interim revisions, session restarts, pause/resume, and stop', () => {
@@ -665,5 +665,45 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(6)).toBe(true) // "sample."
     expect(result.current.confirmedCount).toBe(7)
     expect(result.current.isComplete).toBe(true)
+  })
+
+  it('recovers from a genuinely missed word on a confident phrase without freezing continuous speech', () => {
+    let instance: {
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+    } | null = null
+    class ContinuousSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instance = this
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', ContinuousSpeech)
+
+    const script =
+      'Hello I am recording this short sample so that my videos can speak in my own voice.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // Miss "this" (4) completely and continue speaking at normal speed ("short sample so that my videos can speak in my own voice.").
+    act(() => {
+      instance?.onresult?.({
+        resultIndex: 0,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello I am recording' } },
+          { isFinal: true, 0: { transcript: 'short sample so that my videos can speak in my own voice.' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(4)).toBe(false) // genuinely missed "this" stays unhighlighted
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short" recovered
+    expect(result.current.spokenWordIndices.has(16)).toBe(true) // "voice." reached without freezing
+    expect(result.current.confirmedCount).toBe(16)
   })
 })
