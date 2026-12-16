@@ -281,7 +281,10 @@ function CloneForm({
                     : ''
                 return (
                   <span key={`${index}-${word}`}>
-                    <span className={stateClass ? `${styles.word} ${stateClass}` : styles.word}>
+                    <span
+                      className={stateClass ? `${styles.word} ${stateClass}` : styles.word}
+                      data-word={word}
+                    >
                       {word}
                     </span>
                     {index < speech.words.length - 1 ? ' ' : ''}
