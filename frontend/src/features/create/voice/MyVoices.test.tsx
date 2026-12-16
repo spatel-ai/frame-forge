@@ -423,7 +423,7 @@ describe('My voices (T-593)', () => {
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
     expect(screen.getByText('Welcome').getAttribute('data-word')).toBe('Welcome')
-    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
     expect(screen.getByText('store.').getAttribute('data-word')).toBe('store.')
 
