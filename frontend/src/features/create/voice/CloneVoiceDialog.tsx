@@ -276,7 +276,9 @@ function CloneForm({
             ? speech.words.map((word, index) => {
                 const stateClass = speech.spokenWordIndices.has(index)
                   ? styles.wordSpoken
-                  : ''
+                  : index === speech.nextWordIndex && rec.state === 'recording'
+                    ? styles.wordCurrent
+                    : ''
                 return (
                   <span key={`${index}-${word}`}>
                     <span

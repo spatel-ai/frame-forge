@@ -57,5 +57,10 @@
   font-weight: var(--text-title-weight);
   color: var(--color-ink);
 }
+.wordCurrent {
+  text-decoration: underline;
+  text-decoration-color: var(--color-ink-soft);
+  text-underline-offset: 3px;
+}
 .timer { margin: 0; font-weight: var(--text-title-weight); font-variant-numeric: tabular-nums; }
 .audio { width: 100%; max-width: 100%; min-height: var(--target-min); }

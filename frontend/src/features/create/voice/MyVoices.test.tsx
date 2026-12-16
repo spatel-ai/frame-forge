@@ -412,6 +412,10 @@ describe('My voices (T-593)', () => {
     await user.type(screen.getByLabelText('Name this voice'), 'Mine')
     await user.click(screen.getByRole('button', { name: 'Start recording' }))
     await screen.findByRole('timer')
+    expect(screen.getByText('Welcome').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('to').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
     // Emit partial speech ("Welcome to"): only 2 of 4 words highlighted.
     await act(async () => {
@@ -422,9 +426,14 @@ describe('My voices (T-593)', () => {
     })
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('Welcome').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText('Welcome').getAttribute('data-word')).toBe('Welcome')
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
     expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText('store.').getAttribute('data-word')).toBe('store.')
 
     // Wait >= min_seconds (2s) and stop without finishing the script.
@@ -433,6 +442,9 @@ describe('My voices (T-593)', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Stop recording' }))
     await screen.findByRole('button', { name: 'Record again' })
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText(/Read the complete script aloud before submitting \(2 of 4 words spoken\)/)).not.toBeNull()
     expect(screen.getByRole('region', { name: 'Your recording' })).not.toBeNull()
 
@@ -517,21 +529,25 @@ describe('My voices (T-593)', () => {
     })
     expect(screen.getByText('Welcome').className).toMatch(/word/)
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
     expect(screen.getByText('store.').className).toMatch(/word/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
-    // Pause recording: speech progress and confirmed word highlights stay visible.
+    // Pause recording: speech progress and confirmed word highlights stay visible; underline hides while paused.
     await user.click(screen.getByRole('button', { name: 'Pause recording' }))
     expect(screen.getByText(/Recording paused/)).not.toBeNull()
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
     expect(screen.getByText('to').className).toMatch(/wordSpoken/)
     expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
 
-    // Resume recording: previously confirmed words remain highlighted and highlighting continues from word 3.
+    // Resume recording: previously confirmed words remain highlighted and underline returns to word 3.
     await user.click(screen.getByRole('button', { name: 'Resume recording' }))
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
     expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
     await act(async () => {
       instances[1].onresult?.({
         resultIndex: 0,
