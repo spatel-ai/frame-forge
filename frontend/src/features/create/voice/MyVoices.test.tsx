@@ -421,7 +421,7 @@ describe('My voices (T-593)', () => {
     await act(async () => {
       lastSpeech?.onresult?.({
         resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+        results: [{ isFinal: false, 0: { transcript: 'Welcome to' } }],
       })
     })
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
@@ -435,6 +435,18 @@ describe('My voices (T-593)', () => {
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
     expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText('store.').getAttribute('data-word')).toBe('store.')
+
+    // Chrome revises the interim transcript before finalizing: underline stays on "our" and spoken highlights remain.
+    await act(async () => {
+      lastSpeech?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Welcome' } }],
+      })
+    })
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
     // Wait >= min_seconds (2s) and stop without finishing the script.
     await act(async () => {

@@ -190,7 +190,9 @@ export function useSpeechProgress({ script, language }: { script: string; langua
   const [interimWordIndices, setInterimWordIndices] = useState<ReadonlySet<number>>(() => new Set())
 
   const confirmedRef = useRef(0)
+  const nextWordRef = useRef(0)
   const confirmedIndicesRef = useRef<Set<number>>(new Set())
+  const finalIndicesRef = useRef<Set<number>>(new Set())
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const stoppingRecRef = useRef<SpeechRecognitionInstance | null>(null)
   const activeRef = useRef(false)
@@ -221,14 +223,29 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     }
   }, [])
 
+  const computeNextWordIndex = useCallback(
+    (candidate: number) => {
+      let next = Math.max(nextWordRef.current, candidate)
+      while (
+        next < normalizedTargets.length &&
+        (confirmedIndicesRef.current.has(next) || normalizedTargets[next] === '')
+      ) {
+        next += 1
+      }
+      nextWordRef.current = next
+      return next
+    },
+    [normalizedTargets],
+  )
+
   const syncConfirmedOnly = useCallback(() => {
     const confirmedSnapshot = new Set(confirmedIndicesRef.current)
     setConfirmedWordIndices(confirmedSnapshot)
     setInterimWordIndices(new Set())
     setConfirmedCount(confirmedSnapshot.size)
     setMatchedCount(confirmedSnapshot.size)
-    setNextWordIndex(confirmedRef.current)
-  }, [])
+    setNextWordIndex(computeNextWordIndex(confirmedRef.current))
+  }, [computeNextWordIndex])
 
   const stopGracefully = useCallback(() => {
     const rec = recognitionRef.current
@@ -270,7 +287,9 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     clearRestartTimer()
     detachCurrent()
     confirmedRef.current = 0
+    nextWordRef.current = 0
     confirmedIndicesRef.current = new Set()
+    finalIndicesRef.current = new Set()
     processedFinalsRef.current.clear()
     setConfirmedWordIndices(new Set())
     setInterimWordIndices(new Set())
@@ -284,6 +303,12 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     if (!Ctor || !activeRef.current) return
     detachCurrent()
     processedFinalsRef.current.clear()
+    if (nextWordRef.current > confirmedRef.current) {
+      confirmedRef.current = nextWordRef.current
+    }
+    for (const idx of confirmedIndicesRef.current) {
+      finalIndicesRef.current.add(idx)
+    }
 
     const rec = new Ctor()
     rec.continuous = true
@@ -304,23 +329,26 @@ export function useSpeechProgress({ script, language }: { script: string; langua
             normalizedTargets,
             confirmedRef.current,
             text,
-            confirmedIndicesRef.current,
+            finalIndicesRef.current,
           )
+          for (const idx of finalIndicesRef.current) {
+            confirmedIndicesRef.current.add(idx)
+          }
         } else if (!processedFinalsRef.current.has(i)) {
           interimParts.push(text)
         }
       }
       const interimTranscript = interimParts.join(' ').trim()
-      const previewMerged = new Set(confirmedIndicesRef.current)
+      const interimMatched = new Set(finalIndicesRef.current)
       const previewCursor = interimTranscript
         ? advanceLiveWords(
             normalizedTargets,
             confirmedRef.current,
             interimTranscript,
-            previewMerged,
+            interimMatched,
           )
         : confirmedRef.current
-      for (const idx of previewMerged) {
+      for (const idx of interimMatched) {
         confirmedIndicesRef.current.add(idx)
       }
       const snapshot = new Set(confirmedIndicesRef.current)
@@ -328,7 +356,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
       setInterimWordIndices(new Set())
       setConfirmedCount(snapshot.size)
       setMatchedCount(snapshot.size)
-      setNextWordIndex(previewCursor)
+      setNextWordIndex(computeNextWordIndex(previewCursor))
     }
 
     rec.onerror = (event) => {
@@ -362,7 +390,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
         }, RESTART_DELAY_MS)
       }
     }
-  }, [clearRestartTimer, detachCurrent, language, normalizedTargets])
+  }, [clearRestartTimer, computeNextWordIndex, detachCurrent, language, normalizedTargets])
 
   useEffect(() => {
     startSessionRef.current = startSession
@@ -385,7 +413,9 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     if (activeRef.current) return
     clearRestartTimer()
     confirmedRef.current = 0
+    nextWordRef.current = 0
     confirmedIndicesRef.current = new Set()
+    finalIndicesRef.current = new Set()
     processedFinalsRef.current.clear()
     setConfirmedWordIndices(new Set())
     setInterimWordIndices(new Set())

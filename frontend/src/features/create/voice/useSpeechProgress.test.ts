@@ -855,5 +855,354 @@ describe('useSpeechProgress', () => {
     // Starting a new recording session resets previous highlights.
     act(() => result.current.reset())
     expect(result.current.spokenWordIndices.size).toBe(0)
+    expect(result.current.nextWordIndex).toBe(0)
+  })
+
+  it('keeps nextWordIndex stable across interim revisions, unrelated words, and recognition restarts', () => {
+    vi.useFakeTimers()
+    try {
+      const instances: Array<{
+        onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+        onend: (() => void) | null
+      }> = []
+      class StableCursorSpeech {
+        continuous = false
+        interimResults = false
+        lang = ''
+        onresult = null
+        onerror = null
+        onend = null
+        start() {
+          instances.push(this)
+        }
+        stop() {}
+        abort() {}
+      }
+      vi.stubGlobal('SpeechRecognition', StableCursorSpeech)
+
+      const { result } = renderHook(() =>
+        useSpeechProgress({ script: 'Hello I am recording my voice.', language: 'English' }),
+      )
+      act(() => result.current.start())
+      expect(result.current.nextWordIndex).toBe(0)
+
+      // Interim matches "Hello I" -> nextWordIndex moves to 2 ("am").
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: 'Hello I' } }],
+        })
+      })
+      expect(result.current.nextWordIndex).toBe(2)
+      expect(result.current.spokenWordIndices.has(2)).toBe(false)
+
+      // Chrome revises interim to shorter/empty/unrelated text -> nextWordIndex MUST stay on 2 ("am").
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: 'Hello' } }],
+        })
+      })
+      expect(result.current.nextWordIndex).toBe(2)
+
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: 'banana' } }],
+        })
+      })
+      expect(result.current.nextWordIndex).toBe(2)
+
+      // Recognition restarts after silence -> nextWordIndex remains 2 ("am") until matched.
+      act(() => {
+        instances[0].onend?.()
+        vi.advanceTimersByTime(200)
+      })
+      expect(instances).toHaveLength(2)
+      expect(result.current.nextWordIndex).toBe(2)
+
+      // Speaking "am" advances nextWordIndex to 3 ("recording").
+      act(() => {
+        instances[1].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: 'am' } }],
+        })
+      })
+      expect(result.current.spokenWordIndices.has(2)).toBe(true)
+      expect(result.current.nextWordIndex).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recovers past skipped "sample" and "speak" in full script without stalling across interim/final and pause/resume', () => {
+    vi.useFakeTimers()
+    try {
+      const instances: Array<{
+        onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+        onend: (() => void) | null
+      }> = []
+      class FullScriptSpeech {
+        continuous = false
+        interimResults = false
+        lang = ''
+        onresult = null
+        onerror = null
+        onend = null
+        start() {
+          instances.push(this)
+        }
+        stop() {}
+        abort() {}
+      }
+      vi.stubGlobal('SpeechRecognition', FullScriptSpeech)
+
+      const fullScript =
+        'Hello! I am recording this short sample so that my videos can speak in my own voice. I am reading clearly and at my normal pace, in a quiet room, without music or other voices in the background. Thank you for listening, and I look forward to sharing my videos with you soon.'
+      const { result } = renderHook(() =>
+        useSpeechProgress({ script: fullScript, language: 'English' }),
+      )
+      act(() => result.current.start())
+
+      // 1. Interim then final for "Hello I am recording this short" (indices 0..5).
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: 'Hello I am recording this short' } }],
+        })
+      })
+      expect(result.current.nextWordIndex).toBe(6) // "sample"
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: 'Hello I am recording this short' } }],
+        })
+      })
+      expect(result.current.nextWordIndex).toBe(6)
+
+      // 2. Skip "sample" (6) and speak "so that my videos can" (7..11) as interim, then pause/resume before final.
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 1,
+          results: [
+            { isFinal: true, 0: { transcript: 'Hello I am recording this short' } },
+            { isFinal: false, 0: { transcript: 'so that my videos can' } },
+          ],
+        })
+      })
+      expect(result.current.spokenWordIndices.has(6)).toBe(false) // "sample" skipped
+      for (let idx = 7; idx <= 11; idx++) {
+        expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+      }
+      expect(result.current.nextWordIndex).toBe(12) // "speak"
+
+      // Pause and resume while at "speak" (12).
+      act(() => {
+        result.current.pause()
+        instances[0].onend?.()
+      })
+      expect(result.current.nextWordIndex).toBe(12)
+      act(() => result.current.resume())
+      expect(instances).toHaveLength(2)
+
+      // 3. Interim misses "speak" (12) and recognizes "in my own voice" (13..16) -> must advance past "speak" to 17 ("I").
+      act(() => {
+        instances[1].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: 'in my own voice' } }],
+        })
+      })
+      for (let idx = 13; idx <= 16; idx++) {
+        expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+      }
+      expect(result.current.nextWordIndex).toBe(17) // "I"
+
+      // 4. Continue with "I am reading clearly and at my normal pace" (17..25).
+      act(() => {
+        instances[1].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: 'I am reading clearly and at my normal pace' } }],
+        })
+      })
+      for (let idx = 17; idx <= 25; idx++) {
+        expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+      }
+      expect(result.current.nextWordIndex).toBe(26) // "in"
+      // Earlier highlights (0..5, 7..11, 13..16) remain intact.
+      for (let idx = 0; idx <= 5; idx++) {
+        expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('matches repeated "I am" and "in" sequentially at current script position without jumping ahead', () => {
+    const instances: Array<{
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+    }> = []
+    class SequentialSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend = null
+      start() {
+        instances.push(this)
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', SequentialSpeech)
+
+    const fullScript =
+      'Hello! I am recording this short sample so that my videos can speak in my own voice. I am reading clearly and at my normal pace, in a quiet room, without music or other voices in the background. Thank you for listening, and I look forward to sharing my videos with you soon.'
+    const { result } = renderHook(() =>
+      useSpeechProgress({ script: fullScript, language: 'English' }),
+    )
+    act(() => result.current.start())
+
+    // 1. Cumulative interim: "Hello" -> "Hello I am" -> "Hello I am recording"
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Hello' } }],
+      })
+    })
+    expect([...result.current.spokenWordIndices]).toEqual([0])
+    expect(result.current.nextWordIndex).toBe(1) // "I"
+
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Hello I am' } }],
+      })
+    })
+    expect([...result.current.spokenWordIndices]).toEqual([0, 1, 2])
+    expect(result.current.spokenWordIndices.has(17)).toBe(false) // second "I"
+    expect(result.current.spokenWordIndices.has(18)).toBe(false) // second "am"
+    expect(result.current.nextWordIndex).toBe(3) // "recording"
+
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Hello I am recording' } }],
+      })
+    })
+    // Re-emitting the same cumulative interim must NOT jump to second "I am" (17, 18).
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Hello I am recording' } }],
+      })
+    })
+    expect([...result.current.spokenWordIndices]).toEqual([0, 1, 2, 3])
+    expect(result.current.spokenWordIndices.has(17)).toBe(false)
+    expect(result.current.spokenWordIndices.has(18)).toBe(false)
+    expect(result.current.spokenWordIndices.has(13)).toBe(false) // "in"
+    expect(result.current.nextWordIndex).toBe(4) // "this"
+
+    // Finalize first utterance, then speak "this short", then "sample".
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'Hello I am recording' } }],
+      })
+    })
+    expect(result.current.nextWordIndex).toBe(4) // "this"
+
+    act(() => {
+      instances[0].onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'Hello I am recording' } },
+          { isFinal: false, 0: { transcript: 'this short' } },
+        ],
+      })
+    })
+    expect(result.current.nextWordIndex).toBe(6) // "sample"
+
+    // Pause and resume between "this short" and "sample": cursor stays at 6 ("sample").
+    act(() => {
+      result.current.pause()
+      instances[0].onend?.()
+    })
+    expect(result.current.nextWordIndex).toBe(6)
+    act(() => result.current.resume())
+    expect(instances).toHaveLength(2)
+    expect(result.current.nextWordIndex).toBe(6)
+
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'sample' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(6)).toBe(true)
+    expect(result.current.nextWordIndex).toBe(7) // "so"
+
+    // Speak "so that my videos can speak" (7..12)
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: 'sample' } },
+          { isFinal: true, 0: { transcript: 'so that my videos can speak' } },
+        ],
+      })
+    })
+    expect(result.current.nextWordIndex).toBe(13) // first "in"
+
+    // Speak "in my own voice" (13..16): only first "in" (13) highlighted, not second "in" (26).
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 2,
+        results: [
+          { isFinal: true, 0: { transcript: 'sample' } },
+          { isFinal: true, 0: { transcript: 'so that my videos can speak' } },
+          { isFinal: false, 0: { transcript: 'in my own voice' } },
+        ],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(13)).toBe(true)
+    expect(result.current.spokenWordIndices.has(26)).toBe(false)
+    expect(result.current.spokenWordIndices.has(17)).toBe(false) // second "I" not yet spoken
+    expect(result.current.nextWordIndex).toBe(17) // second "I"
+
+    // Speak "I am reading clearly" (17..20) then "and at my normal pace" (21..25).
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 2,
+        results: [
+          { isFinal: true, 0: { transcript: 'sample' } },
+          { isFinal: true, 0: { transcript: 'so that my videos can speak' } },
+          { isFinal: true, 0: { transcript: 'in my own voice' } },
+          { isFinal: false, 0: { transcript: 'I am reading clearly' } },
+        ],
+      })
+    })
+    for (let idx = 17; idx <= 20; idx++) {
+      expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+    }
+    expect(result.current.nextWordIndex).toBe(21) // "and"
+
+    act(() => {
+      instances[1].onresult?.({
+        resultIndex: 3,
+        results: [
+          { isFinal: true, 0: { transcript: 'sample' } },
+          { isFinal: true, 0: { transcript: 'so that my videos can speak' } },
+          { isFinal: true, 0: { transcript: 'in my own voice' } },
+          { isFinal: true, 0: { transcript: 'I am reading clearly and at my normal pace' } },
+        ],
+      })
+    })
+    for (let idx = 0; idx <= 25; idx++) {
+      expect(result.current.spokenWordIndices.has(idx)).toBe(true)
+    }
+    expect(result.current.spokenWordIndices.has(26)).toBe(false) // second "in" still unhighlighted
+    expect(result.current.nextWordIndex).toBe(26) // "in"
   })
 })
