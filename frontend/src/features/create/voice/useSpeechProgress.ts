@@ -184,7 +184,10 @@ export function useSpeechProgress({ script, language }: { script: string; langua
   const [confirmedCount, setConfirmedCount] = useState(0)
   const [matchedCount, setMatchedCount] = useState(0)
   const [nextWordIndex, setNextWordIndex] = useState(0)
-  const [liveWordIndices, setLiveWordIndices] = useState<ReadonlySet<number>>(() => new Set())
+  const [confirmedWordIndices, setConfirmedWordIndices] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  )
+  const [interimWordIndices, setInterimWordIndices] = useState<ReadonlySet<number>>(() => new Set())
 
   const confirmedRef = useRef(0)
   const confirmedIndicesRef = useRef<Set<number>>(new Set())
@@ -219,9 +222,12 @@ export function useSpeechProgress({ script, language }: { script: string; langua
   }, [])
 
   const syncConfirmedOnly = useCallback(() => {
-    setMatchedCount(confirmedIndicesRef.current.size)
+    const confirmedSnapshot = new Set(confirmedIndicesRef.current)
+    setConfirmedWordIndices(confirmedSnapshot)
+    setInterimWordIndices(new Set())
+    setConfirmedCount(confirmedSnapshot.size)
+    setMatchedCount(confirmedSnapshot.size)
     setNextWordIndex(confirmedRef.current)
-    setLiveWordIndices(new Set(confirmedIndicesRef.current))
   }, [])
 
   const stopGracefully = useCallback(() => {
@@ -266,7 +272,8 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
     processedFinalsRef.current.clear()
-    setLiveWordIndices(new Set())
+    setConfirmedWordIndices(new Set())
+    setInterimWordIndices(new Set())
     setConfirmedCount(0)
     setMatchedCount(0)
     setNextWordIndex(0)
@@ -309,19 +316,25 @@ export function useSpeechProgress({ script, language }: { script: string; langua
         }
       }
       const interimTranscript = interimParts.join(' ').trim()
-      const previewIndices = new Set(confirmedIndicesRef.current)
+      const confirmedSnapshot = new Set(confirmedIndicesRef.current)
+      const previewMerged = new Set(confirmedSnapshot)
       const previewCursor = interimTranscript
         ? advanceLiveWords(
             normalizedTargets,
             confirmedRef.current,
             interimTranscript,
-            previewIndices,
+            previewMerged,
           )
         : confirmedRef.current
-      setConfirmedCount(confirmedIndicesRef.current.size)
-      setMatchedCount(previewIndices.size)
+      const interimOnly = new Set<number>()
+      for (const idx of previewMerged) {
+        if (!confirmedSnapshot.has(idx)) interimOnly.add(idx)
+      }
+      setConfirmedWordIndices(confirmedSnapshot)
+      setInterimWordIndices(interimOnly)
+      setConfirmedCount(confirmedSnapshot.size)
+      setMatchedCount(previewMerged.size)
       setNextWordIndex(previewCursor)
-      setLiveWordIndices(previewIndices)
     }
 
     rec.onerror = (event) => {
@@ -380,7 +393,8 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
     processedFinalsRef.current.clear()
-    setLiveWordIndices(new Set())
+    setConfirmedWordIndices(new Set())
+    setInterimWordIndices(new Set())
     setConfirmedCount(0)
     setMatchedCount(0)
     setNextWordIndex(0)
@@ -390,6 +404,13 @@ export function useSpeechProgress({ script, language }: { script: string; langua
 
   useEffect(() => () => stop(), [stop])
 
+  const spokenWordIndices = useMemo<ReadonlySet<number>>(() => {
+    if (interimWordIndices.size === 0) return confirmedWordIndices
+    const merged = new Set(confirmedWordIndices)
+    for (const idx of interimWordIndices) merged.add(idx)
+    return merged
+  }, [confirmedWordIndices, interimWordIndices])
+
   const isComplete = words.length > 0 && confirmedCount >= words.length
 
   return {
@@ -398,7 +419,7 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     confirmedCount,
     matchedCount,
     nextWordIndex,
-    spokenWordIndices: liveWordIndices,
+    spokenWordIndices,
     totalWords: words.length,
     isComplete,
     start,

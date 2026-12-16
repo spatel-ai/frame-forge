@@ -675,4 +675,64 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(16)).toBe(true) // "voice." reached without freezing
     expect(result.current.confirmedCount).toBe(16)
   })
+
+  it('preserves confirmed "videos" across pause, "video", and subsequent "I am reading"', () => {
+    const instances: Array<{
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+    }> = []
+    class SessionSpeech {
+      continuous = false
+      interimResults = false
+      lang = ''
+      onresult = null
+      onerror = null
+      onend: (() => void) | null = null
+      start() {
+        instances.push(this)
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', SessionSpeech)
+
+    const script = 'videos so that I am reading clearly.'
+    const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
+    act(() => result.current.start())
+
+    // 1. Say "videos" (confirmed).
+    act(() => {
+      instances[0]?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'videos' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "videos"
+
+    // 2. Pause and resume, then say "video" (not matched) followed by "I am reading".
+    act(() => result.current.pause())
+    expect(result.current.spokenWordIndices.has(0)).toBe(true)
+
+    act(() => result.current.resume())
+    act(() => {
+      instances[1]?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'video' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "videos" still highlighted
+
+    act(() => {
+      instances[1]?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: 'I am reading' } }],
+      })
+    })
+    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "videos" NEVER disappears
+    expect(result.current.spokenWordIndices.has(3)).toBe(true) // "I"
+    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "am"
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "reading"
+  })
 })
