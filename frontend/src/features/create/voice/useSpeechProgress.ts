@@ -61,108 +61,40 @@ export function normalizeWord(word: string): string {
  * - Ignores incorrect or unrelated words without advancing.
  * - Advances past punctuation-only script tokens automatically.
  */
-const SMALL_SKIP_WINDOW = 4
-const MAX_PHRASE_LOOKAHEAD = 20
-// Number of matched words after an unresolved gap required before concluding the earlier word
-// was genuinely missed and recovering forward so continuous speech never freezes.
-const RECOVERY_PENDING_WORDS = 3
-
-export interface AdvanceLiveOptions {
-  /** Holds matched indices > contiguous cursor until earlier unresolved words are matched. */
-  pendingMatches?: Set<number>
-  /** Tracks the forward scan position when buffering pending matches. */
-  scanCursorRef?: { current: number }
-  /** When true (interim previews), require 2 consecutive matching words before buffering ahead. */
-  requirePhraseToSkip?: boolean
-}
-
-function releaseContiguous(
-  normalizedTargets: string[],
-  cursor: number,
-  matchedIndices: Set<number>,
-  pendingMatches: Set<number>,
-): number {
-  let next = cursor
-  while (next < normalizedTargets.length) {
-    if (normalizedTargets[next] === '') {
-      next += 1
-      continue
-    }
-    if (pendingMatches.has(next)) {
-      pendingMatches.delete(next)
-      matchedIndices.add(next)
-      next += 1
-      continue
-    }
-    break
-  }
-  return next
-}
-
-function recoverIfConfident(
-  normalizedTargets: string[],
-  cursor: number,
-  scanCursor: number,
-  matchedIndices: Set<number>,
-  pendingMatches: Set<number>,
-): number {
-  if (pendingMatches.size < RECOVERY_PENDING_WORDS) return cursor
-  // Require at least two consecutive pending matches so isolated noise never skips an earlier word.
-  let hasConsecutivePair = false
-  let maxPending = cursor
-  for (const idx of pendingMatches) {
-    if (idx > maxPending) maxPending = idx
-    if (pendingMatches.has(idx + 1)) hasConsecutivePair = true
-  }
-  if (!hasConsecutivePair) return cursor
-
-  for (let k = cursor; k <= maxPending; k += 1) {
-    if (pendingMatches.delete(k)) {
-      matchedIndices.add(k)
-    }
-  }
-  let next = Math.max(cursor, scanCursor, maxPending + 1)
-  while (next < normalizedTargets.length && normalizedTargets[next] === '') {
-    next += 1
-  }
-  return next
-}
+const SMALL_SKIP_WINDOW = 3
+const MAX_PHRASE_LOOKAHEAD = 12
 
 /**
- * Advances `startCursor` strictly in original script order through `normalizedTargets`.
- * - Only highlights contiguous words starting from `startCursor` (stored in `matchedIndices`).
- * - If 1–2 later words are recognized while an earlier word at `cursor` is still unresolved,
- *   they are buffered in `pendingMatches` and NOT highlighted yet.
- * - If the earlier unresolved word is recognized next, it highlights first and immediately
- *   releases pending matches in strict script order.
- * - If >= 3 words (including a consecutive 2-word phrase) are confidently matched past the gap,
- *   the genuinely missed word remains unhighlighted and the cursor recovers forward so continuous
- *   speech never freezes.
+ * Non-blocking, forward-only live word matcher.
+ * - Matches at `startCursor` immediately, or within `SMALL_SKIP_WINDOW` (3 words) for a missed word.
+ * - Jumps 4..12 words (`MAX_PHRASE_LOOKAHEAD`) only when two consecutive words match, preventing
+ *   single misrecognized words from jumping to distant lines.
+ * - Never buffers or blocks subsequent words behind an unresolved word; genuinely missed words
+ *   remain unhighlighted while `cursor` moves forward in strict script order.
  */
 export function advanceLiveWords(
   normalizedTargets: string[],
   startCursor: number,
   transcript: string,
   matchedIndices: Set<number>,
-  options?: AdvanceLiveOptions,
 ): number {
-  const pendingMatches = options?.pendingMatches ?? new Set<number>()
-  let cursor = releaseContiguous(normalizedTargets, startCursor, matchedIndices, pendingMatches)
-  let scanCursor = Math.max(cursor, options?.scanCursorRef?.current ?? cursor)
-  const requirePhraseToSkip = options?.requirePhraseToSkip ?? false
-
+  let cursor = startCursor
+  while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
+    cursor += 1
+  }
   const spoken = transcript.trim().split(/\s+/).map(normalizeWord).filter(Boolean)
   for (let i = 0; i < spoken.length; i += 1) {
     if (cursor >= normalizedTargets.length) break
     const token = spoken[i]
     const nextToken = spoken[i + 1]
 
-    // Fast path: matches the next unresolved word in strict script order.
+    // Fast path: exact match (or split contraction) at the current cursor.
     if (!matchedIndices.has(cursor) && normalizedTargets[cursor] === token) {
       matchedIndices.add(cursor)
-      pendingMatches.delete(cursor)
-      cursor = releaseContiguous(normalizedTargets, cursor + 1, matchedIndices, pendingMatches)
-      if (scanCursor < cursor) scanCursor = cursor
+      cursor += 1
+      while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
+        cursor += 1
+      }
       continue
     }
     if (
@@ -171,34 +103,25 @@ export function advanceLiveWords(
       `${token}${nextToken}` === normalizedTargets[cursor]
     ) {
       matchedIndices.add(cursor)
-      pendingMatches.delete(cursor)
+      cursor += 1
       i += 1
-      cursor = releaseContiguous(normalizedTargets, cursor + 1, matchedIndices, pendingMatches)
-      if (scanCursor < cursor) scanCursor = cursor
+      while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
+        cursor += 1
+      }
       continue
     }
 
-    // Buffer later matches into `pendingMatches` without highlighting them out of order.
+    // Bounded forward recovery: 1-3 words for a missed word, or 4-12 words with a 2-word phrase.
     let foundAt = -1
     let usedPair = false
-    for (let k = scanCursor; k < normalizedTargets.length; k += 1) {
-      if (k === cursor) continue
-      const distanceFromCursor = k - cursor
-      const distanceFromScan = k - scanCursor
-      if (distanceFromCursor > MAX_PHRASE_LOOKAHEAD) break
-      if (matchedIndices.has(k) || pendingMatches.has(k)) continue
+    for (let k = cursor + 1; k < normalizedTargets.length; k += 1) {
+      const distance = k - cursor
+      if (distance > MAX_PHRASE_LOOKAHEAD) break
+      if (matchedIndices.has(k)) continue
       const target = normalizedTargets[k]
       if (!target) continue
 
-      const hasTwoWordMatch =
-        nextToken !== undefined &&
-        k + 1 < normalizedTargets.length &&
-        !matchedIndices.has(k + 1) &&
-        !pendingMatches.has(k + 1) &&
-        target === token &&
-        normalizedTargets[k + 1] === nextToken
-
-      if (distanceFromScan <= SMALL_SKIP_WINDOW && !requirePhraseToSkip) {
+      if (distance <= SMALL_SKIP_WINDOW) {
         if (target === token) {
           foundAt = k
           break
@@ -208,32 +131,26 @@ export function advanceLiveWords(
           usedPair = true
           break
         }
-      } else if (hasTwoWordMatch) {
+      } else if (
+        nextToken !== undefined &&
+        k + 1 < normalizedTargets.length &&
+        !matchedIndices.has(k + 1) &&
+        target === token &&
+        normalizedTargets[k + 1] === nextToken
+      ) {
         foundAt = k
         break
       }
     }
 
     if (foundAt !== -1) {
-      pendingMatches.add(foundAt)
-      scanCursor = foundAt + 1
+      matchedIndices.add(foundAt)
+      cursor = foundAt + 1
       if (usedPair) i += 1
-      const recovered = recoverIfConfident(
-        normalizedTargets,
-        cursor,
-        scanCursor,
-        matchedIndices,
-        pendingMatches,
-      )
-      if (recovered > cursor) {
-        cursor = recovered
-        if (scanCursor < cursor) scanCursor = cursor
+      while (cursor < normalizedTargets.length && normalizedTargets[cursor] === '') {
+        cursor += 1
       }
     }
-  }
-
-  if (options?.scanCursorRef) {
-    options.scanCursorRef.current = Math.max(cursor, scanCursor)
   }
   return cursor
 }
@@ -271,8 +188,6 @@ export function useSpeechProgress({ script, language }: { script: string; langua
 
   const confirmedRef = useRef(0)
   const confirmedIndicesRef = useRef<Set<number>>(new Set())
-  const pendingMatchesRef = useRef<Set<number>>(new Set())
-  const scanCursorRef = useRef(0)
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const stoppingRecRef = useRef<SpeechRecognitionInstance | null>(null)
   const activeRef = useRef(false)
@@ -350,8 +265,6 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     detachCurrent()
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
-    pendingMatchesRef.current = new Set()
-    scanCursorRef.current = 0
     processedFinalsRef.current.clear()
     setLiveWordIndices(new Set())
     setConfirmedCount(0)
@@ -390,7 +303,6 @@ export function useSpeechProgress({ script, language }: { script: string; langua
             confirmedRef.current,
             text,
             confirmedIndicesRef.current,
-            { pendingMatches: pendingMatchesRef.current, scanCursorRef },
           )
         } else if (i > highestFinal) {
           interimParts.push(text)
@@ -398,19 +310,12 @@ export function useSpeechProgress({ script, language }: { script: string; langua
       }
       const interimTranscript = interimParts.join(' ').trim()
       const previewIndices = new Set(confirmedIndicesRef.current)
-      const previewPending = new Set(pendingMatchesRef.current)
-      const previewScan = { current: scanCursorRef.current }
       const previewCursor = interimTranscript
         ? advanceLiveWords(
             normalizedTargets,
             confirmedRef.current,
             interimTranscript,
             previewIndices,
-            {
-              pendingMatches: previewPending,
-              scanCursorRef: previewScan,
-              requirePhraseToSkip: true,
-            },
           )
         : confirmedRef.current
       setConfirmedCount(confirmedIndicesRef.current.size)
@@ -474,8 +379,6 @@ export function useSpeechProgress({ script, language }: { script: string; langua
     clearRestartTimer()
     confirmedRef.current = 0
     confirmedIndicesRef.current = new Set()
-    pendingMatchesRef.current = new Set()
-    scanCursorRef.current = 0
     processedFinalsRef.current.clear()
     setLiveWordIndices(new Set())
     setConfirmedCount(0)
