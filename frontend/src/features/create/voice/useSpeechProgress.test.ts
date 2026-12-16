@@ -316,7 +316,7 @@ describe('useSpeechProgress', () => {
     const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
     act(() => result.current.start())
 
-    // Interim result skips "this" and "so that": immediately highlights matching words.
+    // Interim result skips "this" and "so that": holds subsequent matches pending until earlier words resolve.
     act(() => {
       instance?.onresult?.({
         resultIndex: 0,
@@ -329,27 +329,25 @@ describe('useSpeechProgress', () => {
       })
     })
     expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this"
-    expect(result.current.spokenWordIndices.has(7)).toBe(false) // "so"
-    expect(result.current.spokenWordIndices.has(8)).toBe(false) // "that"
-    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short"
-    expect(result.current.spokenWordIndices.has(10)).toBe(true) // "videos"
+    expect(result.current.spokenWordIndices.has(5)).toBe(false) // "short" stays pending until "this" resolves
+    expect(result.current.spokenWordIndices.has(10)).toBe(false) // "videos" stays pending
 
-    // Final result continues seamlessly to the end.
+    // Once the missing earlier words ("this", "so", "that") are spoken, pending matches release in order.
     act(() => {
       instance?.onresult?.({
         resultIndex: 0,
         results: [
           {
             isFinal: true,
-            0: { transcript: 'Hello I am recording short sample my videos can speak in my own voice.' },
+            0: { transcript: 'Hello I am recording this short sample so that my videos can speak in my own voice.' },
           },
         ],
       })
     })
-    expect(result.current.confirmedCount).toBe(14)
-    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this"
-    expect(result.current.spokenWordIndices.has(7)).toBe(false) // "so"
-    expect(result.current.spokenWordIndices.has(8)).toBe(false) // "that"
+    expect(result.current.confirmedCount).toBe(17)
+    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "this"
+    expect(result.current.spokenWordIndices.has(7)).toBe(true) // "so"
+    expect(result.current.spokenWordIndices.has(8)).toBe(true) // "that"
     expect(result.current.spokenWordIndices.has(16)).toBe(true) // "voice."
   })
 
@@ -417,24 +415,38 @@ describe('useSpeechProgress', () => {
       'I am speaking in my voice at my normal pace, in a quiet room, and sharing my videos with you soon.'
     const targets = script.split(/\s+/).map(normalizeWord)
 
-    // At cursor 5 ("voice"), speaking "videos" (distance 13 > 4) alone must NOT jump to "videos" (index 18).
+    // At cursor 5 ("voice"), speaking "videos" (distance 12 > 4) alone must NOT jump or buffer "videos" (index 17).
     const matched = new Set<number>([0, 1, 2, 3, 4])
-    const cursorAfterFalse = advanceLiveWords(targets, 5, 'videos', matched)
+    const pendingMatches = new Set<number>()
+    const scanCursorRef = { current: 5 }
+    const cursorAfterFalse = advanceLiveWords(targets, 5, 'videos', matched, {
+      pendingMatches,
+      scanCursorRef,
+    })
     expect(cursorAfterFalse).toBe(5)
-    expect(matched.has(18)).toBe(false)
+    expect(matched.has(17)).toBe(false)
+    expect(pendingMatches.has(17)).toBe(false)
 
-    // Skipping 1-4 words ("voice at") and saying "my" (distance 3 <= 4) works with a single word.
-    const cursorAfterSmallSkip = advanceLiveWords(targets, 5, 'my normal pace', matched)
-    expect(matched.has(7)).toBe(true) // "my"
-    expect(matched.has(9)).toBe(true) // "pace,"
-    expect(cursorAfterSmallSkip).toBe(10)
+    // Skipping "voice at" and saying "my normal pace" buffers {7, 8, 9} without highlighting out of order.
+    const cursorAfterSmallSkip = advanceLiveWords(targets, 5, 'my normal pace', matched, {
+      pendingMatches,
+      scanCursorRef,
+    })
+    expect(cursorAfterSmallSkip).toBe(5)
+    expect(matched.has(7)).toBe(false)
+    expect(pendingMatches.has(7)).toBe(true) // "my"
+    expect(pendingMatches.has(9)).toBe(true) // "pace,"
 
-    // Jumping > 4 words (e.g. skipping "in a quiet room, and") works when 2 consecutive words match ("sharing my").
-    const cursorAfterPhrase = advanceLiveWords(targets, 10, 'sharing my videos', matched)
-    expect(matched.has(15)).toBe(true) // "sharing"
-    expect(matched.has(16)).toBe(true) // "my"
-    expect(matched.has(17)).toBe(true) // "videos"
-    expect(cursorAfterPhrase).toBe(18)
+    // Saying "voice at" releases "voice", "at", and the pending "my normal pace" in strict script order.
+    const cursorAfterResolved = advanceLiveWords(targets, 5, 'voice at', matched, {
+      pendingMatches,
+      scanCursorRef,
+    })
+    expect(cursorAfterResolved).toBe(10)
+    expect(matched.has(5)).toBe(true)
+    expect(matched.has(6)).toBe(true)
+    expect(matched.has(7)).toBe(true)
+    expect(matched.has(9)).toBe(true)
   })
 
   it('keeps confirmed highlights permanent across interim revisions, session restarts, pause/resume, and stop', () => {
@@ -598,7 +610,7 @@ describe('useSpeechProgress', () => {
     }
     vi.stubGlobal('SpeechRecognition', ReconcileSpeech)
 
-    const script = 'Hello I am recording this short sample.'
+    const script = 'Hello I am recording that short sample.'
     const { result } = renderHook(() => useSpeechProgress({ script, language: 'English' }))
     act(() => result.current.start())
 
@@ -619,20 +631,8 @@ describe('useSpeechProgress', () => {
     expect(result.current.spokenWordIndices.has(0)).toBe(true) // "Hello" stays highlighted
     expect(result.current.confirmedCount).toBe(1)
 
-    // Test C: Interim single-word miss ("short" without "this") does not jump ahead out of order.
-    act(() => {
-      instance?.onresult?.({
-        resultIndex: 1,
-        results: [
-          { isFinal: true, 0: { transcript: 'Hello' } },
-          { isFinal: false, 0: { transcript: 'I am recording short' } },
-        ],
-      })
-    })
-    expect(result.current.spokenWordIndices.has(0)).toBe(true) // "Hello" still highlighted
-    expect(result.current.spokenWordIndices.has(5)).toBe(false) // "short" waits for "this" or 2-word phrase
-
-    // Test B: Final event misses "this" (matching "I am recording short sample"), then later recognizes "this".
+    // Final event detects words after "that" ("I am recording short sample") while missing "that":
+    // "I am recording" highlights, while "short" (5) and "sample." (6) stay pending and NOT highlighted.
     act(() => {
       instance?.onresult?.({
         resultIndex: 1,
@@ -642,21 +642,27 @@ describe('useSpeechProgress', () => {
         ],
       })
     })
-    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "this" pending
-    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short"
-    expect(result.current.spokenWordIndices.has(6)).toBe(true) // "sample."
+    expect(result.current.spokenWordIndices.has(0)).toBe(true)
+    expect(result.current.spokenWordIndices.has(3)).toBe(true) // "recording"
+    expect(result.current.spokenWordIndices.has(4)).toBe(false) // "that" still unresolved
+    expect(result.current.spokenWordIndices.has(5)).toBe(false) // "short" held in pending queue
+    expect(result.current.spokenWordIndices.has(6)).toBe(false) // "sample." held in pending queue
+    expect(result.current.confirmedCount).toBe(4)
 
+    // When "that" is recognized later, "that" highlights first and releases "short" & "sample." in script order.
     act(() => {
       instance?.onresult?.({
         resultIndex: 2,
         results: [
           { isFinal: true, 0: { transcript: 'Hello' } },
           { isFinal: true, 0: { transcript: 'I am recording short sample' } },
-          { isFinal: true, 0: { transcript: 'this' } },
+          { isFinal: true, 0: { transcript: 'that' } },
         ],
       })
     })
-    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "this" reconciled in its original position
+    expect(result.current.spokenWordIndices.has(4)).toBe(true) // "that"
+    expect(result.current.spokenWordIndices.has(5)).toBe(true) // "short"
+    expect(result.current.spokenWordIndices.has(6)).toBe(true) // "sample."
     expect(result.current.confirmedCount).toBe(7)
     expect(result.current.isComplete).toBe(true)
   })
