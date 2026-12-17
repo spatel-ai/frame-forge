@@ -98,7 +98,7 @@ verified; test it before going live, or move email to an HTTPS email API.
 ## Frontend (Vercel)
 
 Import the repository with **Root Directory = `frontend`**. No environment variable is needed:
-`frontend/vercel.json` forwards `/api/*` to the backend, `https://api.sptel.in`. To use another
+`frontend/vercel.json` forwards `/api/*` to the backend, `https://api.130-210-30-132.sslip.io` (the Oracle server; sslip.io needs no DNS record). To use another
 backend, change the `destination` in that file, commit and push.
 
 The address must be written out in `vercel.json`. Vercel reads its configuration without running
