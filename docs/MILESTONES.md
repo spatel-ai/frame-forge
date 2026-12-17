@@ -323,7 +323,8 @@ to 5 voices (D-078, D-079), test on mock data only, and deploy the frontend to V
 `voice-integration`; Opus merges and reviews; merging into `development` needs the owner's yes.
 
 **Testing:** mock provider only (D-076). **Gate C:** none run by engineering; one live clone test
-(about $1.60) waits for the owner's approval.
+(about $1.60, T-599) waits for the owner, who runs it. Cloned voices are English and Hindi only;
+Punjabi in the customer's own voice stays the spoken script (D-079).
 
 **Exit evidence:** in mock mode a customer picks a preset voice, plays its sample, makes a video
 with it; records a Punjabi script; clones a voice, then makes a video with it; the cap of 5, a
@@ -340,6 +341,8 @@ failed clone's refund and missing credits are handled; Vitest, pytest and Playwr
 | T-595 | FE | Sonnet | Acceptance | R-89, R-93 | End-to-end voice flows in Playwright on the mock stack, phone, tablet and desktop | Every flow in the exit evidence passes |
 | T-596 | BE | Opus | Correctness | R-89, R-93, R-95 | Final review of the merged milestone; Gate B and D report | Mock checks pass; report lists what stays unverified |
 | T-597 | OPS | Opus | Acceptance | R-89 | Vercel preview deploy of the frontend | Build passes; pages load; no Create run on the preview |
+| T-598 | BE | Opus | Safety | R-93, R-94 | Ready the real-provider path for the live test: at most two paid preview calls per voice in the reconciler (D-088, migration 0019); tests of the fal success path, `poll_clone` and record → clone → saved id → script on the real provider class with a fake fal client; the voice list refreshes while a voice is being checked; regenerated API types; dated fal facts in code and HLD §5.7 | `./check.sh` and `npm run check` pass on mocks; no fal call made |
+| T-599 | BE | Owner | Acceptance | R-94 | Live clone test: one clone, one English and one Hindi voice with it, no video approved ([checklist](verification/VOICE_CLONING_LIVE_TEST_CHECKLIST.md)) | The owner ran it with `AVATAR_CLONING_ENABLED=true`; field names, cost and English and Hindi quality recorded; R-94 moved to Confirmed or the fix listed |
 
 ## M5.8 — Brand cards and portrait-only videos
 
@@ -613,6 +616,8 @@ its lane free, can start.
 | T-595 | FE-VoiceE2E | T-592, T-593 |
 | T-596 | Review | T-594, T-595 |
 | T-597 | Ops-Vercel | T-596 |
+| T-598 | BE-Voices | T-596 |
+| T-599 | Review | T-598 |
 | T-620 | BE-Brand | — |
 | T-621 | FE-Brand | T-620 |
 | T-622 | Docs | T-620 |

@@ -101,3 +101,27 @@ def test_0018_up_and_down(empty_schema):
         command.upgrade(cfg, "head")
     finally:
         engine.dispose()
+
+
+def test_0019_up_and_down(empty_schema):
+    """Migration 0019: preview_recovery_attempts arrives as 0 on existing voices and goes away
+    on downgrade."""
+    cfg = empty_schema.alembic_config()
+    command.upgrade(cfg, "0018")
+    engine = create_engine(empty_schema.url, poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(USER))
+            conn.execute(text(VOICE), {"id": "v_old", "name": "Old", "status": "needs_review"})
+        command.upgrade(cfg, "0019")
+        with engine.begin() as conn:
+            value = conn.execute(
+                text("SELECT preview_recovery_attempts FROM cloned_voices WHERE id = 'v_old'")
+            ).scalar_one()
+        assert value == 0
+        command.downgrade(cfg, "0018")
+        cols = {c["name"] for c in inspect(engine).get_columns("cloned_voices")}
+        assert "preview_recovery_attempts" not in cols
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()

@@ -136,7 +136,9 @@ def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None)
                 state = "refunded" if _refunded(engine, v["id"]) else "charged"
                 print(
                     f"{v['id']}  {v['status']}  user={v['user_id']}  "
-                    f"voice_id={v['provider_voice_id'] or '-'}  {state}  "
+                    f"req_id={v.get('provider_request_id') or '-'}  "
+                    f"voice_id={v['provider_voice_id'] or '-'}  "
+                    f"preview_tries={v.get('preview_recovery_attempts', 0)}  {state}  "
                     f"created={v['created_at'].isoformat(timespec='seconds')}"
                 )
             print(f"{len(found)} voice(s) need review.")

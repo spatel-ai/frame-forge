@@ -189,7 +189,11 @@ def get_my_voice_preview(request: Request, user: User, voice_id: str) -> FileRes
     if voice["status"] != READY or path is None or not path.is_file():
         raise ApiError(404, "This voice has no preview yet.", "preview_not_found")
     extension = path.suffix.lstrip(".").lower()
-    return FileResponse(path, media_type=_MEDIA_TYPES.get(extension, "application/octet-stream"))
+    return FileResponse(
+        path,
+        media_type=_MEDIA_TYPES.get(extension, "application/octet-stream"),
+        headers={"Cache-Control": "private"},
+    )
 
 
 @router.delete(

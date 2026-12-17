@@ -264,7 +264,10 @@ class FalProvider:
         if custom_voice_id is not None:
             # M5.7 cloned voice (D-079): the MiniMax speech model with the clone's id.
             # Not verified (R-94): no fal.ai page shows how a cloned voice id is passed to the
-            # speech model; `voice_setting.voice_id` is the likely field (interface sheet).
+            # speech model. speech-02-hd's page (read 2026-12-11) has no custom-voice field and
+            # calls `voice_setting.voice_id` a "predefined voice ID"; it is the likely field
+            # (interface sheet) and only the owner's live test can settle it. Its
+            # `language_boost` lists Hindi but not Punjabi, so clones are English and Hindi.
             model = settings.clone_tts_model
             arguments = {
                 "text": text,
@@ -317,11 +320,13 @@ class FalProvider:
         return Speech(data=data, extension=extension, duration_seconds=duration)
 
     async def clone_voice(self, sample: Path, lock_in_text: str, language: str) -> ClonedVoice:
-        """M5.7 (D-079), written from the interface sheet (docs/M5.6-PLAN.md). The model and its
-        `audio_url`, `noise_reduction` and `need_volume_normalization` inputs are from the
-        sheet. Not verified (R-94): the response's `custom_voice_id` key, whether fal bills a
-        refused clone, and the lock-in call's voice field. Requires an owner-approved live test
-        (D-076). One attempt only: fal_client's retries are off (see __init__).
+        """M5.7 (D-079), written from the interface sheet (docs/M5.6-PLAN.md). Checked on
+        https://fal.ai/models/fal-ai/minimax/voice-clone/llms.txt on 2026-12-11: the inputs
+        `audio_url` (a sample of at least 10 s), `noise_reduction` and `need_volume_normalization`,
+        the output key `custom_voice_id`, and $1.50 per clone. Read only, not run. Not verified
+        (R-94): whether fal bills a refused clone, and the lock-in call's voice field (see
+        synthesize_speech). Requires an owner-approved live test (D-076). One attempt only:
+        fal_client's retries are off (see __init__).
 
         Submit, then poll (like submit_video/poll_video), so a refusal is only ever read from the
         submission: once fal has queued the clone, a poll error or a timeout is an unknown
@@ -371,8 +376,9 @@ class FalProvider:
         if not voice_id:
             raise RuntimeError("The clone response had no custom_voice_id.")  # unknown outcome
         try:
-            # The lock-in: one speech call in the new voice, so fal keeps it (fal deletes an
-            # unused clone after 7 days).
+            # The lock-in: one speech call in the new voice, so fal keeps it. fal's voice-clone
+            # page (read 2026-12-11): a clone not used with a speech endpoint within 7 days is
+            # deleted.
             preview = await self.synthesize_speech(lock_in_text, language, custom_voice_id=voice_id)
         except Exception as exc:
             raise CloneLockInFailed(voice_id) from exc

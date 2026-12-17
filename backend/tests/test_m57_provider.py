@@ -49,6 +49,7 @@ class FakeFal:
         statuses=None,
         status_error=None,
         result_error=None,
+        speech_url=None,
     ):
         self.calls: list[tuple[str, dict]] = []
         self.uploads: list = []
@@ -60,6 +61,9 @@ class FakeFal:
         self.statuses = list(statuses or [Completed(logs=None, metrics={})])
         self.status_error = status_error
         self.result_error = result_error
+        # None: every speech call fails before any network call. A URL: speech succeeds and
+        # returns that link (the test then replaces the provider's download with local bytes).
+        self.speech_url = speech_url
 
     async def upload_file_async(self, path):
         self.uploads.append(path)
@@ -89,12 +93,23 @@ class FakeFal:
 
     async def subscribe_async(self, model, arguments, client_timeout):
         self.calls.append((model, arguments))
-        raise RuntimeError("stop before any network call")
+        if self.speech_url is None:
+            raise RuntimeError("stop before any network call")
+        return {"audio": {"url": self.speech_url}, "duration_ms": 2000}
 
 
-def fal_with(settings, fake):
+def fal_with(settings, fake, speech_bytes=None):
     provider = FalProvider(settings)
     provider._fal = fake
+    if speech_bytes is not None:
+        downloads: list[str] = []
+
+        async def download(url):
+            downloads.append(url)
+            return speech_bytes
+
+        provider._download = download  # type: ignore[method-assign]
+        provider.downloads = downloads  # type: ignore[attr-defined]
     return provider
 
 
@@ -341,3 +356,62 @@ def test_allows_unverified_voice_cloning_rejects_invalid_value(monkeypatch):
     monkeypatch.setenv("ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL", "maybe")
     with pytest.raises(ValueError, match="ALLOW_UNVERIFIED_VOICE_CLONING_LOCAL"):
         Settings()
+
+
+def test_fal_clone_success_returns_the_id_and_a_preview(settings, tmp_path):
+    """R-94 readiness (fake fal, no network): a clone that completes with custom_voice_id and a
+    lock-in speech call that succeeds gives ClonedVoice(id, preview). Exactly one clone request
+    and one speech request in that voice; the preview is the downloaded speech."""
+    speech = wav(tmp_path / "speech.wav").read_bytes()
+    fake = FakeFal(
+        clone_result={"custom_voice_id": "fal-voice-ok"},
+        speech_url="https://fal.example/lock-in.wav",
+    )
+    provider = fal_with(settings, fake, speech_bytes=speech)
+    cloned = asyncio.run(provider.clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English"))
+    assert cloned.provider_voice_id == "fal-voice-ok"
+    assert cloned.preview.data == speech
+    assert cloned.preview.extension == "wav"
+    assert cloned.preview.duration_seconds == pytest.approx(2.0, abs=0.01)
+    assert [model for model, _ in fake.calls] == [
+        "fal-ai/minimax/voice-clone",
+        "fal-ai/minimax/speech-02-hd",
+    ]
+    assert fake.calls[1][1]["voice_setting"] == {"voice_id": "fal-voice-ok"}
+    assert provider.downloads == ["https://fal.example/lock-in.wav"]
+
+
+def test_fal_clone_reports_the_request_id_as_soon_as_fal_accepts(settings, tmp_path):
+    """The request id reaches the caller's hook before the poll, so a restart can reconcile."""
+    seen: list[str] = []
+    token = providers._clone_accepted_callback.set(seen.append)
+    try:
+        fake = FakeFal(
+            clone_result={"custom_voice_id": "fal-voice-ok"}, speech_url="https://x/a.wav"
+        )
+        provider = fal_with(settings, fake, speech_bytes=wav(tmp_path / "a.wav").read_bytes())
+        asyncio.run(provider.clone_voice(wav(tmp_path / "s.wav"), "Hello.", "English"))
+    finally:
+        providers._clone_accepted_callback.reset(token)
+    assert seen == ["req-1"]
+
+
+@pytest.mark.parametrize(
+    "fake, state, voice_id",
+    [
+        (FakeFal(statuses=[Queued(position=0)]), "pending", None),
+        (FakeFal(statuses=[Completed(logs=None, metrics={}, error="bad sample")]), "failed", None),
+        (FakeFal(result_error=http_error(422)), "failed", None),
+        (FakeFal(result_error=http_error(429)), "unknown", None),
+        (FakeFal(result_error=http_error(503)), "unknown", None),
+        (FakeFal(clone_result={}), "unknown", None),
+        (FakeFal(clone_result={"custom_voice_id": "fal-voice-late"}), "done", "fal-voice-late"),
+    ],
+)
+def test_fal_poll_clone_states(settings, fake, state, voice_id):
+    """The reconciler's one-shot check never submits a clone and sorts each answer into
+    pending, failed (refund), unknown (charge kept) or done (the voice id)."""
+    poll = asyncio.run(fal_with(settings, fake).poll_clone("req-1"))
+    assert poll.state == state
+    assert poll.provider_voice_id == voice_id
+    assert fake.calls == []  # nothing submitted

@@ -6,7 +6,7 @@ ledger reference and for jobs that used the voice."""
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Double, ForeignKey, Index, Text, text
+from sqlalchemy import CheckConstraint, DateTime, Double, ForeignKey, Index, Integer, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..auth import models as _auth_models  # noqa: F401  (registers `users` for the foreign key)
@@ -54,6 +54,9 @@ class ClonedVoice(Base):
     # File name inside the voice's folder: the lock-in clip played as the preview.
     preview_file: Mapped[str | None] = mapped_column(Text)
     failure_reason: Mapped[str | None] = mapped_column(Text)
+    # Paid preview speech calls the reconciler has started for this voice (migration 0019);
+    # capped by `clone_preview_recovery_max_attempts`.
+    preview_recovery_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     consent_version: Mapped[str] = mapped_column(Text)
     consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

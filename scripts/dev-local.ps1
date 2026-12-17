@@ -210,10 +210,28 @@ function Invoke-DatabasePreflight {
     Push-Location $BackendDir
     try {
         $env:DATABASE_URL = $DbUrl
-        $dbCheckScript = "import os, sqlalchemy as sa; from app.core.database import check_database, make_engine; e = make_engine(os.environ['DATABASE_URL']); c = e.connect(); db = c.execute(sa.text('SELECT current_database()')).scalar(); c.close(); assert db == 'frameforge_test', f'unexpected db {db!r}'; check_database(e); e.dispose(); print('DB_PREFLIGHT_OK=' + db)"
+        $dbNameScript = "import os, sqlalchemy as sa; from app.core.database import make_engine; e = make_engine(os.environ['DATABASE_URL']); c = e.connect(); db = c.execute(sa.text('SELECT current_database()')).scalar(); c.close(); e.dispose(); assert db == 'frameforge_test', f'unexpected db {db!r}'; print('DB_TARGET_OK=' + db)"
+        $nameRes = Invoke-NativeCaptured -Command { & $PythonExe -c $dbNameScript }
+        if ($nameRes.ExitCode -ne 0) {
+            throw "PostgreSQL preflight for 'frameforge_test' failed: $(Protect-SecretText $nameRes.Output)"
+        }
+
+        $dbCheckScript = "import os; from app.core.database import DatabaseNotReady, check_database, make_engine; e = make_engine(os.environ['DATABASE_URL']); check_database(e); e.dispose(); print('DB_PREFLIGHT_OK=frameforge_test')"
         $checkRes = Invoke-NativeCaptured -Command { & $PythonExe -c $dbCheckScript }
         if ($checkRes.ExitCode -ne 0) {
-            throw "PostgreSQL preflight for 'frameforge_test' failed: $(Protect-SecretText $checkRes.Output)"
+            $maskedErr = Protect-SecretText $checkRes.Output
+            if ($maskedErr -match 'not up to date') {
+                Write-SafeInfo "Local 'frameforge_test' schema is behind Alembic head; running 'alembic upgrade head'..."
+                $migRes = Invoke-NativeCaptured -Command { & $PythonExe -m alembic upgrade head }
+                if ($migRes.ExitCode -ne 0) {
+                    throw "Automatic Alembic upgrade of 'frameforge_test' failed: $(Protect-SecretText $migRes.Output)"
+                }
+                Write-SafeInfo "Upgraded local 'frameforge_test' schema to Alembic head."
+                $checkRes = Invoke-NativeCaptured -Command { & $PythonExe -c $dbCheckScript }
+            }
+            if ($checkRes.ExitCode -ne 0) {
+                throw "PostgreSQL preflight for 'frameforge_test' failed: $(Protect-SecretText $checkRes.Output)"
+            }
         }
         Write-SafeInfo ($checkRes.Lines | Select-Object -Last 1)
     } finally {

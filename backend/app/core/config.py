@@ -351,6 +351,10 @@ class Settings:
     min_clone_seconds: float = 10.0
     max_clone_seconds: float = 60.0
     clone_model: str = "fal-ai/minimax/voice-clone"
+    # How many times the reconciler may make the paid preview speech call for a `needs_review`
+    # voice that already has its provider id. Each try is counted before the call, so a crash
+    # mid-call still counts; after the last one the voice waits for staff (money rule 5).
+    clone_preview_recovery_max_attempts: int = 2
     # The paragraph (about 20 seconds) the customer reads aloud as the sample (owner may reword).
     clone_sample_texts: dict[str, str] = field(
         default_factory=lambda: {
@@ -368,8 +372,9 @@ class Settings:
             ),
         }
     )
-    # Spoken in the new voice straight after cloning so the provider keeps it (fal deletes an
-    # unused clone after 7 days); the clip is kept as the voice's preview.
+    # Spoken in the new voice straight after cloning so the provider keeps it (fal deletes a
+    # clone not used for speech within 7 days: fal-ai/minimax/voice-clone page, read
+    # 2026-12-11); the clip is kept as the voice's preview.
     clone_lock_in_text: dict[str, str] = field(
         default_factory=lambda: {
             "English": "Hello! This is how my own voice will sound in my videos.",
