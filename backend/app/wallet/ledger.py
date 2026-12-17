@@ -33,6 +33,7 @@ JOB = "job"
 GRANT = "grant"
 PAYMENT = "payment"
 CLONED_VOICE = "cloned_voice"
+YOUTUBE_JOB = "youtube_job"
 
 
 class InsufficientCredits(Exception):
@@ -288,6 +289,48 @@ def clone_return(conn: Connection, user_id: str, voice_id: str) -> Entry:
     return _write(conn, user_id, "clone_return", CLONED_VOICE, voice_id, -charge.credits, 0)
 
 
+def _hold_for(
+    conn: Connection, user_id: str, ref_type: str, job_id: str, credits: int, attempt: int
+) -> Entry:
+    credits = _amount(credits)
+    ref = _attempt_ref(job_id, attempt)
+    _require_transaction(conn)
+    current = _lock(conn, user_id)
+    existing = _find(conn, user_id, "hold", ref_type, ref)
+    if existing:
+        for settled in ("capture", "release"):
+            if _find(conn, user_id, settled, ref_type, ref):
+                raise LedgerConflict(f"the hold for {ref_type} {ref} was already {settled}d")
+        return _same_or_conflict(existing, 0, credits)
+    _ensure_available(current, credits)
+    return _write(conn, user_id, "hold", ref_type, ref, 0, credits)
+
+
+def _settle_for(
+    conn: Connection,
+    user_id: str,
+    ref_type: str,
+    job_id: str,
+    attempt: int,
+    kind: str,
+    other: str,
+) -> Entry:
+    ref = _attempt_ref(job_id, attempt)
+    _require_transaction(conn)
+    _lock(conn, user_id)
+    existing = _find(conn, user_id, kind, ref_type, ref)
+    if existing:
+        return existing
+    if _find(conn, user_id, other, ref_type, ref):
+        raise LedgerConflict(f"the hold for {ref_type} {ref} was already {other}d")
+    held = _find(conn, user_id, "hold", ref_type, ref)
+    if held is None:
+        raise LedgerConflict(f"no hold to {kind} for {ref_type} {ref}")
+    amount = held.reserved_delta
+    credits = -amount if kind == "capture" else 0
+    return _write(conn, user_id, kind, ref_type, ref, credits, -amount)
+
+
 def hold(conn: Connection, user_id: str, job_id: str, credits: int, attempt: int) -> Entry:
     """Reserve `credits` for approval `attempt` (1, 2, ...) of a job's video (D-005, D-039),
     under the reference `<job_id>#<attempt>`. Raises InsufficientCredits if fewer are available.
@@ -295,49 +338,36 @@ def hold(conn: Connection, user_id: str, job_id: str, credits: int, attempt: int
     for the same attempt cannot be written (UNIQUE (kind, ref_type, ref_id)), and returning the
     old one would pretend credits are reserved when they are not. A new approval uses a new
     attempt."""
-    credits = _amount(credits)
-    ref = _attempt_ref(job_id, attempt)
-    _require_transaction(conn)
-    current = _lock(conn, user_id)
-    existing = _find(conn, user_id, "hold", JOB, ref)
-    if existing:
-        for settled in ("capture", "release"):
-            if _find(conn, user_id, settled, JOB, ref):
-                raise LedgerConflict(f"the hold for job {ref} was already {settled}d")
-        return _same_or_conflict(existing, 0, credits)
-    _ensure_available(current, credits)
-    return _write(conn, user_id, "hold", JOB, ref, 0, credits)
-
-
-def _settle(
-    conn: Connection, user_id: str, job_id: str, attempt: int, kind: str, other: str
-) -> Entry:
-    ref = _attempt_ref(job_id, attempt)
-    _require_transaction(conn)
-    _lock(conn, user_id)
-    existing = _find(conn, user_id, kind, JOB, ref)
-    if existing:
-        return existing
-    if _find(conn, user_id, other, JOB, ref):
-        raise LedgerConflict(f"the hold for job {ref} was already {other}d")
-    held = _find(conn, user_id, "hold", JOB, ref)
-    if held is None:
-        raise LedgerConflict(f"no hold to {kind} for job {ref}")
-    amount = held.reserved_delta
-    credits = -amount if kind == "capture" else 0
-    return _write(conn, user_id, kind, JOB, ref, credits, -amount)
+    return _hold_for(conn, user_id, JOB, job_id, credits, attempt)
 
 
 def capture(conn: Connection, user_id: str, job_id: str, attempt: int) -> Entry:
     """Take the amount held for this attempt (as recorded on the hold) from balance and
     reserved. Raises LedgerConflict if the attempt has no hold or it was released."""
-    return _settle(conn, user_id, job_id, attempt, "capture", "release")
+    return _settle_for(conn, user_id, JOB, job_id, attempt, "capture", "release")
 
 
 def release(conn: Connection, user_id: str, job_id: str, attempt: int) -> Entry:
     """Return the amount held for this attempt (as recorded on the hold) to available credits.
     Raises LedgerConflict if the attempt has no hold or it was captured."""
-    return _settle(conn, user_id, job_id, attempt, "release", "capture")
+    return _settle_for(conn, user_id, JOB, job_id, attempt, "release", "capture")
+
+
+def youtube_hold(
+    conn: Connection, user_id: str, job_id: str, credits: int, attempt: int = 1
+) -> Entry:
+    """Reserve `credits` for a queued YouTube video job (`youtube_job`, `<job_id>#<attempt>`)."""
+    return _hold_for(conn, user_id, YOUTUBE_JOB, job_id, credits, attempt)
+
+
+def youtube_capture(conn: Connection, user_id: str, job_id: str, attempt: int = 1) -> Entry:
+    """Capture the held credits when a YouTube video job completes."""
+    return _settle_for(conn, user_id, YOUTUBE_JOB, job_id, attempt, "capture", "release")
+
+
+def youtube_release(conn: Connection, user_id: str, job_id: str, attempt: int = 1) -> Entry:
+    """Release held credits when a YouTube video job fails before delivery."""
+    return _settle_for(conn, user_id, YOUTUBE_JOB, job_id, attempt, "release", "capture")
 
 
 # ---- reads -------------------------------------------------------------------------------

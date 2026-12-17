@@ -8,8 +8,21 @@ RUN apt-get update \
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.24 /uv /uvx /bin/
 
+# Claude Code CLI: script generation and YouTube planning run `claude -p` (D-088). Official
+# native installer (https://code.claude.com/docs/en/setup.md); the binary is copied out of
+# root's home so the unprivileged `app` user can run it. Build with
+# --build-arg INSTALL_CLAUDE_CLI=false to leave it out (Claude then falls back to the mock).
+ARG INSTALL_CLAUDE_CLI=true
+RUN if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
+        curl -fsSL https://claude.ai/install.sh | bash \
+        && cp -L /root/.local/bin/claude /usr/local/bin/claude \
+        && chmod 755 /usr/local/bin/claude \
+        && rm -rf /root/.local/share/claude /root/.local/bin/claude; \
+    fi
+
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 \
-    AVATAR_DATA_DIR=/data UV_NO_CACHE=1
+    AVATAR_DATA_DIR=/data UV_NO_CACHE=1 \
+    CLAUDE_CONFIG_DIR=/data/claude-cli DISABLE_AUTOUPDATER=1
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

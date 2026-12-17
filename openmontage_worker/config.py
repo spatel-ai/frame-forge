@@ -1,0 +1,131 @@
+"""Configuration for the isolated OpenMontage worker and threshold scaler."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .claude_cli import resolve_claude_cli
+
+# The only Claude model the worker runs (D-089). Keep equal to backend app/core/config.py.
+CLAUDE_MODEL = "claude-opus-5-5"
+
+
+def _int_env(name: str, default: int, *, minimum: int = 0) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    value = int(raw)
+    if value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {value}")
+    return value
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    """Environment-driven settings for `openmontage-worker` and `worker-scaler`."""
+
+    database_url: str = field(
+        default_factory=lambda: os.getenv(
+            "DATABASE_URL", "postgresql+psycopg://avatar:avatar_dev@127.0.0.1:5432/avatar"
+        )
+    )
+    data_dir: Path = field(
+        default_factory=lambda: Path(os.getenv("AVATAR_DATA_DIR", "/data")).resolve()
+    )
+    openmontage_repo_dir: Path = field(
+        default_factory=lambda: Path(
+            os.getenv("OPENMONTAGE_REPO_DIR", "/home/sama/Desktop/OpenMontage")
+        ).resolve()
+    )
+    worker_mode: str = field(
+        default_factory=lambda: os.getenv("YT_WORKER_MODE", "mock").strip().lower()
+    )
+    render_runtime: str = field(
+        default_factory=lambda: os.getenv("YT_RENDER_RUNTIME", "hyperframes").strip().lower()
+    )
+    min_workers: int = field(default_factory=lambda: _int_env("YT_MIN_WORKERS", 1, minimum=0))
+    max_workers: int = field(default_factory=lambda: _int_env("YT_MAX_WORKERS", 3, minimum=1))
+    max_concurrent_per_worker: int = field(
+        default_factory=lambda: _int_env("YT_MAX_CONCURRENT_PER_WORKER", 1, minimum=1)
+    )
+    scale_down_idle_seconds: int = field(
+        default_factory=lambda: _int_env("YT_SCALE_DOWN_IDLE_SECONDS", 300, minimum=10)
+    )
+    poll_interval_seconds: float = field(
+        default_factory=lambda: float(os.getenv("YT_POLL_INTERVAL_SECONDS", "2.0"))
+    )
+    lease_seconds: int = field(
+        default_factory=lambda: _int_env("YT_LEASE_SECONDS", 180, minimum=30)
+    )
+    s3_bucket: str = field(default_factory=lambda: os.getenv("AVATAR_S3_BUCKET", "").strip())
+    s3_region: str = field(
+        default_factory=lambda: os.getenv("AWS_REGION", "ap-south-1").strip() or "ap-south-1"
+    )
+    s3_prefix: str = field(
+        default_factory=lambda: os.getenv("AVATAR_S3_PREFIX", "videos").strip().strip("/")
+    )
+    cache_max_gb: int = field(
+        default_factory=lambda: _int_env("OPENMONTAGE_CACHE_MAX_GB", 20, minimum=1)
+    )
+    provider: str = field(
+        default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock").strip().lower()
+    )
+    fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
+    voice: str = field(default_factory=lambda: os.getenv("AVATAR_VOICE", "minimax").strip().lower())
+    # Claude runs through Claude Code's CLI (`claude -p`, D-088). AVATAR_CLAUDE_MODE: "cli" or
+    # "mock"; empty follows AVATAR_PROVIDER (mock -> no Claude calls). The CLI reads its own
+    # credential from the environment (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, Bedrock, ...).
+    claude_mode_setting: str = field(
+        default_factory=lambda: os.getenv("AVATAR_CLAUDE_MODE", "").strip().lower()
+    )
+    claude_cli_path: str = field(
+        default_factory=lambda: os.getenv("CLAUDE_CLI_PATH", "claude").strip() or "claude"
+    )
+    claude_cli_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("CLAUDE_CLI_TIMEOUT_SECONDS", "600"))
+    )
+    # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-089); not read from the environment.
+    claude_model: str = CLAUDE_MODEL
+
+    def __post_init__(self) -> None:
+        if self.min_workers > self.max_workers:
+            raise ValueError("YT_MIN_WORKERS cannot exceed YT_MAX_WORKERS.")
+        if self.render_runtime not in ("hyperframes", "ffmpeg", "remotion"):
+            raise ValueError(
+                "YT_RENDER_RUNTIME must be 'hyperframes', 'ffmpeg', or 'remotion', "
+                f"got {self.render_runtime!r}"
+            )
+        if self.claude_model != CLAUDE_MODEL:
+            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-089).")
+        if self.claude_mode_setting not in ("", "cli", "mock"):
+            raise ValueError(
+                f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
+            )
+        if self.worker_mode not in ("mock", "openmontage"):
+            raise ValueError(
+                f"YT_WORKER_MODE must be 'mock' or 'openmontage', got {self.worker_mode!r}"
+            )
+
+    @property
+    def claude_mode(self) -> str:
+        if self.claude_mode_setting:
+            return self.claude_mode_setting
+        # Claude is on unless switched off; the voice/video provider no longer decides it (D-091).
+        return "cli"
+
+    @property
+    def claude_cli(self) -> str:
+        """Resolved `claude` executable when Claude is on and installed, else ""."""
+        if self.claude_mode != "cli":
+            return ""
+        return resolve_claude_cli(self.claude_cli_path) or ""
+
+    @property
+    def youtube_dir(self) -> Path:
+        return self.data_dir / "youtube"
+
+    @property
+    def clip_cache_dir(self) -> Path:
+        return self.data_dir / "om-cache"

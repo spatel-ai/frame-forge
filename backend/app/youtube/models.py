@@ -1,0 +1,118 @@
+"""SQLAlchemy ORM model for `youtube_jobs` (PostgreSQL queue + credit tracking)."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    false,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..auth import models as _auth_models  # noqa: F401
+from ..core.database import Base
+
+
+class YouTubeJob(Base):
+    __tablename__ = "youtube_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','planning','assets_ready',"
+            "'rendering','uploading','completed','failed')",
+            name="ck_youtube_jobs_status",
+        ),
+        CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_jobs_tier"),
+        CheckConstraint(
+            "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
+            name="ck_youtube_jobs_pipeline",
+        ),
+        CheckConstraint("credits_held > 0", name="ck_youtube_jobs_credits_held"),
+        Index("ix_youtube_jobs_status_created", "status", "created_at"),
+        Index("ix_youtube_jobs_user_created", "user_id", "created_at"),
+        Index(
+            "ix_youtube_jobs_user_idempotency_key",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(Text, server_default="queued")
+    tier: Mapped[str] = mapped_column(Text, server_default="standard")
+    pipeline: Mapped[str] = mapped_column(Text, server_default="animated-explainer")
+    language: Mapped[str] = mapped_column(Text)
+    prompt: Mapped[str] = mapped_column(Text)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer, server_default="30")
+    worker_id: Mapped[str | None] = mapped_column(Text)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    render_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    credits_held: Mapped[int] = mapped_column(Integer)
+    credits_captured: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    estimated_cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 4), server_default="0")
+    actual_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    needs_review: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    output_file: Mapped[str | None] = mapped_column(Text)
+    output_key: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class YouTubeSchedule(Base):
+    """A prompt that the backend scheduler turns into a YouTube job at `next_run_at` (D-088).
+
+    One-shot when `repeat_every_minutes` is NULL; otherwise it repeats. `runs_count` numbers the
+    runs: run N enqueues with idempotency key `sched-<id>-<N>`, so a crash or a second backend
+    instance can never create two jobs (two credit holds) for the same run.
+    """
+
+    __tablename__ = "youtube_schedules"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active','completed','failed')", name="ck_youtube_schedules_status"
+        ),
+        CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_schedules_tier"),
+        CheckConstraint(
+            "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
+            name="ck_youtube_schedules_pipeline",
+        ),
+        CheckConstraint(
+            "repeat_every_minutes IS NULL OR repeat_every_minutes >= 15",
+            name="ck_youtube_schedules_repeat",
+        ),
+        Index("ix_youtube_schedules_due", "status", "next_run_at"),
+        Index("ix_youtube_schedules_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(Text, server_default="active")
+    prompt: Mapped[str] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(Text)
+    pipeline: Mapped[str] = mapped_column(Text)
+    tier: Mapped[str] = mapped_column(Text)
+    target_duration_seconds: Mapped[int] = mapped_column(Integer)
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    repeat_every_minutes: Mapped[int | None] = mapped_column(Integer)
+    runs_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_job_id: Mapped[str | None] = mapped_column(Text)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

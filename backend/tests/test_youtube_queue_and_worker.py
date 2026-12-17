@@ -1,0 +1,654 @@
+"""Tests for OpenMontage YouTube queue, worker claims, threshold scaling, and money rules."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from alembic import command
+from sqlalchemy import create_engine, inspect, text
+
+from app.core.config import Settings
+from app.providers import MockProvider
+from app.wallet import ledger
+from app.youtube.db import ASSETS_READY, COMPLETED, FAILED, QUEUED, RENDERING
+from app.youtube.schemas import CreateYouTubeJobIn
+from app.youtube.service import YouTubeService
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from openmontage_worker.config import WorkerSettings  # noqa: E402
+from openmontage_worker.runner import build_edit_decisions, render_youtube_job  # noqa: E402
+from openmontage_worker.scaler import ThresholdScaler, desired_worker_count  # noqa: E402
+from openmontage_worker.worker import StandaloneWorker  # noqa: E402
+
+
+def _seed_user(engine, user_id: str, credits: int) -> None:
+    now = datetime.now(timezone.utc)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, name, password_hash, email_verified_at, created_at) "
+                "VALUES (:id, :email, :name, 'hash', :now, :now)"
+            ),
+            {"id": user_id, "email": f"{user_id}@example.com", "name": user_id, "now": now},
+        )
+        ledger.grant(conn, user_id, credits, ref_id=f"seed-{user_id}", created_by="test")
+
+
+def test_youtube_migration_creates_and_drops_table(empty_schema, admin_engine):
+    cfg = empty_schema.alembic_config()
+    command.upgrade(cfg, "head")
+    insp = inspect(admin_engine)
+    assert insp.has_table("youtube_jobs", schema=empty_schema.name)
+    command.downgrade(cfg, "base")
+    assert not inspect(admin_engine).has_table("youtube_jobs", schema=empty_schema.name)
+
+
+def test_enqueue_queue_positions_concurrent_skip_locked_claims_and_worker_execution(
+    database_url, tmp_path
+):
+    engine = create_engine(database_url)
+    _seed_user(engine, "u1", 500)
+    _seed_user(engine, "u2", 500)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    j1 = service.enqueue(
+        "u1", CreateYouTubeJobIn(prompt="Explain black holes", target_duration_seconds=30)
+    )
+    j2 = service.enqueue(
+        "u2", CreateYouTubeJobIn(prompt="Explain DNS routing", target_duration_seconds=30)
+    )
+    j3 = service.enqueue(
+        "u1", CreateYouTubeJobIn(prompt="Explain databases", target_duration_seconds=60)
+    )
+
+    assert [service.store.queue_position(j) for j in (j1, j2, j3)] == [1, 2, 3]
+    assert ledger.get_wallet(engine, "u1").reserved_credits == 75
+    assert ledger.get_wallet(engine, "u2").reserved_credits == 25
+
+    w_settings = WorkerSettings(database_url=database_url, data_dir=tmp_path, worker_mode="mock")
+    worker_a = StandaloneWorker(w_settings)
+    worker_b = StandaloneWorker(w_settings)
+
+    claimed_a = worker_a.claim_next()
+    claimed_b = worker_b.claim_next()
+    assert claimed_a is not None and claimed_b is not None
+    assert claimed_a["id"] == j1["id"]
+    assert claimed_b["id"] == j2["id"]
+    # Third job remains safely queued with position #1 while workers 1..2 are busy.
+    assert service.store.queue_position(service.store.get(j3["id"])) == 1
+    assert service.queue_stats().model_dump() == {
+        "queued": 1,
+        "active": 2,
+        "desired_workers": 3,
+        "min_workers": 1,
+        "max_workers": 3,
+    }
+
+    # Complete remaining job through StandaloneWorker end-to-end.
+    assert worker_a.run_once() is True  # picks j3
+    assert worker_a.run_once() is False
+    done_j3 = service.store.get(j3["id"])
+    assert done_j3 is not None and done_j3["status"] == COMPLETED
+    assert done_j3["credits_captured"] is True
+    assert (tmp_path / "youtube" / j3["id"] / "final.mp4").is_file()
+    # u1: 50 captured for j3, 25 still held for j1 (claimed_a not completed yet).
+    u1_wallet = ledger.get_wallet(engine, "u1")
+    assert u1_wallet.balance_credits == 450
+    assert u1_wallet.reserved_credits == 25
+
+
+def test_lease_expiry_recovery_requeues_standard_and_flags_paid_premium(database_url, tmp_path):
+    engine = create_engine(database_url)
+    _seed_user(engine, "u1", 500)
+    settings = Settings(database_url=database_url, data_dir=tmp_path)
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    std = service.enqueue("u1", CreateYouTubeJobIn(prompt="Standard job", tier="standard"))
+    prem = service.enqueue("u1", CreateYouTubeJobIn(prompt="Premium job", tier="premium"))
+
+    past = datetime.now(timezone.utc) - timedelta(seconds=60)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE youtube_jobs "
+                "SET status = :st, worker_id = 'dead', lease_expires_at = :past "
+                "WHERE id = :id"
+            ),
+            {"st": RENDERING, "past": past, "id": std["id"]},
+        )
+        conn.execute(
+            text(
+                "UPDATE youtube_jobs "
+                "SET status = :st, worker_id = 'dead', lease_expires_at = :past "
+                "WHERE id = :id"
+            ),
+            {"st": ASSETS_READY, "past": past, "id": prem["id"]},
+        )
+
+    recovered = service.recover_expired_leases()
+    assert recovered == 2
+
+    std_after = service.store.get(std["id"])
+    prem_after = service.store.get(prem["id"])
+    assert std_after is not None and std_after["status"] == QUEUED
+    assert std_after["render_attempts"] == 1
+    assert prem_after is not None and prem_after["status"] == FAILED
+    assert prem_after["needs_review"] is True
+    assert prem_after["credits_captured"] is True
+
+
+def test_threshold_scaler_caps_at_max_and_respects_cooldown():
+    assert desired_worker_count(queued_jobs=0, active_jobs=0, min_workers=1, max_workers=3) == 1
+    assert desired_worker_count(queued_jobs=2, active_jobs=0, min_workers=1, max_workers=3) == 2
+    assert desired_worker_count(queued_jobs=9, active_jobs=1, min_workers=1, max_workers=3) == 3
+
+    class FakeBackend:
+        def __init__(self) -> None:
+            self.count = 1
+            self.history: list[int] = []
+
+        def current_workers(self) -> int:
+            return self.count
+
+        def scale_to(self, count: int) -> None:
+            self.count = count
+            self.history.append(count)
+
+    backend = FakeBackend()
+    scaler = ThresholdScaler(backend, min_workers=1, max_workers=3, scale_down_idle_seconds=300)
+
+    # Burst of 8 queued jobs caps containers strictly at MAX=3.
+    d1 = scaler.reconcile(queued_jobs=8, active_jobs=0, now=100.0)
+    assert (d1.action, d1.desired, backend.count) == ("scale_up", 3, 3)
+
+    # Even while 2 are active and 0 queued, safe_target keeps 2 containers running (cooldown first).
+    d2 = scaler.reconcile(queued_jobs=0, active_jobs=2, now=150.0)
+    assert (d2.action, d2.desired, backend.count) == ("cooldown", 2, 3)
+
+    # Before 300s idle cooldown passes, stays at 3.
+    d3 = scaler.reconcile(queued_jobs=0, active_jobs=0, now=350.0)
+    assert (d3.action, backend.count) == ("cooldown", 3)
+
+    # Past cooldown -> scales down gracefully to MIN=1.
+    d4 = scaler.reconcile(queued_jobs=0, active_jobs=0, now=460.0)
+    assert (d4.action, backend.count) == ("scale_down", 1)
+
+
+def test_openmontage_runner_edit_decisions_and_mock_render(tmp_path):
+    plan = {
+        "language": "English",
+        "pipeline": "animated-explainer",
+        "tier": "standard",
+        "scenes": [
+            {"duration_seconds": 5, "on_screen_text": "Intro", "narration": "Hello"},
+            {"duration_seconds": 5, "on_screen_text": "Body", "narration": "World"},
+        ],
+    }
+    ed, manifest = build_edit_decisions(
+        job_id="yt-abc",
+        plan=plan,
+        runtime="hyperframes",
+        work_dir=tmp_path,
+    )
+    assert ed["render_runtime"] == "hyperframes"
+    assert len(ed["cuts"]) == 2
+    assert len(manifest["assets"]) == 2
+
+    outcome = render_youtube_job(
+        {"id": "yt-abc", "plan_json": plan, "target_duration_seconds": 10, "tier": "standard"},
+        tmp_path / "yt-abc",
+        WorkerSettings(data_dir=tmp_path, worker_mode="mock"),
+    )
+    assert outcome.output_path.is_file()
+    assert outcome.actual_cost_usd == 0.0
+
+
+def test_short_greeting_prompt_like_hi_is_rejected() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    for bad in ("Hi", "Hi ", "Hello", "Test123456"):
+        with pytest.raises(ValidationError):
+            CreateYouTubeJobIn(prompt=bad)
+
+
+def test_idempotency_key_deduplicates_without_double_hold(database_url, tmp_path):
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-idem", 200)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    first = service.enqueue(
+        "u-idem",
+        CreateYouTubeJobIn(prompt="Explain DNS caching step by step", target_duration_seconds=30),
+        idempotency_key="key-123",
+    )
+    second = service.enqueue(
+        "u-idem",
+        CreateYouTubeJobIn(prompt="Explain DNS caching step by step", target_duration_seconds=30),
+        idempotency_key="key-123",
+    )
+    assert second["id"] == first["id"]
+    wallet = ledger.get_wallet(engine, "u-idem")
+    assert wallet.reserved_credits == 25
+
+
+def test_delete_job_queued_refunds_completed_cleans_dir_and_active_conflicts(
+    database_url, tmp_path
+):
+    import asyncio
+
+    import pytest
+
+    from app.core.errors import ApiError
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-del", 200)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    queued_job = service.enqueue(
+        "u-del",
+        CreateYouTubeJobIn(prompt="Queued job to cancel and refund", target_duration_seconds=30),
+    )
+    assert ledger.get_wallet(engine, "u-del").reserved_credits == 25
+    service.delete_job("u-del", queued_job["id"])
+    assert ledger.get_wallet(engine, "u-del").reserved_credits == 0
+    assert service.store.get(queued_job["id"]) is None
+
+    done_job = service.enqueue(
+        "u-del", CreateYouTubeJobIn(prompt="Explain heat pumps clearly", target_duration_seconds=15)
+    )
+    assert asyncio.run(service.process_one_queued()) is True
+    job_folder = service.job_dir(done_job["id"])
+    assert (job_folder / "final.mp4").is_file()
+    assert (job_folder / "scene_1.png").is_file()
+
+    service.delete_job("u-del", done_job["id"])
+    assert service.store.get(done_job["id"]) is None
+    assert not job_folder.exists()
+
+    active_job = service.enqueue(
+        "u-del",
+        CreateYouTubeJobIn(prompt="Active job cannot be deleted", target_duration_seconds=30),
+    )
+    claimed = service.store.claim_next_queued("w1", 60)
+    assert claimed is not None and claimed["id"] == active_job["id"]
+    with pytest.raises(ApiError) as exc_info:
+        service.delete_job("u-del", active_job["id"])
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "job_active"
+
+
+def test_mock_youtube_render_builds_scene_cards_and_non_beep_silent_audio(database_url, tmp_path):
+    import asyncio
+    import wave
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-vid", 200)
+    settings = Settings(
+        database_url=database_url,
+        data_dir=tmp_path,
+        provider="mock",
+        youtube_worker_mode="mock",
+    )
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    job = service.enqueue(
+        "u-vid",
+        CreateYouTubeJobIn(prompt="How photosynthesis powers plants", target_duration_seconds=20),
+    )
+    assert asyncio.run(service.process_one_queued()) is True
+
+    work_dir = service.job_dir(job["id"])
+    scene_png = work_dir / "scene_1.png"
+    audio_wav = work_dir / "voiceover.wav"
+    assert scene_png.is_file() and scene_png.stat().st_size > 1000
+    assert (work_dir / "final.mp4").is_file() and (work_dir / "final.mp4").stat().st_size > 2000
+    with wave.open(str(audio_wav), "rb") as wf:
+        sample = wf.readframes(1024)
+        assert sample == b"\x00" * len(sample)
+
+
+def test_openmontage_compose_payload_sets_in_out_seconds_and_narration_audio(tmp_path):
+    import wave
+
+    from app.youtube.renderer import build_openmontage_compose_payload
+
+    cards = []
+    for idx in (1, 2):
+        p = tmp_path / f"scene_{idx}.png"
+        p.write_bytes(b"png")
+        cards.append((p, 3.0))
+    wav = tmp_path / "voiceover.wav"
+    with wave.open(str(wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(48000)
+        wf.writeframes(b"\x00\x00\x00\x00" * 48000 * 10)  # 10s > 6s default scenes
+
+    payload = build_openmontage_compose_payload(
+        job={"id": "yt-om-1", "pipeline": "animated-explainer"},
+        plan={
+            "title": "Test Title",
+            "scenes": [
+                {"duration_seconds": 3.0, "on_screen_text": "One", "narration": "First"},
+                {"duration_seconds": 3.0, "on_screen_text": "Two", "narration": "Second"},
+            ],
+        },
+        cards=cards,
+        work_dir=tmp_path,
+        audio_path=wav,
+        output_path=tmp_path / "final.mp4",
+        render_runtime="hyperframes",
+    )
+    cuts = payload["edit_decisions"]["cuts"]
+    assert payload["workspace_path"] == str(tmp_path / "hyperframes")
+    assert cuts[0]["in_seconds"] == 0.0 and cuts[0]["out_seconds"] == 5.0
+    assert cuts[1]["in_seconds"] == 5.0 and cuts[1]["out_seconds"] == 10.0
+    segments = payload["edit_decisions"]["audio"]["narration"]["segments"]
+    assert segments == [{"asset_id": "narration_audio", "start_seconds": 0.0, "end_seconds": 10.0}]
+    assert any(a["id"] == "narration_audio" for a in payload["asset_manifest"]["assets"])
+
+
+_RIG = '<svg><g class="ff-char ff-bunny"><g class="ff-ear"></g></g></svg>'
+
+
+def _character_page(scene_bodies: list[str]) -> str:
+    sections = "".join(
+        f'<section id="scene-{i}" class="clip" data-start="0" data-duration="3">{b}</section>'
+        for i, b in enumerate(scene_bodies, start=1)
+    )
+    return (
+        '<!DOCTYPE html><html><body><div data-composition-id="root">'
+        f'{sections}<audio id="nar-0" src="assets/voiceover.wav"></audio>'
+        '<script>window.__timelines={}; tl.to(".ff-bunny .ff-ear", {rotation: 15});</script>'
+        "</div></body></html>"
+    )
+
+
+def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_template(tmp_path):
+    """D-091: Claude's character page is used; a page without characters goes back to Claude
+    with the exact problems; if it is still wrong the job fails (AtelierError), no template."""
+    import asyncio
+    import wave
+
+    import pytest
+
+    from app.scripts.generator import LlmCallResult
+    from app.youtube.atelier import AtelierError, generate_atelier_workspace
+    from app.youtube.renderer import build_openmontage_atelier_payload
+
+    wav = tmp_path / "voiceover.wav"
+    with wave.open(str(wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(48000)
+        wf.writeframes(b"\x00\x00\x00\x00" * 48000 * 6)
+
+    scenes = [
+        {"duration_seconds": 3.0, "on_screen_text": "Bunny Hook", "narration": "Cute bunny"},
+        {"duration_seconds": 3.0, "on_screen_text": "Bunny Dance", "narration": "Dancing happy"},
+    ]
+    job = {"id": "yt-at-1", "prompt": "Bunny dancing", "language": "English",
+           "pipeline": "animated-explainer"}  # fmt: skip
+    plan = {"title": "Bunny Dance", "scenes": scenes}
+
+    class ScriptedLlm:
+        def __init__(self, pages: list[str]) -> None:
+            self.pages = pages
+            self.calls: list[list[dict[str, str]]] = []
+
+        async def complete(self, **kwargs):
+            self.calls.append(kwargs["messages"])
+            return LlmCallResult(
+                raw_text=self.pages[len(self.calls) - 1], model="claude-opus-5-5",
+                input_tokens=2000, output_tokens=1500, cost_usd=0.05,
+            )  # fmt: skip
+
+    def run(llm, work: str, **extra):
+        return asyncio.run(
+            generate_atelier_workspace(
+                job=job,
+                plan=plan,
+                scenes=scenes,
+                audio_path=wav,
+                audio_duration=6.0,
+                work_dir=tmp_path / work,
+                llm_client=llm,
+                **extra,
+            )  # fmt: skip
+        )
+
+    good = _character_page([_RIG, _RIG])
+    ok = ScriptedLlm([good])
+    res = run(ok, "good")
+    assert res.used_llm is True and len(ok.calls) == 1
+    assert res.llm_cost_usd == pytest.approx(0.05)
+    assert (res.workspace_dir / "index.html").read_text(encoding="utf-8") == good
+    payload = build_openmontage_atelier_payload(
+        job_id="yt-at-1", pipeline="animated-explainer", workspace_dir=res.workspace_dir,
+        cuts=res.cuts, assets=res.assets, audio_path=wav, output_path=tmp_path / "out.mp4",
+    )  # fmt: skip
+    assert payload["edit_decisions"]["composition_mode"] == "atelier"
+
+    # A text-only scene is sent back once with the exact problem; the fixed page is used.
+    text_only = _character_page(["<h1>Bunny Hook</h1>", _RIG])
+    fixed = ScriptedLlm([text_only, good])
+    res = run(fixed, "fixed")
+    assert len(fixed.calls) == 2 and res.llm_cost_usd == pytest.approx(0.10)
+    repair_turn = fixed.calls[1][-1]["content"]
+    assert 'Scene 1: no character rig (an element with class "ff-char")' in repair_turn
+    assert fixed.calls[1][-2] == {"role": "assistant", "content": text_only}
+
+    # Still wrong after the repair: the job fails; nothing is written in its place.
+    with pytest.raises(AtelierError, match="character-animation requirements"):
+        run(ScriptedLlm([text_only, text_only]), "bad")
+    assert not (tmp_path / "bad" / "hyperframes" / "index.html").exists()
+
+    # Claude off: no template either.
+    with pytest.raises(AtelierError, match="Claude is not available"):
+        run(None, "off")
+
+    # Quality-check repair: the previous page and the findings go back to Claude.
+    rep = ScriptedLlm([good])
+    run(rep, "repair", repair=(good, ["[layout/text_occluded] #scene-1 text: hidden"]),
+        max_attempts=1)  # fmt: skip
+    assert rep.calls[0][-2]["content"] == good
+    assert "[layout/text_occluded]" in rep.calls[0][-1]["content"]
+
+
+def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
+    database_url, tmp_path, monkeypatch
+):
+    """D-091: the worker plans and animates with Claude; a page the quality check rejects goes
+    back to Claude once with the findings; with Claude off the job fails (no template)."""
+    import json as _json
+
+    from openmontage_worker import atelier as worker_atelier
+    from openmontage_worker import runner as worker_runner
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-sw", 200)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    job = service.enqueue(
+        "u-sw",
+        CreateYouTubeJobIn(
+            prompt="Explain solar roofs in a short story", target_duration_seconds=30
+        ),
+    )
+
+    plan = {
+        "title": "Solar roofs",
+        "narration": "Pip finds the sun. The roof hums.",
+        "scenes": [
+            {"duration_seconds": 15, "on_screen_text": "Sun!", "narration": "Pip finds the sun.",
+             "characters": ["Pip"], "action": "Pip points up"},
+            {"duration_seconds": 15, "on_screen_text": "Hum", "narration": "The roof hums.",
+             "characters": ["Pip"], "action": "Pip listens"},
+        ],
+    }  # fmt: skip
+    page = _character_page([_RIG, _RIG])
+    claude_calls: list[dict[str, object]] = []
+
+    def fake_claude(**kwargs):
+        claude_calls.append(kwargs)
+        return (_json.dumps(plan), 0.04) if len(claude_calls) == 1 else (page, 0.2)
+
+    monkeypatch.setattr(worker_atelier, "call_claude_sync", fake_claude)
+
+    composes: list[dict[str, object]] = []
+
+    def fake_compose(**kwargs):
+        composes.append(kwargs)
+        if len(composes) == 1:
+            raise worker_runner.RenderCheckFailed(["[layout/text_occluded] #scene-1 text: hidden"])
+        out = kwargs["output_path"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"ftypmp42")
+        return 0.0
+
+    monkeypatch.setattr(worker_runner, "_invoke_openmontage_compose", fake_compose)
+
+    def worker(mode: str) -> StandaloneWorker:
+        return StandaloneWorker(
+            WorkerSettings(
+                database_url=database_url,
+                data_dir=tmp_path,
+                worker_mode="openmontage",
+                render_runtime="hyperframes",
+                provider="mock",
+                claude_mode_setting=mode,
+                claude_cli_path=sys.executable,
+            )  # fmt: skip
+        )
+
+    assert worker("cli").run_once() is True
+    done = service.store.get(job["id"])
+    assert done is not None and done["status"] == COMPLETED
+    assert done["plan_json"]["title"] == "Solar roofs"
+    assert len(claude_calls) == 3  # plan, page, page fixed after the quality check
+    fix_turn = claude_calls[2]["messages"][-1]["content"]  # type: ignore[index]
+    assert "[layout/text_occluded]" in fix_turn
+    assert len(composes) == 2
+    assert composes[1]["edit_decisions"]["composition_mode"] == "atelier"  # type: ignore[index]
+    index = tmp_path / "youtube" / job["id"] / "hyperframes" / "index.html"
+    assert index.read_text(encoding="utf-8") == page
+    assert (tmp_path / "youtube" / job["id"] / "hyperframes" / "assets" / "voiceover.wav").is_file()
+
+    # Claude off: the job fails with a plain message and the standard-tier hold is returned.
+    job2 = service.enqueue(
+        "u-sw", CreateYouTubeJobIn(prompt="Another short story here", target_duration_seconds=30)
+    )
+    assert worker("mock").run_once() is True
+    failed = service.store.get(job2["id"])
+    assert failed is not None and failed["status"] == FAILED
+    assert failed["error"] == "We could not render this video. Please try again."
+    assert ledger.get_wallet(engine, "u-sw").reserved_credits == 0
+
+
+def test_failed_render_shows_customer_a_plain_message_not_raw_output(
+    database_url, tmp_path, monkeypatch
+):
+    """Customer-protection rule 3: a render failure stores a plain message; OpenMontage's own
+    output (owner report 2026-12-17: "Per governance: do NOT silently fall back…") stays in
+    the log only. Standard tier: the credits are returned."""
+    import asyncio
+
+    import app.youtube.service as service_mod
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u1", 500)
+    settings = Settings(database_url=database_url, data_dir=tmp_path)
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    job = service.enqueue("u1", CreateYouTubeJobIn(prompt="A standard job here", tier="standard"))
+
+    async def boom(**_kwargs):
+        raise RuntimeError("OpenMontage render failed: hyperframes check exit 1. Per governance")
+
+    monkeypatch.setattr(service_mod, "build_youtube_plan", boom)
+    assert asyncio.run(service.process_one_queued()) is True
+
+    after = service.store.get(job["id"])
+    assert after is not None and after["status"] == FAILED
+    assert "OpenMontage" not in after["error"] and "governance" not in after["error"]
+    assert after["error"].startswith("We could not render this video.")
+    assert ledger.get_wallet(engine, "u1").reserved_credits == 0
+
+
+def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_off(
+    database_url, tmp_path, monkeypatch
+):
+    """D-091, in-process path: Claude plans and animates; a page `hyperframes check` rejects
+    goes back to Claude once with the findings, then renders; the job is Ready only then.
+    With Claude off, OpenMontage jobs are refused up front (503) instead of falling back."""
+    import asyncio
+    import json as _json
+
+    import pytest
+
+    import app.youtube.service as service_mod
+    from app.core.errors import ApiError
+    from app.scripts.claude_cli import ClaudeCliResult
+    from app.scripts.generator import ClaudeCliScriptClient
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-be", 200)
+    settings = Settings(
+        database_url=database_url, data_dir=tmp_path, youtube_worker_mode="openmontage",
+        youtube_render_runtime="hyperframes",
+    )  # fmt: skip
+
+    off = YouTubeService(settings, engine, MockProvider(settings))
+    with pytest.raises(ApiError) as refused:
+        off.enqueue("u-be", CreateYouTubeJobIn(prompt="A fox finds a fallen star"))
+    assert refused.value.status_code == 503 and refused.value.code == "youtube_unavailable"
+    assert ledger.get_wallet(engine, "u-be").reserved_credits == 0
+
+    plan = {
+        "title": "The Fox and the Star",
+        "narration": "A fox finds a star. Together they climb.",
+        "scenes": [
+            {"duration_seconds": 15, "on_screen_text": "A fallen star", "narration": "A fox "
+             "finds a star.", "characters": ["Fox", "Star"], "action": "Fox sniffs the star"},
+            {"duration_seconds": 15, "on_screen_text": "Up we go", "narration": "Together they "
+             "climb.", "characters": ["Fox", "Star"], "action": "They climb the mountain"},
+        ],
+    }  # fmt: skip
+    page = _character_page([_RIG, _RIG])
+    prompts: list[str] = []
+
+    def fake_cli(**kwargs):
+        prompts.append(kwargs["user_prompt"])
+        text = _json.dumps(plan) if len(prompts) == 1 else page
+        return ClaudeCliResult(text, "claude-opus-5-5", 10, 20, 0, 0, 0.1)
+
+    claude = ClaudeCliScriptClient("claude", runner=fake_cli)
+    service = YouTubeService(settings, engine, MockProvider(settings), script_client=claude)
+    job = service.enqueue("u-be", CreateYouTubeJobIn(prompt="A fox finds a fallen star"))
+
+    renders: list[str] = []
+
+    def fake_compose(self, work_dir, payload, output_path):
+        renders.append((work_dir / "hyperframes" / "index.html").read_text(encoding="utf-8"))
+        if len(renders) == 1:
+            raise service_mod.RenderCheckFailed(["[layout/text_occluded] #scene-1 text: hidden"])
+        output_path.write_bytes(b"ftypmp42")
+
+    monkeypatch.setattr(service_mod.YouTubeService, "_run_openmontage_compose", fake_compose)
+    monkeypatch.setattr(service_mod, "media_duration_seconds", lambda _p: 30.0)
+    assert asyncio.run(service.process_one_queued()) is True
+
+    done = service.store.get(job["id"])
+    assert done is not None and done["status"] == COMPLETED, done.get("error")
+    assert len(prompts) == 3  # plan, page, page fixed after the quality check
+    assert "[layout/text_occluded]" in prompts[2]
+    assert renders == [page, page]
+    assert done["plan_json"]["title"] == "The Fox and the Star"

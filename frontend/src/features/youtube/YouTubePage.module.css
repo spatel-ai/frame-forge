@@ -1,0 +1,137 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-page-title-size);
+  font-weight: var(--text-page-title-weight);
+  color: var(--color-ink);
+}
+
+.subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--color-ink-soft);
+  max-width: 68ch;
+}
+
+.workerBadge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.listSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-section-size);
+  font-weight: var(--text-section-weight);
+}
+
+.jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.jobCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.jobHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.jobMeta {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.jobHeaderActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.jobPrompt {
+  margin: 0;
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.jobSub {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-caption-size);
+  color: var(--color-ink-muted);
+}
+
+.errorText {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-caption-size);
+}
+
+.playerWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.video {
+  width: 100%;
+  max-width: 560px;
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+}
+
+.downloadLink {
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-title-weight);
+  color: var(--color-primary);
+}

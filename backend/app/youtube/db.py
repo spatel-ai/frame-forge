@@ -1,0 +1,348 @@
+"""PostgreSQL durable job queue and store for `youtube_jobs`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    Connection,
+    Engine,
+    Row,
+    Table,
+    and_,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.exc import IntegrityError
+
+from .models import YouTubeJob
+
+QUEUED = "queued"
+PLANNING = "planning"
+ASSETS_READY = "assets_ready"
+RENDERING = "rendering"
+UPLOADING = "uploading"
+COMPLETED = "completed"
+FAILED = "failed"
+
+ACTIVE_STATUSES = (PLANNING, ASSETS_READY, RENDERING, UPLOADING)
+
+_jobs: Table = YouTubeJob.__table__  # type: ignore[assignment]
+_TIMESTAMPS = frozenset(c.name for c in _jobs.c if c.name.endswith("_at"))
+LedgerStep = Callable[[Connection], object]
+
+
+class YouTubeJobConflict(Exception):
+    """Raised when attempting to delete an actively rendering YouTube job."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _to_dict(row: Row) -> dict[str, Any]:
+    data = dict(row._mapping)
+    for col in _TIMESTAMPS:
+        val = data[col]
+        if isinstance(val, datetime):
+            data[col] = val.astimezone(timezone.utc).isoformat(timespec="seconds")
+    for col in ("estimated_cost_usd", "actual_cost_usd"):
+        if isinstance(data[col], Decimal):
+            data[col] = float(data[col])
+    return data
+
+
+class YouTubeJobStore:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+
+    def create_with_hold(
+        self,
+        *,
+        job_id: str,
+        user_id: str,
+        tier: str,
+        pipeline: str,
+        language: str,
+        prompt: str,
+        target_duration_seconds: int,
+        credits_held: int,
+        estimated_cost_usd: float,
+        plan_json: dict[str, Any] | None,
+        hold_step: LedgerStep,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a `queued` YouTube job and reserve credits in ONE transaction."""
+        now = _now()
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    insert(_jobs).values(
+                        id=job_id,
+                        user_id=user_id,
+                        status=QUEUED,
+                        tier=tier,
+                        pipeline=pipeline,
+                        language=language,
+                        prompt=prompt,
+                        target_duration_seconds=target_duration_seconds,
+                        credits_held=credits_held,
+                        credits_captured=False,
+                        estimated_cost_usd=Decimal(str(estimated_cost_usd)),
+                        needs_review=False,
+                        plan_json=plan_json,
+                        idempotency_key=idempotency_key,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                hold_step(conn)
+                row = conn.execute(select(_jobs).where(_jobs.c.id == job_id)).one()
+            return _to_dict(row)
+        except IntegrityError:
+            if idempotency_key is not None:
+                existing = self.get_by_idempotency_key(user_id, idempotency_key)
+                if existing is not None:
+                    return existing
+            raise
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(_jobs).where(_jobs.c.id == job_id)).first()
+        return _to_dict(row) if row else None
+
+    def get_by_idempotency_key(self, user_id: str, key: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(_jobs).where(
+                    _jobs.c.user_id == user_id,
+                    _jobs.c.idempotency_key == key,
+                )
+            ).first()
+        return _to_dict(row) if row else None
+
+    def get_owned(self, job_id: str, user_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(_jobs).where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+            ).first()
+        return _to_dict(row) if row else None
+
+    def delete_owned(
+        self,
+        job_id: str,
+        user_id: str,
+        *,
+        release_step: LedgerStep | None = None,
+    ) -> dict[str, Any] | None:
+        """Delete an owned non-active YouTube job, releasing held credits if still `queued`."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .with_for_update()
+            ).first()
+            if row is None:
+                return None
+            job = _to_dict(row)
+            if job["status"] in ACTIVE_STATUSES:
+                raise YouTubeJobConflict(
+                    "This video is currently rendering. Wait for it to finish before deleting."
+                )
+            if job["status"] == QUEUED and release_step is not None:
+                release_step(conn)
+            conn.execute(delete(_jobs).where(_jobs.c.id == job_id, _jobs.c.user_id == user_id))
+            return job
+
+    def list_for_user(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(_jobs)
+                .where(_jobs.c.user_id == user_id)
+                .order_by(_jobs.c.created_at.desc(), _jobs.c.id.desc())
+                .limit(limit)
+            ).all()
+        return [_to_dict(r) for r in rows]
+
+    def queue_position(self, job: dict[str, Any]) -> int | None:
+        """1-based queue position while `status == 'queued'`, else None."""
+        if job["status"] != QUEUED:
+            return None
+        with self.engine.connect() as conn:
+            created = conn.execute(
+                select(_jobs.c.created_at).where(_jobs.c.id == job["id"])
+            ).scalar_one_or_none()
+            if created is None:
+                return None
+            ahead = conn.execute(
+                select(func.count())
+                .select_from(_jobs)
+                .where(
+                    _jobs.c.status == QUEUED,
+                    or_(
+                        _jobs.c.created_at < created,
+                        and_(_jobs.c.created_at == created, _jobs.c.id < job["id"]),
+                    ),
+                )
+            ).scalar_one()
+        return int(ahead) + 1
+
+    def queue_metrics(self) -> tuple[int, int]:
+        """Return `(queued_count, active_count)` for the threshold autoscaler."""
+        with self.engine.connect() as conn:
+            queued = conn.execute(
+                select(func.count()).select_from(_jobs).where(_jobs.c.status == QUEUED)
+            ).scalar_one()
+            active = conn.execute(
+                select(func.count()).select_from(_jobs).where(_jobs.c.status.in_(ACTIVE_STATUSES))
+            ).scalar_one()
+        return int(queued), int(active)
+
+    def claim_next_queued(self, worker_id: str, lease_seconds: int) -> dict[str, Any] | None:
+        """Atomically claim the oldest `queued` job using `FOR UPDATE SKIP LOCKED`."""
+        now = _now()
+        lease_until = now + timedelta(seconds=lease_seconds)
+        with self.engine.begin() as conn:
+            candidate = conn.execute(
+                select(_jobs.c.id)
+                .where(_jobs.c.status == QUEUED)
+                .order_by(_jobs.c.created_at.asc(), _jobs.c.id.asc())
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            ).scalar_one_or_none()
+            if candidate is None:
+                return None
+            row = conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == candidate, _jobs.c.status == QUEUED)
+                .values(
+                    status=PLANNING,
+                    worker_id=worker_id,
+                    lease_expires_at=lease_until,
+                    attempts=_jobs.c.attempts + 1,
+                    updated_at=now,
+                )
+                .returning(_jobs)
+            ).first()
+        return _to_dict(row) if row else None
+
+    def renew_lease(self, job_id: str, worker_id: str, lease_seconds: int) -> bool:
+        now = _now()
+        with self.engine.begin() as conn:
+            res = conn.execute(
+                update(_jobs)
+                .where(
+                    _jobs.c.id == job_id,
+                    _jobs.c.worker_id == worker_id,
+                    _jobs.c.status.in_(ACTIVE_STATUSES),
+                )
+                .values(
+                    lease_expires_at=now + timedelta(seconds=lease_seconds),
+                    updated_at=now,
+                )
+            )
+            return res.rowcount > 0
+
+    def transition(
+        self,
+        job_id: str,
+        from_status: str | tuple[str, ...],
+        to_status: str,
+        *,
+        ledger_step: LedgerStep | None = None,
+        **fields: Any,
+    ) -> bool:
+        """Compare-and-set status update committed together with an optional ledger step."""
+        statuses = (from_status,) if isinstance(from_status, str) else from_status
+        now = _now()
+        values = {**fields, "status": to_status, "updated_at": now}
+        with self.engine.begin() as conn:
+            res = conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.status.in_(statuses))
+                .values(**values)
+            )
+            if res.rowcount == 0:
+                return False
+            if ledger_step is not None:
+                ledger_step(conn)
+        return True
+
+    def recover_expired_leases(
+        self,
+        *,
+        capture_step_for: Callable[[dict[str, Any]], LedgerStep],
+        release_step_for: Callable[[dict[str, Any]], LedgerStep],
+        max_render_attempts: int = 2,
+    ) -> int:
+        """Reclaim jobs whose worker died past `lease_expires_at`."""
+        now = _now()
+        recovered = 0
+        with self.engine.begin() as conn:
+            expired = conn.execute(
+                select(_jobs)
+                .where(
+                    _jobs.c.status.in_(ACTIVE_STATUSES),
+                    _jobs.c.lease_expires_at.is_not(None),
+                    _jobs.c.lease_expires_at < now,
+                )
+                .with_for_update(skip_locked=True)
+            ).all()
+            for row in expired:
+                job = _to_dict(row)
+                paid_risk = job["tier"] == "premium" and job["status"] in (
+                    ASSETS_READY,
+                    RENDERING,
+                )
+                if paid_risk:
+                    conn.execute(
+                        update(_jobs)
+                        .where(_jobs.c.id == job["id"])
+                        .values(
+                            status=FAILED,
+                            worker_id=None,
+                            lease_expires_at=None,
+                            credits_captured=True,
+                            needs_review=True,
+                            error=(
+                                "Worker lease expired during a paid generation step; not retried "
+                                "to prevent double charge. Flagged for review."
+                            ),
+                            updated_at=now,
+                        )
+                    )
+                    capture_step_for(job)(conn)
+                elif job["render_attempts"] < max_render_attempts:
+                    conn.execute(
+                        update(_jobs)
+                        .where(_jobs.c.id == job["id"])
+                        .values(
+                            status=QUEUED,
+                            worker_id=None,
+                            lease_expires_at=None,
+                            render_attempts=job["render_attempts"] + 1,
+                            updated_at=now,
+                        )
+                    )
+                else:
+                    conn.execute(
+                        update(_jobs)
+                        .where(_jobs.c.id == job["id"])
+                        .values(
+                            status=FAILED,
+                            worker_id=None,
+                            lease_expires_at=None,
+                            error="Video worker timed out repeatedly. Credits were released.",
+                            updated_at=now,
+                        )
+                    )
+                    release_step_for(job)(conn)
+                recovered += 1
+        return recovered

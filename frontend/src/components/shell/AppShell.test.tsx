@@ -60,7 +60,7 @@ describe('AppShell', () => {
   it('R-76 renders only enabled items in the sidebar, and five entries in the phone bar', async () => {
     renderAt('/create')
     const side = screen.getByRole('navigation', { name: 'Main' })
-    expect(within(side).getAllByRole('link').map((a) => a.textContent)).toEqual(['Home', 'Create', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
+    expect(within(side).getAllByRole('link').map((a) => a.textContent)).toEqual(['Home', 'Create', 'YouTube', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
     const phone = screen.getByRole('navigation', { name: 'Main (phone)' })
     expect(within(phone).getAllByRole('link').map((a) => a.textContent)).toEqual(['Home', 'Create', 'Videos', 'Wallet'])
     expect(within(phone).getByRole('button', { name: 'More' })).toBeTruthy()
@@ -77,7 +77,7 @@ describe('AppShell', () => {
     await userEvent.click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
     const sheet = await screen.findByRole('dialog', { name: 'More' })
-    expect(within(sheet).getAllByRole('link').map((a) => a.textContent)).toEqual(['Scripts', 'Banners', 'Account'])
+    expect(within(sheet).getAllByRole('link').map((a) => a.textContent)).toEqual(['YouTube', 'Scripts', 'Banners', 'Account'])
     await userEvent.click(within(sheet).getByRole('link', { name: 'Banners' }))
     expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull()
     expect(more.getAttribute('aria-expanded')).toBe('false')
@@ -110,8 +110,8 @@ describe('AppShell', () => {
   })
 
   it('R-76 keeps the switched-off items in the data, with Home, Create, Videos, Scripts, Banners, Wallet and Account enabled', () => {
-    expect(navItems.map((i) => i.label)).toEqual(['Home', 'Create', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
-    expect(enabledNavItems().map((i) => i.label)).toEqual(['Home', 'Create', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
+    expect(navItems.map((i) => i.label)).toEqual(['Home', 'Create', 'YouTube', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
+    expect(enabledNavItems().map((i) => i.label)).toEqual(['Home', 'Create', 'YouTube', 'Videos', 'Scripts', 'Banners', 'Wallet', 'Account'])
   })
 
   it('R-76 marks Create as the current page on /create/abc', async () => {

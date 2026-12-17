@@ -7,21 +7,21 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.auth.deps import CurrentUser, current_user
-from app.core.config import Settings
+from app.core.config import CLAUDE_MODEL, Settings
 from app.core.errors import register_error_handlers
 from app.jobs.errors import ValidationError, register_job_error_handlers
 from app.jobs.service import JobService
 from app.providers import MockProvider
 from app.scripts import prompts as prompt_mod
 from app.scripts import routes as script_routes
+from app.scripts.claude_cli import ClaudeCliError, ClaudeCliResult
 from app.scripts.generator import (
-    AnthropicScriptClient,
+    ClaudeCliScriptClient,
     MockScriptClient,
     ScriptGenerationError,
     ScriptGeneratorService,
@@ -281,11 +281,7 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
 ) -> None:
     """AC 4: Every call (draft, final, repair) logs input and output tokens cleanly."""
     caplog.set_level(logging.INFO, logger="app.scripts.generator")
-    settings = Settings(
-        data_dir=tmp_path / "data",
-        script_draft_model="claude-sonnet-4-5",
-        script_final_model="claude-opus-4-1",
-    )
+    settings = Settings(data_dir=tmp_path / "data")
     calls_seen: list[str] = []
 
     def responder(model: str, messages: list[dict[str, str]], call_no: int) -> str:
@@ -300,9 +296,10 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
         "Morning routine for remote engineers", "English", use_sonnet_draft=True
     )
 
-    assert calls_seen == ["claude-sonnet-4-5", "claude-opus-4-1", "claude-opus-4-1"]
-    assert out.draft_model == "claude-sonnet-4-5"
-    assert out.model == "claude-opus-4-1"
+    # D-089: draft, final and repair all run on Claude Opus 5.5.
+    assert calls_seen == [CLAUDE_MODEL, CLAUDE_MODEL, CLAUDE_MODEL]
+    assert out.draft_model == CLAUDE_MODEL
+    assert out.model == CLAUDE_MODEL
     assert out.repair_attempts == 1
     assert out.token_usage.calls_count == 3
     assert out.token_usage.input_tokens == 420 * 3
@@ -325,35 +322,31 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
 
 
 @pytest.mark.anyio
-async def test_claude_key_stays_server_only_and_anthropic_uses_prompt_caching(
+async def test_claude_key_stays_server_only_and_cli_gets_versioned_system_prompt(
     tmp_path: Path,
 ) -> None:
-    """AC 5: Key stays server-only, never in responses/logs; system prompt uses cache_control."""
+    """AC 5 (D-088): the optional key goes only to the `claude -p` process environment, never to
+    responses; the versioned system prompt is what the CLI receives."""
     secret_key = "sk-ant-secret-key-never-expose"
     settings = Settings(data_dir=tmp_path / "data", anthropic_api_key=secret_key)
     assert secret_key not in repr(settings)
 
-    captured_request: dict[str, Any] = {}
+    captured: dict[str, Any] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured_request["headers"] = dict(request.headers)
-        captured_request["body"] = json.loads(request.content.decode("utf-8"))
-        return httpx.Response(
-            200,
-            json={
-                "model": "claude-opus-4-1",
-                "content": [{"type": "text", "text": json.dumps(_make_plan_dict())}],
-                "usage": {
-                    "input_tokens": 120,
-                    "output_tokens": 340,
-                    "cache_creation_input_tokens": 1200,
-                    "cache_read_input_tokens": 0,
-                },
-            },
+    def fake_runner(**kwargs: Any) -> ClaudeCliResult:
+        captured.update(kwargs)
+        return ClaudeCliResult(
+            text=json.dumps(_make_plan_dict()),
+            model=CLAUDE_MODEL,
+            input_tokens=120,
+            output_tokens=340,
+            cache_creation_input_tokens=1200,
+            cache_read_input_tokens=0,
+            cost_usd=0.012,
         )
 
-    anthropic_client = AnthropicScriptClient(secret_key, transport=httpx.MockTransport(handler))
-    app = _script_app(settings, client=anthropic_client)
+    cli_client = ClaudeCliScriptClient("/usr/bin/claude", api_key=secret_key, runner=fake_runner)
+    app = _script_app(settings, client=cli_client)
     http_client = TestClient(app)
 
     lang_resp = http_client.get("/api/v1/scripts/languages")
@@ -366,10 +359,10 @@ async def test_claude_key_stays_server_only_and_anthropic_uses_prompt_caching(
     )
     assert gen_resp.status_code == 200
     assert secret_key not in gen_resp.text
-    assert captured_request["headers"]["x-api-key"] == secret_key
-    system_blocks = captured_request["body"]["system"]
-    assert system_blocks[0]["cache_control"] == {"type": "ephemeral"}
-    assert prompt_mod.PROMPT_VERSION in system_blocks[0]["text"]
+    assert captured["extra_env"] == {"ANTHROPIC_API_KEY": secret_key}
+    assert captured["cli"] == "/usr/bin/claude"
+    assert prompt_mod.PROMPT_VERSION in captured["system_prompt"]
+    assert "Customer idea: Explain why 9:16 safe zones matter" in captured["user_prompt"]
     assert gen_resp.json()["token_usage"]["cache_creation_input_tokens"] == 1200
 
 
@@ -421,7 +414,7 @@ def test_supported_languages_gate_hindi_and_punjabi_until_voice_step_passes(tmp_
         assert ok_resp.json()["words_per_second"] <= 3.0
 
 
-def test_create_app_registers_us049_routes_and_anthropic_errors_hide_key(tmp_path: Path) -> None:
+def test_create_app_registers_us049_routes_and_claude_cli_errors_hide_key(tmp_path: Path) -> None:
     from app.main import create_app
 
     secret_key = "sk-ant-do-not-leak-in-errors"
@@ -433,12 +426,12 @@ def test_create_app_registers_us049_routes_and_anthropic_errors_hide_key(tmp_pat
     assert "/api/v1/scripts/generate" in route_paths
     assert secret_key not in json.dumps(openapi_spec)
 
-    # Verify /languages is matched BEFORE /{script_id} even with full app router
-    def failing_handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(500, text=f"upstream failure for {secret_key}")
+    # A failed `claude -p` run (here: not logged in) maps to a clean 502 with no secrets.
+    def failing_runner(**kwargs: Any) -> ClaudeCliResult:
+        del kwargs
+        raise ClaudeCliError(f"Claude CLI failed: upstream failure for {secret_key}")
 
-    client = AnthropicScriptClient(secret_key, transport=httpx.MockTransport(failing_handler))
+    client = ClaudeCliScriptClient("claude", api_key=secret_key, runner=failing_runner)
     test_client = TestClient(_script_app(settings, client=client))
     err_resp = test_client.post(
         "/api/v1/scripts/generate",

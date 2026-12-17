@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, Outlet } from 'react-router'
+import { Link, Outlet, useLocation } from 'react-router'
 import { getConfig } from '../api/client'
 import type { Config } from '../api/client'
 import { useMe } from '../lib/session'
@@ -16,6 +16,7 @@ export type ShellContext = { config: Config | null; configError: string | null }
 
 export default function AppShell() {
   usePageTitle()
+  const { pathname } = useLocation()
 
   // Phones: with the keyboard, a focused control that is partly under the fixed bottom bar is scrolled clear of it.
   // The browser only does this when the control is wholly hidden; scroll-margin (base.css) sets the gap. Taps,
@@ -78,9 +79,11 @@ export default function AppShell() {
           {me && <span className={styles.userName} title={me.name}>{me.name}</span>}
         </TopBar>
         <main id="content" tabIndex={-1} className={styles.content}>
-          <Banner tone="info" title="Internal testing only">
-            Use only a photo of yourself, or of someone who has agreed. The output is AI-generated.
-          </Banner>
+          {!pathname.startsWith('/youtube') && (
+            <Banner tone="info" title="Internal testing only">
+              Use only a photo of yourself, or of someone who has agreed. The output is AI-generated.
+            </Banner>
+          )}
           <Outlet context={context} />
         </main>
       </div>

@@ -3,6 +3,7 @@ every log line written while the request is handled. Request bodies are never lo
 
 import contextvars
 import logging
+import os
 import re
 import time
 import uuid
@@ -32,7 +33,11 @@ def configure_logging() -> None:
 
         factory._adds_request_id = True  # type: ignore[attr-defined]
         logging.setLogRecordFactory(factory)
-    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    # Everything goes to the terminal (stderr) as it happens (D-090). AVATAR_LOG_LEVEL=DEBUG shows
+    # more; Python `warnings` are routed into the same log.
+    level = os.getenv("AVATAR_LOG_LEVEL", "INFO").strip().upper() or "INFO"
+    logging.basicConfig(level=getattr(logging, level, logging.INFO), format=LOG_FORMAT)
+    logging.captureWarnings(True)
 
 
 def _request_id(scope: Scope) -> str:

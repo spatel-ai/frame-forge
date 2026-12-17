@@ -40,6 +40,77 @@ cd backend && uv run uvicorn app.main:create_app --factory --port 8000 --env-fil
 Each approved video is billed by fal.ai at about $0.0562 per second of audio;
 each voice generation at about $0.10 per 1,000 characters with MiniMax, or $0.02 with Kokoro (prices checked 2026-11-16).
 
+## Claude through Claude Code (`claude -p`) and scheduled prompts
+
+Script generation and the YouTube planner/Atelier call Claude by running Claude Code's
+non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-088).
+
+1. Install Claude Code where the backend (and the OpenMontage worker) runs:
+   macOS/Linux/WSL `curl -fsSL https://claude.ai/install.sh | bash`; Windows PowerShell
+   `irm https://claude.ai/install.ps1 | iex` (or `winget install Anthropic.ClaudeCode`); any OS
+   `npm install -g @anthropic-ai/claude-code`. The Docker images install it themselves
+   (`--build-arg INSTALL_CLAUDE_CLI=false` leaves it out).
+2. Authenticate with any method Claude Code supports, as the user the backend runs as:
+   `ANTHROPIC_API_KEY` (Console key), `CLAUDE_CODE_OAUTH_TOKEN` (run `claude setup-token` once
+   for a Pro/Max subscription token; best for servers), an interactive `claude auth login`,
+   or Bedrock / Vertex (`CLAUDE_CODE_USE_BEDROCK=1` / `CLAUDE_CODE_USE_VERTEX=1`). For Docker,
+   put the variable in `backend/.env`.
+3. Turn it on: `AVATAR_CLAUDE_MODE=cli` (left empty it follows `AVATAR_PROVIDER`, so mock mode
+   never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
+   (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit; Opus can think for minutes before writing an animation page).
+
+Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-089); an answer from
+any other model is rejected.
+
+Check it from a shell: `echo "Say hi" | claude -p --output-format json` should print a JSON
+result with `"is_error": false`.
+
+**Autonomous calls.** Every call starts with a strict non-interactive system prompt (never ask
+questions or wait for approval; choose the recommended option; finish in one response) and runs
+with `--permission-prompts none`, so a scheduled job never stalls waiting for a person.
+
+**Character design and animation.** YouTube animations reuse Frameforge's house cast (Pip and
+Nova, a ready SVG rig with fixed palette and motion rules) and take pacing and staging ideas from
+the 3 closest entries of the Cartoon Shorts Reference Library
+(`backend/app/youtube/reference/reference_library.csv`, a snapshot of the owner's Google Sheet;
+to refresh it, download the sheet as CSV over that file and copy it to
+`openmontage_worker/reference/`). References are technique only; their characters are never copied.
+
+**Live terminal output.** Run the backend (or `python -m openmontage_worker.worker`) in a terminal
+to watch each job as it runs:
+
+```text
+youtube <job> | [1/5] planning scenes: animated-explainer, standard, English, 15s
+claude | calling Claude (claude-opus-5-5, prompt 703 characters)
+claude | started: model=claude-opus-5-5, Claude Code 2.1.351
+claude | writing... 2400 characters so far
+claude | finished in 21.4s: model=claude-opus-5-5, 2443 output tokens, 6858 characters, $0.0669
+youtube <job> | [3/5] rendering: 15.0s of audio
+youtube <job> | openmontage | still running (15s)
+youtube <job> | [5/5] completed in 31s, cost $0.0246
+```
+
+Warnings and errors (including the OpenMontage render's own output and `FAILED` with the reason)
+appear in the same stream. `AVATAR_LOG_LEVEL=DEBUG` shows more. Prompts, scripts and Claude's
+answers are never logged.
+
+**Scheduled prompts.** A backend loop (every `YT_SCHEDULER_INTERVAL_SECONDS`, default 30;
+`YT_SCHEDULER_ENABLED=false` turns it off) turns a scheduled prompt into a normal YouTube job at
+its time, holding credits exactly as `POST /api/v1/youtube/jobs` does:
+
+```bash
+# one-time run (ISO 8601 with a time zone); add "repeat_every_minutes": 1440 for daily
+curl -X POST https://<api>/api/v1/youtube/schedules -H 'Content-Type: application/json' \
+  -b cookies.txt -d '{"prompt":"Explain how solar panels work","run_at":"2026-12-18T09:00:00+05:30",
+  "tier":"standard","pipeline":"animated-explainer","target_duration_seconds":30}'
+```
+
+`GET /api/v1/youtube/schedules` lists them with `next_run_at`, `runs_count`, `last_job_id` and
+`last_error` (for example not enough credits); `DELETE /api/v1/youtube/schedules/{id}` stops one.
+Each run uses idempotency key `sched-<id>-<run>`, so a restart or two backend instances never
+create (or charge for) the same run twice. After downtime a repeating schedule runs once and then
+moves to its next future time.
+
 ## Start the database
 
 PostgreSQL runs in Docker for local development and holds the jobs. The backend checks it at

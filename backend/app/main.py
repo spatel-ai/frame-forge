@@ -33,6 +33,9 @@ from .scripts.generator import ScriptGeneratorService, ScriptLlmClient, build_sc
 from .templates import routes as template_routes
 from .voice_presets import routes as voice_preset_routes
 from .wallet import routes as wallet_routes
+from .youtube import routes as youtube_routes
+from .youtube.scheduler import YouTubeScheduler
+from .youtube.service import YouTubeService
 
 configure_logging()
 
@@ -70,19 +73,34 @@ def create_app(
         app.state.auth_service = AuthService(settings, AuthStore(store.engine), sender)
         payments = PaymentService(settings, store.engine, build_gateway(settings))
         app.state.payments = payments
-        app.state.script_generator = ScriptGeneratorService(
-            settings, script_client or build_script_client(settings)
+        script_client_instance = script_client or build_script_client(settings)
+        app.state.script_generator = ScriptGeneratorService(settings, script_client_instance)
+        youtube_service = YouTubeService(
+            settings,
+            store.engine,
+            the_provider,
+            script_client=script_client_instance,
         )
+        youtube_service.recover_expired_leases()
+        app.state.youtube = youtube_service
+        youtube_scheduler = YouTubeScheduler(youtube_service, store.engine)
+        app.state.youtube_scheduler = youtube_scheduler
         poller = asyncio.create_task(service.run_poller()) if start_poller else None
         # T-405: ask Razorpay about unpaid orders every 5 minutes, like the job poller.
         reconciler = asyncio.create_task(payments.run_reconciler()) if start_poller else None
         my_voices_reconciler = (
             asyncio.create_task(my_voices.run_reconciler()) if start_poller else None
         )
+        youtube_poller = asyncio.create_task(youtube_service.run_poller()) if start_poller else None
+        schedule_runner = (
+            asyncio.create_task(youtube_scheduler.run_loop())
+            if start_poller and settings.youtube_scheduler_enabled
+            else None
+        )
         try:
             yield
         finally:
-            for task in (poller, reconciler, my_voices_reconciler):
+            for task in (poller, reconciler, my_voices_reconciler, youtube_poller, schedule_runner):
                 if task:
                     task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -110,6 +128,7 @@ def create_app(
     app.include_router(template_routes.router)
     app.include_router(voice_preset_routes.router)
     app.include_router(my_voice_routes.router)
+    app.include_router(youtube_routes.router)
     app.include_router(payment_routes.router)
     app.include_router(payment_routes.webhook_router)
     # D-042: the stand-in for Razorpay Checkout exists only in mock mode during development.
