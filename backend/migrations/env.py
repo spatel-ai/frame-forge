@@ -15,6 +15,7 @@ import app.payments.models  # noqa: F401  (registers payment_orders and webhook_
 import app.scripts.models  # noqa: F401  (registers the scripts table)
 import app.templates.models  # noqa: F401  (registers the templates table)
 import app.wallet.models  # noqa: F401  (registers wallets and ledger_entries)
+import app.youtube.models  # noqa: F401  (registers youtube_jobs and youtube_schedules)
 from app.core.config import Settings
 from app.core.database import Base
 

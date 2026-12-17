@@ -299,6 +299,63 @@ ROWS: list[Row] = [
         Row("POST", "/api/v1/webhooks/razorpay", actor, 400, "webhook_signature_invalid")
         for actor in ("anonymous", "owner")
     ],
+    # OpenMontage YouTube video pipeline: config, queue stats, and caller-owned jobs.
+    *[
+        Row("GET", path, actor, 200)
+        for path in (
+            "/api/v1/youtube/config",
+            "/api/v1/youtube/queue-stats",
+            "/api/v1/youtube/jobs",
+        )
+        for actor in ("owner", "other", "admin")
+    ],
+    *[Row("POST", "/api/v1/youtube/jobs", actor, 202) for actor in ("owner", "other", "admin")],
+    Row("GET", "/api/v1/youtube/jobs/{job_id}", "owner", 200),
+    Row("GET", "/api/v1/youtube/jobs/{job_id}/video", "owner", 200),
+    Row("DELETE", "/api/v1/youtube/jobs/{job_id}", "owner", 204),
+    *[
+        Row(method, "/api/v1/youtube/jobs/{job_id}", actor, 404, "job_not_found")
+        for method in ("GET", "DELETE")
+        for actor in ("other", "admin")
+    ],
+    *[
+        Row("GET", "/api/v1/youtube/jobs/{job_id}/video", actor, 404, "video_not_found")
+        for actor in ("other", "admin")
+    ],
+    *[
+        Row(method, path, "anonymous", 401, "not_authenticated")
+        for method, path in (
+            ("GET", "/api/v1/youtube/config"),
+            ("GET", "/api/v1/youtube/queue-stats"),
+            ("GET", "/api/v1/youtube/jobs"),
+            ("POST", "/api/v1/youtube/jobs"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}/video"),
+            ("DELETE", "/api/v1/youtube/jobs/{job_id}"),
+        )
+    ],
+    # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
+    *[Row("GET", "/api/v1/youtube/schedules", actor, 200) for actor in ("owner", "other", "admin")],
+    *[
+        Row("POST", "/api/v1/youtube/schedules", actor, 201)
+        for actor in ("owner", "other", "admin")
+    ],
+    Row("GET", "/api/v1/youtube/schedules/{schedule_id}", "owner", 200),
+    Row("DELETE", "/api/v1/youtube/schedules/{schedule_id}", "owner", 204),
+    *[
+        Row(method, "/api/v1/youtube/schedules/{schedule_id}", actor, 404, "schedule_not_found")
+        for method in ("GET", "DELETE")
+        for actor in ("other", "admin")
+    ],
+    *[
+        Row(method, path, "anonymous", 401, "not_authenticated")
+        for method, path in (
+            ("GET", "/api/v1/youtube/schedules"),
+            ("POST", "/api/v1/youtube/schedules"),
+            ("GET", "/api/v1/youtube/schedules/{schedule_id}"),
+            ("DELETE", "/api/v1/youtube/schedules/{schedule_id}"),
+        )
+    ],
     # A job with no owner (made before accounts) is shown to nobody who is logged in (R-12).
     *[
         Row(method, path, actor, 404, "job_not_found", job="ownerless")
@@ -406,6 +463,26 @@ def send(client: TestClient, method: str, path: str, order_id: str = "") -> http
         return client.put(path, json={"name": "Matrix Studio", "phone": "98555 92799"})
     if method == "POST" and path == "/api/v1/scripts":
         return client.post(path, json={"language": "English", "text": "Matrix script."})
+    if method == "POST" and path == "/api/v1/youtube/schedules":
+        return client.post(
+            path,
+            json={
+                "prompt": "Explain solar cells clearly",
+                "run_at": "2030-01-01T09:00:00+00:00",
+                "repeat_every_minutes": 1440,
+            },
+        )
+    if method == "POST" and path == "/api/v1/youtube/jobs":
+        return client.post(
+            path,
+            json={
+                "prompt": "Explain solar cells clearly",
+                "language": "English",
+                "pipeline": "animated-explainer",
+                "tier": "standard",
+                "target_duration_seconds": 30,
+            },
+        )
     return client.request(method, path)
 
 
@@ -467,6 +544,38 @@ def seed_voice(client: TestClient, settings: Settings, owner_id: str) -> str:
     return voice_id
 
 
+def seed_youtube_job(client: TestClient, settings: Settings, owner_id: str) -> str:
+    yt_id = "y" * 32
+    run_sql(
+        client,
+        "INSERT INTO youtube_jobs (id, user_id, status, tier, pipeline, language, prompt, "
+        "target_duration_seconds, credits_held, credits_captured, output_file, "
+        "created_at, updated_at) "
+        "VALUES (:i, :u, 'completed', 'standard', 'animated-explainer', 'English', 'Test', "
+        "30, 25, true, 'final.mp4', now(), now())",
+        i=yt_id,
+        u=owner_id,
+    )
+    folder = settings.youtube_dir / yt_id
+    folder.mkdir(parents=True)
+    (folder / "final.mp4").write_bytes(b"ftypmp42")
+    return yt_id
+
+
+def seed_youtube_schedule(client: TestClient, owner_id: str) -> str:
+    sched_id = "s" * 32
+    run_sql(
+        client,
+        "INSERT INTO youtube_schedules (id, user_id, status, prompt, language, pipeline, tier, "
+        "target_duration_seconds, next_run_at, runs_count, created_at, updated_at) "
+        "VALUES (:i, :u, 'active', 'Test prompt here', 'English', 'animated-explainer', "
+        "'standard', 30, now() + interval '1 day', 0, now(), now())",
+        i=sched_id,
+        u=owner_id,
+    )
+    return sched_id
+
+
 @dataclass
 class World:
     clients: dict[Actor, TestClient]
@@ -476,6 +585,8 @@ class World:
     banner: str = ""  # the owner's saved banner (D-067)
     template: str = ""  # a seeded active banner template (M5, T-506)
     voice: str = ""  # the owner's seeded ready cloned voice (M5.7, T-591)
+    yt_job: str = ""  # the owner's seeded completed youtube job
+    yt_schedule: str = ""  # the owner's seeded youtube schedule (D-089)
     emails: dict[str, str] = field(default_factory=lambda: dict(EMAILS))
 
 
@@ -523,8 +634,12 @@ def world(settings, make_user, grant) -> Iterator[World]:
         made = send(owner, "POST", "/api/v1/banners")
         assert made.status_code == 201, made.text
         voice = seed_voice(anon, settings, owner.user_id)
+        yt_job = seed_youtube_job(anon, settings, owner.user_id)
+        yt_schedule = seed_youtube_schedule(anon, owner.user_id)
         yield World(
+            yt_schedule=yt_schedule,
             voice=voice,
+            yt_job=yt_job,
             banner=made.json()["id"],
             order=r.json()["order_id"],
             script=script,
@@ -553,7 +668,10 @@ def test_access_matrix(world: World, row: Row) -> None:
     and the app answers with the expected status and error code. Another user's resource is
     404, never 403."""
     path = row.path
-    if row.job is not None:
+    if row.path.startswith("/api/v1/youtube/"):
+        path = path.replace("{job_id}", world.yt_job)
+        path = path.replace("{schedule_id}", world.yt_schedule)
+    elif row.job is not None:
         path = row.path.format(job_id=world.jobs[row.job])
     if "{order_id}" in path:
         path = path.format(order_id=world.order)

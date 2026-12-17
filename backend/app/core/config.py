@@ -1,10 +1,48 @@
 """Runtime settings, read once from environment variables."""
 
+import logging
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _load_dotenv_if_not_testing() -> None:
+    """Populate unset env vars from `backend/.env` when running outside pytest."""
+    if "pytest" in sys.modules:
+        return
+    env_file = _BACKEND_DIR / ".env"
+    if not env_file.is_file():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        if not key:
+            continue
+        val = val.strip().strip('"').strip("'")
+        os.environ.setdefault(key, val)
+
+
+_load_dotenv_if_not_testing()
+
+
+# The only Claude model Frameforge runs (owner, 2026-12-17, D-090): Claude Opus 5.5.
+CLAUDE_MODEL = "claude-opus-5-5"
+
+
+def _pinned_claude_model(env_name: str) -> str:
+    """Always CLAUDE_MODEL; warn when an old environment variable asks for another model."""
+    requested = os.getenv(env_name, "").strip()
+    if requested and requested != CLAUDE_MODEL:
+        logging.getLogger("avatar").warning(
+            "%s=%s is ignored: Frameforge uses %s only (D-090).", env_name, requested, CLAUDE_MODEL
+        )
+    return CLAUDE_MODEL
 
 
 def _psycopg_url(url: str) -> str:
@@ -114,19 +152,91 @@ def _voice_verified_languages_from_env() -> tuple[str, ...]:
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
     provider: str = field(default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock"))
-    # Server-only Claude API key for US-049 script generation; never exposed to the browser.
+    # Claude runs through Claude Code's CLI (`claude -p`), not the HTTP API (D-089).
+    # AVATAR_CLAUDE_MODE: "cli" calls Claude, "mock" uses the free offline generator. Empty
+    # (the default) means "cli" unless AVATAR_PROVIDER=mock, so mock stays free (D-021).
+    claude_mode_setting: str = field(
+        default_factory=lambda: os.getenv("AVATAR_CLAUDE_MODE", "").strip().lower()
+    )
+    # Executable name on PATH or a full path; `claude` finds claude.exe / claude.cmd on Windows.
+    claude_cli_path: str = field(
+        default_factory=lambda: os.getenv("CLAUDE_CLI_PATH", "claude").strip() or "claude"
+    )
+    claude_cli_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("CLAUDE_CLI_TIMEOUT_SECONDS", "600"))
+    )
+    # Optional. When set it is passed to the CLI's environment as its credential; the CLI can
+    # also use CLAUDE_CODE_OAUTH_TOKEN, `claude auth login`, Bedrock or Vertex instead.
+    # Server-only; never exposed to the browser.
     anthropic_api_key: str = field(
         default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", "").strip(), repr=False
     )
+    # Every Claude call uses CLAUDE_MODEL (owner, 2026-12-17, D-090). The old
+    # AVATAR_SCRIPT_*_MODEL variables are ignored with a warning if they name another model.
     script_draft_model: str = field(
-        default_factory=lambda: os.getenv("AVATAR_SCRIPT_DRAFT_MODEL", "claude-sonnet-4-5").strip()
+        default_factory=lambda: _pinned_claude_model("AVATAR_SCRIPT_DRAFT_MODEL")
     )
     script_final_model: str = field(
-        default_factory=lambda: os.getenv("AVATAR_SCRIPT_FINAL_MODEL", "claude-opus-4-1").strip()
+        default_factory=lambda: _pinned_claude_model("AVATAR_SCRIPT_FINAL_MODEL")
     )
     # US-049 AC 6: English required; Hindi/Punjabi enabled when voice checks pass.
     voice_verified_languages: tuple[str, ...] = field(
         default_factory=_voice_verified_languages_from_env
+    )
+    # OpenMontage YouTube Video pipeline + threshold worker queue settings
+    youtube_enabled: bool = field(
+        default_factory=lambda: (
+            os.getenv("AVATAR_YOUTUBE_ENABLED", "true").strip().lower() != "false"
+        )
+    )
+    openmontage_repo_dir: Path = field(
+        default_factory=lambda: Path(
+            os.getenv("OPENMONTAGE_REPO_DIR", "/home/sama/Desktop/OpenMontage")
+        ).resolve()
+    )
+    youtube_worker_mode: str = field(
+        default_factory=lambda: os.getenv("YT_WORKER_MODE", "mock").strip().lower()
+    )
+    youtube_render_runtime: str = field(
+        default_factory=lambda: os.getenv("YT_RENDER_RUNTIME", "hyperframes").strip().lower()
+    )
+    youtube_min_workers: int = field(default_factory=lambda: int(os.getenv("YT_MIN_WORKERS", "1")))
+    youtube_max_workers: int = field(default_factory=lambda: int(os.getenv("YT_MAX_WORKERS", "3")))
+    youtube_max_concurrent_per_worker: int = field(
+        default_factory=lambda: int(os.getenv("YT_MAX_CONCURRENT_PER_WORKER", "1"))
+    )
+    youtube_scale_down_idle_seconds: int = field(
+        default_factory=lambda: int(os.getenv("YT_SCALE_DOWN_IDLE_SECONDS", "300"))
+    )
+    youtube_lease_seconds: int = field(
+        default_factory=lambda: int(os.getenv("YT_LEASE_SECONDS", "180"))
+    )
+    youtube_standard_credits_per_30s: int = field(
+        default_factory=lambda: int(os.getenv("YT_STANDARD_CREDITS_PER_30S", "25"))
+    )
+    youtube_premium_credits_per_30s: int = field(
+        default_factory=lambda: int(os.getenv("YT_PREMIUM_CREDITS_PER_30S", "150"))
+    )
+    youtube_in_process_worker: bool = field(
+        default_factory=lambda: (
+            os.getenv(
+                "YT_IN_PROCESS_WORKER",
+                "true" if os.getenv("AVATAR_ENV", "development") != "production" else "false",
+            )
+            .strip()
+            .lower()
+            == "true"
+        )
+    )
+    # Scheduled YouTube prompts (D-089): a backend loop enqueues due schedules.
+    youtube_scheduler_enabled: bool = field(
+        default_factory=lambda: os.getenv("YT_SCHEDULER_ENABLED", "true").strip().lower() != "false"
+    )
+    youtube_scheduler_interval_seconds: float = field(
+        default_factory=lambda: float(os.getenv("YT_SCHEDULER_INTERVAL_SECONDS", "30"))
+    )
+    youtube_max_schedules_per_user: int = field(
+        default_factory=lambda: int(os.getenv("YT_MAX_SCHEDULES_PER_USER", "20"))
     )
     data_dir: Path = field(default_factory=_data_dir_from_env)
     poll_interval_seconds: float = field(
@@ -393,6 +503,15 @@ class Settings:
         return bool(self.smtp_username and self.smtp_password)
 
     def __post_init__(self) -> None:
+        for name in ("script_draft_model", "script_final_model"):
+            if getattr(self, name) != CLAUDE_MODEL:
+                raise ValueError(f"{name} must be {CLAUDE_MODEL!r} (D-090).")
+        if self.claude_mode_setting not in ("", "cli", "mock"):
+            raise ValueError(
+                f"Unknown AVATAR_CLAUDE_MODE {self.claude_mode_setting!r}; use 'cli' or 'mock'."
+            )
+        if self.claude_cli_timeout_seconds <= 0:
+            raise ValueError("CLAUDE_CLI_TIMEOUT_SECONDS must be greater than 0.")
         if self.voice not in ("minimax", "kokoro"):
             raise ValueError(f"Unknown AVATAR_VOICE {self.voice!r}; use 'minimax' or 'kokoro'.")
         if self.payments not in ("mock", "razorpay"):
@@ -500,6 +619,18 @@ class Settings:
     def clone_tts_model(self) -> str:
         """The speech model that speaks in a cloned voice: the existing MiniMax model."""
         return self.minimax_model
+
+    @property
+    def claude_mode(self) -> str:
+        """`cli` (default) or `mock` (AVATAR_CLAUDE_MODE=mock switches Claude off)."""
+        if self.claude_mode_setting:
+            return self.claude_mode_setting
+        # Claude is on unless switched off; the voice/video provider no longer decides it (D-092).
+        return "cli"
+
+    @property
+    def youtube_dir(self) -> Path:
+        return self.data_dir / "youtube"
 
     @property
     def allows_unverified_voice_cloning(self) -> bool:

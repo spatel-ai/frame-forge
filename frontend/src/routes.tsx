@@ -12,6 +12,7 @@ import ScriptsPage from './features/scripts/ScriptsPage'
 import VideoDetailPage from './features/videos/VideoDetailPage'
 import VideosPage from './features/videos/VideosPage'
 import WalletPage from './features/wallet/WalletPage'
+import YouTubePage from './features/youtube/YouTubePage'
 
 // /verify-email and /reset-password work logged in or out; only /login and /signup send a user on.
 const SEND_ON = ['/login', '/signup']
@@ -32,6 +33,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <HomePage /> },
       { path: 'create', element: <CreatePage /> },
       { path: 'create/:jobId', element: <JobPage /> },
+      { path: 'youtube', element: <YouTubePage /> },
       { path: 'videos', element: <VideosPage /> },
       { path: 'videos/:jobId', element: <VideoDetailPage /> },
       { path: 'scripts', element: <ScriptsPage /> },

@@ -319,3 +319,83 @@ export async function fetchMyVoicePreview(id: string): Promise<Blob> {
   if (!res.ok) throw new ApiError(res.status, 'Preview not available', 'preview_not_found')
   return res.blob()
 }
+
+// OpenMontage YouTube Video pipeline (separate from Talking Heads; shares auth, credits, and storage).
+export type YouTubeTierId = 'standard' | 'premium'
+export type YouTubePipelineId = 'animated-explainer' | 'documentary-montage' | 'cinematic'
+export type YouTubeJobStatus =
+  | 'queued'
+  | 'planning'
+  | 'assets_ready'
+  | 'rendering'
+  | 'uploading'
+  | 'completed'
+  | 'failed'
+
+export interface YouTubeConfig {
+  enabled: boolean
+  languages: string[]
+  tiers: { id: YouTubeTierId; label: string; description: string; credits_per_30s: number }[]
+  pipelines: { id: YouTubePipelineId; label: string; description: string }[]
+  min_duration_seconds: number
+  max_duration_seconds: number
+  render_runtime: string
+  min_workers: number
+  max_workers: number
+}
+
+export interface CreateYouTubeJobBody {
+  prompt: string
+  language: string
+  pipeline: YouTubePipelineId
+  tier: YouTubeTierId
+  target_duration_seconds: number
+}
+
+export interface YouTubeJob {
+  id: string
+  status: YouTubeJobStatus
+  tier: YouTubeTierId
+  pipeline: YouTubePipelineId
+  language: string
+  prompt: string
+  target_duration_seconds: number
+  credits_held: number
+  credits_captured: boolean
+  queue_position: number | null
+  video_url: string | null
+  error: string | null
+  needs_review: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface YouTubeQueueStats {
+  queued: number
+  active: number
+  desired_workers: number
+  min_workers: number
+  max_workers: number
+}
+
+export const youtubeConfigKey = ['youtube', 'config'] as const
+export const youtubeJobsKey = ['youtube', 'jobs'] as const
+export const youtubeQueueStatsKey = ['youtube', 'queue-stats'] as const
+
+export const getYouTubeConfig = () => request<YouTubeConfig>('/api/v1/youtube/config')
+export const listYouTubeJobs = () => request<{ items: YouTubeJob[] }>('/api/v1/youtube/jobs')
+export const getYouTubeJob = (id: string) =>
+  request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}`)
+export const getYouTubeQueueStats = () => request<YouTubeQueueStats>('/api/v1/youtube/queue-stats')
+export const createYouTubeJob = (body: CreateYouTubeJobBody, idempotencyKey?: string) =>
+  request<YouTubeJob>('/api/v1/youtube/jobs', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    },
+    body: JSON.stringify(body),
+  })
+export const deleteYouTubeJob = (id: string) =>
+  request<void>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
+

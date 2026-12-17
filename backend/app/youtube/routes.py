@@ -1,0 +1,170 @@
+"""YouTube video pipeline routes mounted at `/api/v1/youtube`."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.responses import FileResponse
+
+from ..auth.deps import CurrentUser, current_user
+from ..core.errors import ApiError, ErrorOut
+from ..jobs.routes import _require_confirmed_email as require_confirmed_email
+from .scheduler import YouTubeScheduler
+from .schemas import (
+    CreateYouTubeJobIn,
+    CreateYouTubeScheduleIn,
+    YouTubeConfigOut,
+    YouTubeJobListOut,
+    YouTubeJobOut,
+    YouTubeQueueStatsOut,
+    YouTubeScheduleListOut,
+    YouTubeScheduleOut,
+)
+from .service import YouTubeService
+
+router = APIRouter(prefix="/api/v1/youtube", tags=["youtube"])
+
+User = Annotated[CurrentUser, Depends(current_user)]
+_ERR: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorOut},
+    404: {"model": ErrorOut},
+    422: {"model": ErrorOut},
+}
+_MAX_IDEMPOTENCY_KEY = 64
+
+
+def _service(request: Request) -> YouTubeService:
+    return request.app.state.youtube
+
+
+@router.get("/config", response_model=YouTubeConfigOut, responses={401: _ERR[401]})
+def get_youtube_config(request: Request, user: User) -> YouTubeConfigOut:
+    _ = user
+    return _service(request).config()
+
+
+@router.get("/queue-stats", response_model=YouTubeQueueStatsOut, responses={401: _ERR[401]})
+def get_queue_stats(request: Request, user: User) -> YouTubeQueueStatsOut:
+    _ = user
+    return _service(request).queue_stats()
+
+
+@router.post(
+    "/jobs",
+    status_code=202,
+    response_model=YouTubeJobOut,
+    responses={
+        401: _ERR[401],
+        402: {"model": ErrorOut},
+        403: {"model": ErrorOut},
+        422: {"model": ErrorOut},
+        503: {"model": ErrorOut},
+    },
+)
+def create_youtube_job(
+    request: Request,
+    user: User,
+    payload: CreateYouTubeJobIn,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> YouTubeJobOut:
+    clean_key: str | None = None
+    if idempotency_key is not None:
+        clean_key = idempotency_key.strip()
+        if not 1 <= len(clean_key) <= _MAX_IDEMPOTENCY_KEY:
+            raise ApiError(
+                422,
+                f"Idempotency-Key must be 1 to {_MAX_IDEMPOTENCY_KEY} characters.",
+                "validation_error",
+                {"idempotency_key": f"Must be 1 to {_MAX_IDEMPOTENCY_KEY} characters."},
+            )
+    service = _service(request)
+    if service.settings.environment == "production":
+        require_confirmed_email(user)
+    job = service.enqueue(user.id, payload, idempotency_key=clean_key)
+    return service.to_out(job)
+
+
+@router.get("/jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401]})
+def list_youtube_jobs(request: Request, user: User) -> YouTubeJobListOut:
+    service = _service(request)
+    rows = service.store.list_for_user(user.id)
+    return YouTubeJobListOut(items=[service.to_out(r) for r in rows])
+
+
+@router.get("/jobs/{job_id}", response_model=YouTubeJobOut, responses=_ERR)
+def get_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
+    service = _service(request)
+    job = service.store.get_owned(job_id, user.id)
+    if job is None:
+        raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+    return service.to_out(job)
+
+
+@router.get("/jobs/{job_id}/video", response_class=FileResponse, responses=_ERR)
+def download_youtube_video(request: Request, user: User, job_id: str) -> FileResponse:
+    service = _service(request)
+    job = service.store.get_owned(job_id, user.id)
+    if job is None or not job.get("output_file"):
+        raise ApiError(404, "This video is not ready yet.", "video_not_found")
+    path = service.job_dir(job_id) / job["output_file"]
+    if not path.is_file():
+        raise ApiError(404, "This video file is missing.", "video_not_found")
+    return FileResponse(path, media_type="video/mp4", filename=f"youtube-{job_id}.mp4")
+
+
+@router.delete(
+    "/jobs/{job_id}",
+    status_code=204,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def delete_youtube_job(request: Request, user: User, job_id: str) -> Response:
+    _service(request).delete_job(user.id, job_id)
+    return Response(status_code=204)
+
+
+# ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------
+
+
+def _scheduler(request: Request) -> YouTubeScheduler:
+    return request.app.state.youtube_scheduler
+
+
+@router.post(
+    "/schedules",
+    status_code=201,
+    response_model=YouTubeScheduleOut,
+    responses={401: _ERR[401], 403: {"model": ErrorOut}, 422: _ERR[422]},
+)
+def create_youtube_schedule(
+    request: Request, user: User, payload: CreateYouTubeScheduleIn
+) -> YouTubeScheduleOut:
+    scheduler = _scheduler(request)
+    if scheduler.settings.environment == "production":
+        require_confirmed_email(user)
+    return scheduler.to_out(scheduler.create(user.id, payload))
+
+
+@router.get("/schedules", response_model=YouTubeScheduleListOut, responses={401: _ERR[401]})
+def list_youtube_schedules(request: Request, user: User) -> YouTubeScheduleListOut:
+    scheduler = _scheduler(request)
+    return YouTubeScheduleListOut(
+        items=[scheduler.to_out(r) for r in scheduler.store.list_for_user(user.id)]
+    )
+
+
+@router.get("/schedules/{schedule_id}", response_model=YouTubeScheduleOut, responses=_ERR)
+def get_youtube_schedule(request: Request, user: User, schedule_id: str) -> YouTubeScheduleOut:
+    scheduler = _scheduler(request)
+    row = scheduler.store.get_owned(schedule_id, user.id)
+    if row is None:
+        raise ApiError(404, "We could not find that schedule.", "schedule_not_found")
+    return scheduler.to_out(row)
+
+
+@router.delete("/schedules/{schedule_id}", status_code=204, responses=_ERR)
+def delete_youtube_schedule(request: Request, user: User, schedule_id: str) -> Response:
+    """Stop and remove a schedule. Jobs it already started are kept."""
+    if not _scheduler(request).store.delete_owned(schedule_id, user.id):
+        raise ApiError(404, "We could not find that schedule.", "schedule_not_found")
+    return Response(status_code=204)

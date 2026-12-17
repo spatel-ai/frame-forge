@@ -59,6 +59,8 @@ def _banners_off_and_no_s3(monkeypatch):
     No test ever reaches AWS: a bucket exported in the shell is removed, so `Settings()` has no
     S3 storage; tests of S3 inject a fake storage or a stubbed client."""
     monkeypatch.setenv("AVATAR_BANNERS", "off")
+    # Claude is on by default (D-092); tests never call the real CLI unless a test opts in.
+    monkeypatch.setenv("AVATAR_CLAUDE_MODE", "mock")
     monkeypatch.delenv("AVATAR_S3_BUCKET", raising=False)
 
 

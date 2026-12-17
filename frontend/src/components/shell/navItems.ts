@@ -16,6 +16,7 @@ export type NavItem = {
 export const navItems: NavItem[] = [
   { to: '/', label: 'Home', icon: HomeIcon, enabled: true, phonePrimary: true },
   { to: '/create', label: 'Create', icon: PlusCircleIcon, enabled: true, phonePrimary: true },
+  { to: '/youtube', label: 'YouTube', icon: VideoIcon, enabled: true },
   { to: '/videos', label: 'Videos', icon: VideoIcon, enabled: true, phonePrimary: true },
   { to: '/scripts', label: 'Scripts', icon: ScriptIcon, enabled: true },
   { to: '/banners', label: 'Banners', icon: UploadIcon, enabled: true },

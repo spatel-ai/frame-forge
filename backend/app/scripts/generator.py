@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -9,11 +10,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from app.core.config import Settings
 
+from .claude_cli import (
+    ClaudeCliError,
+    ClaudeCliResult,
+    flatten_messages,
+    flatten_system_blocks,
+    resolve_claude_cli,
+    run_claude_print,
+)
 from .policy import check_content_policy, check_texts_policy
 from .prompts import (
     PROMPT_VERSION,
@@ -33,8 +41,6 @@ from .schemas import (
 log = logging.getLogger(__name__)
 
 MAX_REPAIR_ATTEMPTS = 2
-ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
-ANTHROPIC_VERSION = "2023-06-01"
 
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
@@ -64,6 +70,8 @@ class LlmCallResult:
     output_tokens: int
     cache_creation_input_tokens: int = 0
     cache_read_input_tokens: int = 0
+    # Cost reported by the Claude CLI (`total_cost_usd`); None means estimate from tokens.
+    cost_usd: float | None = None
 
 
 class ScriptLlmClient(Protocol):
@@ -77,21 +85,29 @@ class ScriptLlmClient(Protocol):
     ) -> LlmCallResult: ...
 
 
-class AnthropicScriptClient:
-    """Server-side Claude Messages API client with system prompt caching."""
+class ClaudeCliScriptClient:
+    """Runs each Claude call through Claude Code's non-interactive CLI (`claude -p`).
+
+    Replaces the former direct Messages API client. The CLI authenticates itself (API key,
+    `claude setup-token` OAuth token, `claude auth login`, Bedrock or Vertex); see claude_cli.py.
+    """
 
     def __init__(
         self,
-        api_key: str,
+        cli_path: str,
         *,
-        transport: httpx.AsyncBaseTransport | None = None,
-        timeout: float = 60.0,
+        timeout: float = 180.0,
+        api_key: str = "",
+        runner: Callable[..., ClaudeCliResult] = run_claude_print,
     ) -> None:
-        if not api_key.strip():
-            raise ValueError("ANTHROPIC_API_KEY must not be empty.")
-        self._api_key = api_key.strip()
-        self._transport = transport
+        if not cli_path.strip():
+            raise ValueError("cli_path must not be empty.")
+        self._cli = cli_path
         self._timeout = timeout
+        # Optional: a key from Settings is handed to the CLI's environment, so configurations that
+        # only set ANTHROPIC_API_KEY keep working. It is never logged or returned.
+        self._extra_env = {"ANTHROPIC_API_KEY": api_key.strip()} if api_key.strip() else {}
+        self._runner = runner
 
     async def complete(
         self,
@@ -101,65 +117,33 @@ class AnthropicScriptClient:
         messages: list[dict[str, str]],
         max_tokens: int = 2048,
     ) -> LlmCallResult:
-        headers = {
-            "x-api-key": self._api_key,
-            "anthropic-version": ANTHROPIC_VERSION,
-            "content-type": "application/json",
-        }
-        payload = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": 0.2,
-            "system": system_blocks,
-            "messages": messages,
-        }
+        # The CLI has no max_tokens or temperature flag; output length is set by the prompt.
+        del max_tokens
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport, timeout=self._timeout
-            ) as client:
-                response = await client.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
-        except httpx.HTTPError as exc:
+            res = await asyncio.to_thread(
+                self._runner,
+                cli=self._cli,
+                model=model,
+                system_prompt=flatten_system_blocks(system_blocks),
+                user_prompt=flatten_messages(messages),
+                timeout_seconds=self._timeout,
+                extra_env=self._extra_env,
+            )
+        except ClaudeCliError as exc:
+            log.warning("claude_cli_call_failed model=%s error=%s", model, exc)
             raise ScriptGenerationError(
                 502,
-                "The script generator could not be reached. Please try again.",
+                "The script generator could not finish. Please try again.",
                 "script_provider_error",
             ) from exc
-
-        if response.status_code >= 400:
-            raise ScriptGenerationError(
-                502,
-                f"The script generator returned status {response.status_code}. Please try again.",
-                "script_provider_error",
-            )
-
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise ScriptGenerationError(
-                502,
-                "The script generator returned an unreadable response. Please try again.",
-                "script_provider_error",
-            ) from exc
-        if not isinstance(body, dict):
-            raise ScriptGenerationError(
-                502,
-                "The script generator returned an unexpected payload. Please try again.",
-                "script_provider_error",
-            )
-        blocks = body.get("content") or []
-        text_parts = [
-            str(block.get("text", ""))
-            for block in blocks
-            if isinstance(block, dict) and block.get("type") == "text"
-        ]
-        usage = body.get("usage") or {}
         return LlmCallResult(
-            raw_text="\n".join(text_parts).strip(),
-            model=str(body.get("model") or model),
-            input_tokens=int(usage.get("input_tokens") or 0),
-            output_tokens=int(usage.get("output_tokens") or 0),
-            cache_creation_input_tokens=int(usage.get("cache_creation_input_tokens") or 0),
-            cache_read_input_tokens=int(usage.get("cache_read_input_tokens") or 0),
+            raw_text=res.text,
+            model=res.model,
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
+            cache_creation_input_tokens=res.cache_creation_input_tokens,
+            cache_read_input_tokens=res.cache_read_input_tokens,
+            cost_usd=res.cost_usd,
         )
 
 
@@ -424,6 +408,7 @@ class ScriptGeneratorService:
         messages: list[dict[str, str]],
         usage_records: list[CallTokenUsageOut],
     ) -> LlmCallResult:
+        log.info("script_stage_start stage=%s attempt=%d model=%s", stage, attempt, model)
         result = await self.client.complete(
             model=model,
             system_blocks=system_blocks,
@@ -552,7 +537,38 @@ class ScriptGeneratorService:
 
 
 def build_script_client(settings: Settings) -> ScriptLlmClient:
-    """Build MockScriptClient unless live provider + key are configured (D-021/D-076)."""
-    if settings.provider != "mock" and settings.anthropic_api_key:
-        return AnthropicScriptClient(settings.anthropic_api_key)
+    """Claude CLI client when `AVATAR_CLAUDE_MODE=cli` and `claude` resolves, else the free mock.
+
+    The mode is `cli` unless AVATAR_CLAUDE_MODE=mock (D-092; before that it followed the
+    voice/video provider, which silently switched Claude off in mock mode).
+    """
+    if settings.claude_mode == "cli":
+        cli = resolve_claude_cli(settings.claude_cli_path)
+        if cli is not None:
+            log.info(
+                "Claude: ON via Claude Code CLI %s (model %s, up to %ss per call)",
+                cli,
+                settings.script_draft_model,
+                f"{settings.claude_cli_timeout_seconds:g}",
+            )
+            return ClaudeCliScriptClient(
+                cli,
+                timeout=settings.claude_cli_timeout_seconds,
+                api_key=settings.anthropic_api_key,
+            )
+        log.warning(
+            "Claude: OFF - the Claude CLI was not found (CLAUDE_CLI_PATH=%r). Install Claude Code "
+            "or set CLAUDE_CLI_PATH; YouTube videos will be refused until then",
+            settings.claude_cli_path,
+        )
+    else:
+        log.warning(
+            "Claude: OFF (AVATAR_CLAUDE_MODE=mock). Scripts use the mock; YouTube videos in "
+            "OpenMontage mode will be refused"
+        )
     return MockScriptClient()
+
+
+def is_live_claude_client(client: ScriptLlmClient | None) -> bool:
+    """True when `client` really calls Claude (used to gate the YouTube planner and atelier)."""
+    return isinstance(client, ClaudeCliScriptClient)
