@@ -36,23 +36,30 @@
   border: var(--line-width) solid var(--color-line);
   border-radius: var(--radius-card);
 }
-/* Identical box metrics on .word, .wordSpoken, and .wordCurrent prevent horizontal/line reflow. */
+/* Reserve the bold width with a hidden pseudo-element so normal-to-bold never shifts neighbors. */
 .word {
-  padding-inline: 2px;
-  border-radius: var(--space-1);
-  transition:
-    background-color var(--motion-fast) ease,
-    color var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
+  display: inline-grid;
+  vertical-align: baseline;
+  font-weight: var(--text-body-weight);
+  color: inherit;
+  transition: color var(--motion-fast) ease;
+}
+.word::after {
+  content: attr(data-word);
+  font-weight: var(--text-title-weight);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: none;
 }
 .wordSpoken {
-  background-color: var(--color-ink);
-  color: var(--color-surface);
-  box-shadow: 0 1px 2px rgba(20, 24, 43, 0.16);
+  font-weight: var(--text-title-weight);
+  color: var(--color-ink);
 }
 .wordCurrent {
   text-decoration: underline;
-  text-decoration-color: var(--color-ink);
+  text-decoration-color: var(--color-ink-soft);
   text-underline-offset: 3px;
 }
 .timer { margin: 0; font-weight: var(--text-title-weight); font-variant-numeric: tabular-nums; }

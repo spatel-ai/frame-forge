@@ -99,21 +99,30 @@ def main(argv: list[str] | None = None) -> int:
                 )
             verified_now = True
 
-        ref_id = f"{DEFAULT_REF_PREFIX}:{user_id}"
         wallet_store = WalletStore(engine)
         before = wallet_store.get_wallet(user_id)
-        grant_status = "already_granted"
-        try:
-            entry = wallet_store.grant(
-                user_id,
-                args.credits,
-                ref_id=ref_id,
-                created_by="dev_script:prepare_test_account",
-            )
-            if entry.balance_after != before.balance_credits:
-                grant_status = f"granted +{args.credits}"
-        except LedgerConflict:
-            grant_status = "already_granted (different amount previously recorded)"
+        shortfall = args.credits - before.available_credits
+        ref_id = f"{DEFAULT_REF_PREFIX}:{user_id}"
+        grant_status = f"already_at_or_above_target ({before.available_credits})"
+        if shortfall > 0:
+            if before.balance_credits > 0:
+                ref_id = (
+                    f"{DEFAULT_REF_PREFIX}:topup:{user_id}:"
+                    f"{before.balance_credits}-to-{before.balance_credits + shortfall}"
+                )
+            try:
+                entry = wallet_store.grant(
+                    user_id,
+                    shortfall,
+                    ref_id=ref_id,
+                    created_by="dev_script:prepare_test_account",
+                )
+                if entry.balance_after != before.balance_credits:
+                    grant_status = f"granted +{shortfall}"
+                else:
+                    grant_status = "already_granted"
+            except LedgerConflict:
+                grant_status = "already_granted (different amount previously recorded)"
 
         after = wallet_store.get_wallet(user_id)
         refreshed = _resolve_user(engine, user["email"])
