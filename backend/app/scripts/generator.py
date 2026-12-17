@@ -539,7 +539,7 @@ class ScriptGeneratorService:
 def build_script_client(settings: Settings) -> ScriptLlmClient:
     """Claude CLI client when `AVATAR_CLAUDE_MODE=cli` and `claude` resolves, else the free mock.
 
-    The mode is `cli` unless AVATAR_CLAUDE_MODE=mock (D-091; before that it followed the
+    The mode is `cli` unless AVATAR_CLAUDE_MODE=mock (D-092; before that it followed the
     voice/video provider, which silently switched Claude off in mock mode).
     """
     if settings.claude_mode == "cli":

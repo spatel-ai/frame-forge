@@ -8,7 +8,7 @@ RUN apt-get update \
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.24 /uv /uvx /bin/
 
-# Claude Code CLI: script generation and YouTube planning run `claude -p` (D-088). Official
+# Claude Code CLI: script generation and YouTube planning run `claude -p` (D-089). Official
 # native installer (https://code.claude.com/docs/en/setup.md); the binary is copied out of
 # root's home so the unprivileged `app` user can run it. Build with
 # --build-arg INSTALL_CLAUDE_CLI=false to leave it out (Claude then falls back to the mock).

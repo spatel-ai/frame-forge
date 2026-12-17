@@ -75,7 +75,7 @@ class YouTubeJob(Base):
 
 
 class YouTubeSchedule(Base):
-    """A prompt that the backend scheduler turns into a YouTube job at `next_run_at` (D-088).
+    """A prompt that the backend scheduler turns into a YouTube job at `next_run_at` (D-089).
 
     One-shot when `repeat_every_minutes` is NULL; otherwise it repeats. `runs_count` numbers the
     runs: run N enqueues with idempotency key `sched-<id>-<N>`, so a crash or a second backend

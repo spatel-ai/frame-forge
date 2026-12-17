@@ -296,7 +296,7 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
         "Morning routine for remote engineers", "English", use_sonnet_draft=True
     )
 
-    # D-089: draft, final and repair all run on Claude Opus 5.5.
+    # D-090: draft, final and repair all run on Claude Opus 5.5.
     assert calls_seen == [CLAUDE_MODEL, CLAUDE_MODEL, CLAUDE_MODEL]
     assert out.draft_model == CLAUDE_MODEL
     assert out.model == CLAUDE_MODEL
@@ -325,7 +325,7 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
 async def test_claude_key_stays_server_only_and_cli_gets_versioned_system_prompt(
     tmp_path: Path,
 ) -> None:
-    """AC 5 (D-088): the optional key goes only to the `claude -p` process environment, never to
+    """AC 5 (D-089): the optional key goes only to the `claude -p` process environment, never to
     responses; the versioned system prompt is what the CLI receives."""
     secret_key = "sk-ant-secret-key-never-expose"
     settings = Settings(data_dir=tmp_path / "data", anthropic_api_key=secret_key)

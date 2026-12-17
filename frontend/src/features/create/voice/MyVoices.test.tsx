@@ -13,6 +13,7 @@ import {
   type MyVoice,
   type MyVoices,
 } from '../../../api/client'
+import { myVoicesRefetchInterval } from './myVoices'
 import type { VoiceChoice, VoiceOptions } from './types'
 import { VoicePicker } from './VoicePicker'
 
@@ -136,7 +137,8 @@ describe('My voices (T-593)', () => {
   })
 
   it('R-93 the option is shown for a clone language and a ready voice is chosen', async () => {
-    const { user, onChoice } = renderPicker()
+    const onChoice = vi.fn()
+    const { user } = renderPicker(options, 'English', onChoice)
     await chooseMine(user)
     expect(await screen.findByRole('option', { name: 'Shop voice' })).not.toBeNull()
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v1' }))
@@ -224,10 +226,10 @@ describe('My voices (T-593)', () => {
     await submitClone(user)
     expect(createMyVoice).toHaveBeenCalledWith('Mine', expect.any(Blob), 'cv1', expect.any(String))
     expect(await screen.findByText(/This can take a minute/)).not.toBeNull()
+    vi.mocked(listMyVoices).mockResolvedValue(list([voice({ id: 'new', name: 'Mine' })]))
     expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
     expect(getMyVoice).toHaveBeenCalledWith('new')
     expect(vi.mocked(getWallet).mock.calls.length).toBeGreaterThan(1)
-    vi.mocked(listMyVoices).mockResolvedValue(list([voice({ id: 'new', name: 'Mine' })]))
     await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'new' }))
   }, 15000)
 
@@ -410,17 +412,41 @@ describe('My voices (T-593)', () => {
     await user.type(screen.getByLabelText('Name this voice'), 'Mine')
     await user.click(screen.getByRole('button', { name: 'Start recording' }))
     await screen.findByRole('timer')
+    expect(screen.getByText('Welcome').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('to').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
     // Emit partial speech ("Welcome to"): only 2 of 4 words highlighted.
     await act(async () => {
       lastSpeech?.onresult?.({
         resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: 'Welcome to' } }],
+        results: [{ isFinal: false, 0: { transcript: 'Welcome to' } }],
       })
     })
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('Welcome').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('Welcome').getAttribute('data-word')).toBe('Welcome')
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
+    expect(screen.getByText('store.').getAttribute('data-word')).toBe('store.')
+
+    // Chrome revises the interim transcript before finalizing: underline stays on "our" and spoken highlights remain.
+    await act(async () => {
+      lastSpeech?.onresult?.({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'Welcome' } }],
+      })
+    })
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
     // Wait >= min_seconds (2s) and stop without finishing the script.
     await act(async () => {
@@ -428,6 +454,9 @@ describe('My voices (T-593)', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Stop recording' }))
     await screen.findByRole('button', { name: 'Record again' })
+    expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText(/Read the complete script aloud before submitting \(2 of 4 words spoken\)/)).not.toBeNull()
     expect(screen.getByRole('region', { name: 'Your recording' })).not.toBeNull()
 
@@ -512,21 +541,25 @@ describe('My voices (T-593)', () => {
     })
     expect(screen.getByText('Welcome').className).toMatch(/word/)
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
     expect(screen.getByText('store.').className).toMatch(/word/)
+    expect(screen.getByText('store.').className).not.toMatch(/wordCurrent/)
 
-    // Pause recording: speech progress and confirmed word highlights stay visible.
+    // Pause recording: speech progress and confirmed word highlights stay visible; underline hides while paused.
     await user.click(screen.getByRole('button', { name: 'Pause recording' }))
     expect(screen.getByText(/Recording paused/)).not.toBeNull()
     expect(screen.getByText('Spoken: 2 of 4 words')).not.toBeNull()
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
     expect(screen.getByText('to').className).toMatch(/wordSpoken/)
     expect(screen.getByText('our').className).not.toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).not.toMatch(/wordCurrent/)
     expect(screen.getByText('store.').className).not.toMatch(/wordSpoken/)
 
-    // Resume recording: previously confirmed words remain highlighted and highlighting continues from word 3.
+    // Resume recording: previously confirmed words remain highlighted and underline returns to word 3.
     await user.click(screen.getByRole('button', { name: 'Resume recording' }))
     expect(screen.getByText('Welcome').className).toMatch(/wordSpoken/)
     expect(screen.getByText('to').className).toMatch(/wordSpoken/)
+    expect(screen.getByText('our').className).toMatch(/wordCurrent/)
     await act(async () => {
       instances[1].onresult?.({
         resultIndex: 0,
@@ -602,6 +635,77 @@ describe('My voices (T-593)', () => {
     const thirdKey = vi.mocked(createMyVoice).mock.calls[2][3]
     expect(thirdKey).not.toBe(firstKey)
   }, 15000)
+
+  it('R-93 keeps newly cloned voice selected when another ready voice already exists before list refetches', async () => {
+    const existing = voice({ id: 'v1', name: 'Existing voice', status: 'ready' })
+    const created = voice({ id: 'v2', name: 'Second voice', status: 'cloning' })
+    const readyNew = voice({ id: 'v2', name: 'Second voice', status: 'ready' })
+    let releaseRefetch!: (v: MyVoices) => void
+    const pendingRefetch = new Promise<MyVoices>((resolve) => {
+      releaseRefetch = resolve
+    })
+    vi.mocked(listMyVoices)
+      .mockResolvedValueOnce(list([existing]))
+      .mockReturnValue(pendingRefetch)
+    vi.mocked(createMyVoice).mockResolvedValue(created)
+    vi.mocked(getMyVoice).mockResolvedValue(readyNew)
+
+    const onChoice = vi.fn()
+    const { user } = renderPicker(options, 'English', onChoice)
+    await chooseMine(user)
+    expect(await screen.findByRole('option', { name: 'Existing voice' })).not.toBeNull()
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v1' }))
+
+    await user.click(screen.getByRole('button', { name: 'Record a new voice' }))
+    await user.type(screen.getByLabelText('Name this voice'), 'Second voice')
+    await record(user, 2)
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /Make this voice for 150 credits/ }))
+
+    expect(await screen.findByText('Your voice is ready', {}, { timeout: 5000 })).not.toBeNull()
+    // Even before the invalidated listMyVoices refetch finishes, selection stays on v2 and does not revert to v1.
+    await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'my_voice', myVoiceId: 'v2' }))
+    expect(onChoice.mock.calls.at(-1)?.[0]).toEqual({ kind: 'my_voice', myVoiceId: 'v2' })
+
+    await act(async () => {
+      releaseRefetch(list([readyNew, existing]))
+      await Promise.resolve()
+    })
+    expect(onChoice.mock.calls.at(-1)?.[0]).toEqual({ kind: 'my_voice', myVoiceId: 'v2' })
+  }, 15000)
+
+  it('R-93 clears stale delete error across dialogs and stops playing preview on delete', async () => {
+    const pauseSpy = vi.fn()
+    vi.stubGlobal('Audio', class { play = play; pause = pauseSpy; onended = null })
+    const v1 = voice({ id: 'v1', name: 'Voice A' })
+    const v2 = voice({ id: 'v2', name: 'Voice B' })
+    vi.mocked(listMyVoices).mockResolvedValue(list([v1, v2]))
+    vi.mocked(deleteMyVoice)
+      .mockRejectedValueOnce(new Error('Delete failed on A'))
+      .mockResolvedValueOnce(undefined)
+
+    const { user } = renderPicker()
+    await chooseMine(user)
+    await screen.findByRole('option', { name: 'Voice A' })
+
+    // Trigger a failed delete on Voice A, then cancel.
+    await user.click(screen.getByRole('button', { name: 'Delete Voice A' }))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    expect(await screen.findByText('Delete failed on A')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Keep voice' }))
+
+    // Opening Delete for Voice B must not show Voice A's stale error.
+    await user.click(screen.getByRole('button', { name: 'Delete Voice B' }))
+    expect(screen.queryByText('Delete failed on A')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Keep voice' }))
+
+    // Start preview of Voice A, then delete Voice A -> playback stops.
+    await user.click(screen.getAllByRole('button', { name: 'Play the Voice A preview' })[0])
+    await waitFor(() => expect(play).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'Delete Voice A' }))
+    await user.click(screen.getByRole('button', { name: 'Delete voice' }))
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalled())
+  })
 })
 
 describe('My voices requests (T-593)', () => {
@@ -630,5 +734,21 @@ describe('My voices requests (T-593)', () => {
     expect(body.get('voice_kind')).toBe('my_voice')
     expect(body.get('my_voice_id')).toBe('v1')
     expect(body.get('voice_recording')).toBeNull()
+  })
+})
+
+describe('myVoicesRefetchInterval', () => {
+  it('R-93 refreshes every 2 s while a voice is being made', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'ready' }), voice({ id: 'b', status: 'cloning' })])).toBe(2000)
+  })
+
+  it('R-93 keeps refreshing every 30 s while a voice is being checked, so a recovered voice shows Ready', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'needs_review' })])).toBe(30000)
+    expect(myVoicesRefetchInterval([voice({ status: 'cloning' }), voice({ id: 'b', status: 'needs_review' })])).toBe(2000)
+  })
+
+  it('R-93 stops refreshing when every voice is ready or failed', () => {
+    expect(myVoicesRefetchInterval([voice({ status: 'ready' }), voice({ id: 'b', status: 'failed' })])).toBe(false)
+    expect(myVoicesRefetchInterval(undefined)).toBe(false)
   })
 })

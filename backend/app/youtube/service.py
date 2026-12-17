@@ -217,7 +217,7 @@ class YouTubeService:
             and self.settings.youtube_worker_mode != "mock"
             and not is_live_claude_client(self.script_client)
         ):
-            # Refuse up front instead of reserving credits for a job that cannot succeed (D-091).
+            # Refuse up front instead of reserving credits for a job that cannot succeed (D-092).
             raise ApiError(
                 503,
                 "YouTube videos can't be made right now. Please try again later.",
@@ -353,7 +353,7 @@ class YouTubeService:
             job["target_duration_seconds"],
         )
         try:
-            # OpenMontage mode always needs Claude: no offline planner, no template (D-091).
+            # OpenMontage mode always needs Claude: no offline planner, no template (D-092).
             # Only YT_WORKER_MODE=mock (tests, local slideshow) plans without Claude.
             use_llm = None
             if self.settings.youtube_worker_mode != "mock":
@@ -521,7 +521,7 @@ class YouTubeService:
             "Path(sys.argv[1]).with_name('check_report.json').write_text(json.dumps(c)); "
             "raise SystemExit(0 if r.success else (r.error or 'compose failed'))"
         )
-        # Streamed live to the terminal (D-090); the output is still returned for the error text.
+        # Streamed live to the terminal (D-091); the output is still returned for the error text.
         proc = run_live(
             [py_bin, "-c", script, str(payload_path)],
             label=f"youtube {work_dir.name} | openmontage",
@@ -551,7 +551,7 @@ class YouTubeService:
         tag: str,
     ) -> RenderResult:
         """Claude authors the character animation; a page the HyperFrames quality check rejects
-        goes back to Claude once with the findings. No template fallback (D-091)."""
+        goes back to Claude once with the findings. No template fallback (D-092)."""
         output_path = work_dir / "final.mp4"
         llm_cost = 0.0
         repair: tuple[str, list[str]] | None = None

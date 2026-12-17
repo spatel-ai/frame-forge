@@ -947,6 +947,17 @@
   },
   {
     "id": "D-088",
+    "decision": "The reconciler makes at most two paid preview calls per voice",
+    "status": "Proposed",
+    "waiting_on": "",
+    "area": "Backend",
+    "choice": "For a `needs_review` voice that has a provider voice id but no preview, the reconciler makes the paid preview speech call at most `clone_preview_recovery_max_attempts` times (2). Each try is counted in `cloned_voices.preview_recovery_attempts` (migration 0019) with a compare-and-set before the call, so a crash mid-call also counts. After the last try the voice stays `needs_review` and staff finish it (`python -m app.my_voices.staff`). Polling a queued clone is not limited.",
+    "trade_off": "A voice whose two tries both fail waits for staff even if the provider recovers later; staff then use `mark-ready` (no preview clip) or `refund`. Worst case per voice: two speech calls of the short lock-in sentence (well under $0.01 at $0.10 per 1,000 characters).",
+    "validation": "`backend/tests/test_m57_my_voices.py`: `test_preview_recovery_stops_after_the_capped_number_of_paid_tries` and `test_preview_recovery_counts_a_successful_try`; `backend/tests/test_m57_migration.py::test_0019_up_and_down`. MOCK-VERIFIED; no live run.",
+    "date": "2026-12-11"
+  },
+  {
+    "id": "D-089",
     "decision": "Claude runs through Claude Code's CLI (`claude -p`); a backend scheduler runs YouTube prompts at set times",
     "status": "Proposed",
     "waiting_on": "",
@@ -957,18 +968,18 @@
     "date": "2026-12-17"
   },
   {
-    "id": "D-089",
+    "id": "D-090",
     "decision": "Every Claude call uses Claude Opus 5.5 only",
     "status": "Confirmed",
     "waiting_on": "",
     "area": "Backend",
     "choice": "Script draft, final and repair calls, the YouTube planner and the Atelier HTML (backend and `openmontage_worker`) all run `claude -p --model claude-opus-5-5`. The model is a constant (`CLAUDE_MODEL` in `app/core/config.py` and `openmontage_worker/config.py`); `AVATAR_SCRIPT_DRAFT_MODEL` and `AVATAR_SCRIPT_FINAL_MODEL` are no longer read (a different value is logged and ignored), and `Settings` / `WorkerSettings` refuse any other model. The CLI runner rejects a result whose `modelUsage` names a different model.",
     "trade_off": "Opus 5.5 for every stage costs more per call than a Sonnet draft or planner; there is no cheaper fallback model, so if Opus 5.5 is unavailable the call fails (script: 502 \"please try again\"; YouTube planner and Atelier: the offline plan and animated template).",
-    "validation": "`backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_opus_5_5`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. The D-088 live call was answered by `claude-opus-5-5`.",
+    "validation": "`backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_opus_5_5`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. The D-089 live call was answered by `claude-opus-5-5`.",
     "date": "2026-12-17"
   },
   {
-    "id": "D-090",
+    "id": "D-091",
     "decision": "Reference-library style guide with a reusable house cast; autonomous Claude calls; live terminal logs",
     "status": "Proposed",
     "waiting_on": "",

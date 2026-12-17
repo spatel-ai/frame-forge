@@ -31,7 +31,7 @@ def _load_dotenv_if_not_testing() -> None:
 _load_dotenv_if_not_testing()
 
 
-# The only Claude model Frameforge runs (owner, 2026-12-17, D-089): Claude Opus 5.5.
+# The only Claude model Frameforge runs (owner, 2026-12-17, D-090): Claude Opus 5.5.
 CLAUDE_MODEL = "claude-opus-5-5"
 
 
@@ -40,7 +40,7 @@ def _pinned_claude_model(env_name: str) -> str:
     requested = os.getenv(env_name, "").strip()
     if requested and requested != CLAUDE_MODEL:
         logging.getLogger("avatar").warning(
-            "%s=%s is ignored: Frameforge uses %s only (D-089).", env_name, requested, CLAUDE_MODEL
+            "%s=%s is ignored: Frameforge uses %s only (D-090).", env_name, requested, CLAUDE_MODEL
         )
     return CLAUDE_MODEL
 
@@ -152,7 +152,7 @@ def _voice_verified_languages_from_env() -> tuple[str, ...]:
 class Settings:
     # "mock" makes no network calls and costs nothing; "fal" makes paid calls.
     provider: str = field(default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock"))
-    # Claude runs through Claude Code's CLI (`claude -p`), not the HTTP API (D-088).
+    # Claude runs through Claude Code's CLI (`claude -p`), not the HTTP API (D-089).
     # AVATAR_CLAUDE_MODE: "cli" calls Claude, "mock" uses the free offline generator. Empty
     # (the default) means "cli" unless AVATAR_PROVIDER=mock, so mock stays free (D-021).
     claude_mode_setting: str = field(
@@ -171,7 +171,7 @@ class Settings:
     anthropic_api_key: str = field(
         default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", "").strip(), repr=False
     )
-    # Every Claude call uses CLAUDE_MODEL (owner, 2026-12-17, D-089). The old
+    # Every Claude call uses CLAUDE_MODEL (owner, 2026-12-17, D-090). The old
     # AVATAR_SCRIPT_*_MODEL variables are ignored with a warning if they name another model.
     script_draft_model: str = field(
         default_factory=lambda: _pinned_claude_model("AVATAR_SCRIPT_DRAFT_MODEL")
@@ -228,7 +228,7 @@ class Settings:
             == "true"
         )
     )
-    # Scheduled YouTube prompts (D-088): a backend loop enqueues due schedules.
+    # Scheduled YouTube prompts (D-089): a backend loop enqueues due schedules.
     youtube_scheduler_enabled: bool = field(
         default_factory=lambda: os.getenv("YT_SCHEDULER_ENABLED", "true").strip().lower() != "false"
     )
@@ -461,6 +461,10 @@ class Settings:
     min_clone_seconds: float = 10.0
     max_clone_seconds: float = 60.0
     clone_model: str = "fal-ai/minimax/voice-clone"
+    # How many times the reconciler may make the paid preview speech call for a `needs_review`
+    # voice that already has its provider id. Each try is counted before the call, so a crash
+    # mid-call still counts; after the last one the voice waits for staff (money rule 5).
+    clone_preview_recovery_max_attempts: int = 2
     # The paragraph (about 20 seconds) the customer reads aloud as the sample (owner may reword).
     clone_sample_texts: dict[str, str] = field(
         default_factory=lambda: {
@@ -478,8 +482,9 @@ class Settings:
             ),
         }
     )
-    # Spoken in the new voice straight after cloning so the provider keeps it (fal deletes an
-    # unused clone after 7 days); the clip is kept as the voice's preview.
+    # Spoken in the new voice straight after cloning so the provider keeps it (fal deletes a
+    # clone not used for speech within 7 days: fal-ai/minimax/voice-clone page, read
+    # 2026-12-11); the clip is kept as the voice's preview.
     clone_lock_in_text: dict[str, str] = field(
         default_factory=lambda: {
             "English": "Hello! This is how my own voice will sound in my videos.",
@@ -500,7 +505,7 @@ class Settings:
     def __post_init__(self) -> None:
         for name in ("script_draft_model", "script_final_model"):
             if getattr(self, name) != CLAUDE_MODEL:
-                raise ValueError(f"{name} must be {CLAUDE_MODEL!r} (D-089).")
+                raise ValueError(f"{name} must be {CLAUDE_MODEL!r} (D-090).")
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"Unknown AVATAR_CLAUDE_MODE {self.claude_mode_setting!r}; use 'cli' or 'mock'."
@@ -620,7 +625,7 @@ class Settings:
         """`cli` (default) or `mock` (AVATAR_CLAUDE_MODE=mock switches Claude off)."""
         if self.claude_mode_setting:
             return self.claude_mode_setting
-        # Claude is on unless switched off; the voice/video provider no longer decides it (D-091).
+        # Claude is on unless switched off; the voice/video provider no longer decides it (D-092).
         return "cli"
 
     @property

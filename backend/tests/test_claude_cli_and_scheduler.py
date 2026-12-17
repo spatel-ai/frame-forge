@@ -1,4 +1,4 @@
-"""Claude via `claude -p` and the YouTube prompt scheduler (D-088).
+"""Claude via `claude -p` and the YouTube prompt scheduler (D-089).
 
 A fake `claude` executable stands in for Claude Code: these tests make no network call and cost
 nothing (D-021). They prove the arguments, stdin, isolation and error handling of the CLI call,
@@ -118,7 +118,7 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, An
 
 
 def test_run_claude_print_sends_prompt_on_stdin_with_isolated_flags(fake_claude) -> None:
-    """D-088: prompt on stdin, system prompt via file, no tools, one turn, clean empty cwd."""
+    """D-089: prompt on stdin, system prompt via file, no tools, one turn, clean empty cwd."""
     res = run_claude_print(
         cli=fake_claude["path"],
         model="claude-opus-5-5",
@@ -146,7 +146,7 @@ def test_run_claude_print_sends_prompt_on_stdin_with_isolated_flags(fake_claude)
     assert "--no-session-persistence" in args and "--strict-mcp-config" in args
     assert "--bare" not in args  # --bare would refuse OAuth/subscription credentials
     assert call["stdin"] == "Customer idea: héllo\nsecond line"
-    # D-090: the autonomy preamble leads every system prompt, then the caller's prompt follows.
+    # D-091: the autonomy preamble leads every system prompt, then the caller's prompt follows.
     assert call["system"] == AUTONOMOUS_PREAMBLE + "\nSYSTEM: multi\nline ✓ prompt"
     assert call["has_key"] is True
     # Runs outside the repository, so no project CLAUDE.md, hooks or MCP config is picked up.
@@ -187,7 +187,7 @@ def test_run_claude_print_timeout_and_missing_binary(fake_claude, monkeypatch, t
 
 
 def test_answer_from_another_model_is_rejected(fake_claude, monkeypatch) -> None:
-    """D-089: Opus 5.5 only. Live on 2026-12-17 the CLI answered `--model claude-opus-4-1`
+    """D-090: Opus 5.5 only. Live on 2026-12-17 the CLI answered `--model claude-opus-4-1`
     with claude-opus-5-5; any such substitution is now an error, never a silent result."""
     monkeypatch.setenv("FAKE_CLAUDE_ANSWER_MODEL", "claude-sonnet-5-5")
     with pytest.raises(ClaudeCliError, match="instead of the required claude-opus-5-5"):
@@ -198,7 +198,7 @@ def test_answer_from_another_model_is_rejected(fake_claude, monkeypatch) -> None
 
 
 def test_every_claude_call_is_pinned_to_opus_5_5(fake_claude, monkeypatch, tmp_path) -> None:
-    """D-089: old model variables are ignored; other models cannot be configured."""
+    """D-090: old model variables are ignored; other models cannot be configured."""
     assert CLAUDE_MODEL == "claude-opus-5-5"
     monkeypatch.setenv("AVATAR_SCRIPT_DRAFT_MODEL", "claude-sonnet-4-5")
     monkeypatch.setenv("AVATAR_SCRIPT_FINAL_MODEL", "claude-opus-4-1")
@@ -220,7 +220,7 @@ def test_resolve_claude_cli_by_name_on_path_or_full_path(fake_claude, monkeypatc
 
 def test_build_script_client_modes(fake_claude, tmp_path) -> None:
     """AVATAR_CLAUDE_MODE=mock (set for every test) gives the mock; `cli` uses the CLI even with
-    the mock voice provider (D-091); a missing CLI gives the mock."""
+    the mock voice provider (D-092); a missing CLI gives the mock."""
     base = {"data_dir": tmp_path / "d", "claude_cli_path": fake_claude["path"]}
     assert isinstance(build_script_client(Settings(provider="fal", **base)), MockScriptClient)
     live = build_script_client(Settings(provider="mock", claude_mode_setting="cli", **base))
@@ -259,7 +259,7 @@ async def test_cli_client_runs_real_subprocess_and_maps_failure_to_502(
 
 
 def test_worker_planner_uses_cli_and_never_falls_back_offline(fake_claude, monkeypatch) -> None:
-    """The standalone worker plans through `claude -p`; a failure fails the job (D-091)."""
+    """The standalone worker plans through `claude -p`; a failure fails the job (D-092)."""
     plan = {"title": "T", "narration": "N", "scenes": [{"duration_seconds": 5}]}
     monkeypatch.setenv("FAKE_CLAUDE_REPLY", "```json\n" + json.dumps(plan) + "\n```")
     parsed, cost = worker_atelier.plan_scenes_sync(
@@ -289,7 +289,7 @@ def test_worker_planner_uses_cli_and_never_falls_back_offline(fake_claude, monke
 def test_worker_settings_claude_mode(fake_claude, monkeypatch) -> None:
     monkeypatch.setenv("CLAUDE_CLI_PATH", fake_claude["path"])
     monkeypatch.delenv("AVATAR_CLAUDE_MODE", raising=False)
-    assert WorkerSettings(provider="mock").claude_cli == fake_claude["path"]  # D-091
+    assert WorkerSettings(provider="mock").claude_cli == fake_claude["path"]  # D-092
     assert WorkerSettings(provider="fal").claude_cli == fake_claude["path"]
     assert WorkerSettings(provider="fal", claude_mode_setting="mock").claude_cli == ""
 
@@ -334,7 +334,7 @@ def test_schedule_migration_creates_and_drops_table(empty_schema, admin_engine) 
     cfg = empty_schema.alembic_config()
     command.upgrade(cfg, "head")
     assert inspect(admin_engine).has_table("youtube_schedules", schema=empty_schema.name)
-    command.downgrade(cfg, "0020")
+    command.downgrade(cfg, "0021")
     assert not inspect(admin_engine).has_table("youtube_schedules", schema=empty_schema.name)
 
 
@@ -488,7 +488,7 @@ def test_schedule_routes_are_owner_only(database_url, tmp_path, make_user) -> No
         assert owner.get(f"/api/v1/youtube/schedules/{sid}").status_code == 404
 
 
-# ---- D-090: autonomy, live terminal output, reference library ------------------------------
+# ---- D-091: autonomy, live terminal output, reference library ------------------------------
 
 
 def test_autonomy_preamble_forbids_questions_and_approvals() -> None:
@@ -615,7 +615,7 @@ def test_worker_copies_match_backend_files() -> None:
     assert normalise(b_cli)[8:] == normalise(w_cli)[9:]
 
 
-# ---- D-091: Claude-authored character animation, no template ------------------------------
+# ---- D-092: Claude-authored character animation, no template ------------------------------
 
 
 def _scene(i: int, body: str) -> str:
@@ -688,7 +688,7 @@ def test_story_prompts_get_their_own_characters_in_house_style() -> None:
 
 
 def test_claude_is_on_by_default_and_off_only_when_set(monkeypatch) -> None:
-    """D-091: the voice/video provider no longer switches Claude off."""
+    """D-092: the voice/video provider no longer switches Claude off."""
     monkeypatch.delenv("AVATAR_CLAUDE_MODE", raising=False)
     monkeypatch.setenv("AVATAR_PROVIDER", "mock")
     assert Settings().claude_mode == "cli"

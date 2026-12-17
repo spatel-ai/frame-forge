@@ -105,7 +105,7 @@ YouTubeScheduleStatus = Literal["active", "completed", "failed"]
 
 
 class CreateYouTubeScheduleIn(CreateYouTubeJobIn):
-    """A YouTube job request plus when to run it (D-088)."""
+    """A YouTube job request plus when to run it (D-089)."""
 
     run_at: datetime = Field(
         description="When to run, ISO 8601 with a time zone, e.g. 2026-12-18T09:00:00+05:30."

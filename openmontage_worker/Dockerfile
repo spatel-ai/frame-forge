@@ -8,7 +8,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# Claude Code CLI for the scene planner and Atelier HTML (`claude -p`, D-088).
+# Claude Code CLI for the scene planner and Atelier HTML (`claude -p`, D-089).
 ARG INSTALL_CLAUDE_CLI=true
 RUN if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
         curl -fsSL https://claude.ai/install.sh | bash \

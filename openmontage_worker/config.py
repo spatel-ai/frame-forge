@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .claude_cli import resolve_claude_cli
 
-# The only Claude model the worker runs (D-089). Keep equal to backend app/core/config.py.
+# The only Claude model the worker runs (D-090). Keep equal to backend app/core/config.py.
 CLAUDE_MODEL = "claude-opus-5-5"
 
 
@@ -74,7 +74,7 @@ class WorkerSettings:
     )
     fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
     voice: str = field(default_factory=lambda: os.getenv("AVATAR_VOICE", "minimax").strip().lower())
-    # Claude runs through Claude Code's CLI (`claude -p`, D-088). AVATAR_CLAUDE_MODE: "cli" or
+    # Claude runs through Claude Code's CLI (`claude -p`, D-089). AVATAR_CLAUDE_MODE: "cli" or
     # "mock"; empty follows AVATAR_PROVIDER (mock -> no Claude calls). The CLI reads its own
     # credential from the environment (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, Bedrock, ...).
     claude_mode_setting: str = field(
@@ -86,7 +86,7 @@ class WorkerSettings:
     claude_cli_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("CLAUDE_CLI_TIMEOUT_SECONDS", "600"))
     )
-    # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-089); not read from the environment.
+    # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
     claude_model: str = CLAUDE_MODEL
 
     def __post_init__(self) -> None:
@@ -98,7 +98,7 @@ class WorkerSettings:
                 f"got {self.render_runtime!r}"
             )
         if self.claude_model != CLAUDE_MODEL:
-            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-089).")
+            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-090).")
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
@@ -112,7 +112,7 @@ class WorkerSettings:
     def claude_mode(self) -> str:
         if self.claude_mode_setting:
             return self.claude_mode_setting
-        # Claude is on unless switched off; the voice/video provider no longer decides it (D-091).
+        # Claude is on unless switched off; the voice/video provider no longer decides it (D-092).
         return "cli"
 
     @property

@@ -1,4 +1,4 @@
-"""Backend scheduler: turns scheduled prompts into YouTube jobs at their set times (D-088).
+"""Backend scheduler: turns scheduled prompts into YouTube jobs at their set times (D-089).
 
 Each tick picks schedules whose `next_run_at` has passed and, for run number N, calls the
 existing `YouTubeService.enqueue` with idempotency key `sched-<id>-<N>`. The schedule then

@@ -123,7 +123,7 @@ def delete_youtube_job(request: Request, user: User, job_id: str) -> Response:
     return Response(status_code=204)
 
 
-# ---- Scheduled prompts (D-088): run a YouTube prompt at a set time, once or repeating ---------
+# ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------
 
 
 def _scheduler(request: Request) -> YouTubeScheduler:

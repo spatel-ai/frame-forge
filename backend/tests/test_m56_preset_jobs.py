@@ -252,7 +252,8 @@ def test_all_ninety_preset_language_combinations_and_unsupported_language(settin
             },
         )
         assert unsupported.status_code == 422
-        assert unsupported.json()["code"] == "validation_error"
+        # The jobs API answers a bad language with `invalid_input` (as test_api.py checks).
+        assert unsupported.json()["code"] == "invalid_input"
         assert "language" in unsupported.json()["fields"]
 
         provider.calls.clear()

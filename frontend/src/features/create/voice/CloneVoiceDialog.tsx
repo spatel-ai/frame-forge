@@ -10,6 +10,7 @@ import {
   myVoiceKey,
   myVoicesKey,
   type MyVoice,
+  type MyVoices,
 } from '../../../api/client'
 import { Banner, Dialog, DialogActions } from '../../../components/feedback'
 import { AudioPlayer, Button, Checkbox, TextField } from '../../../components/form'
@@ -98,7 +99,10 @@ function CloneForm({
   }, [rec.blob])
 
   const { pause: pauseSpeech, resume: resumeSpeech, stop: stopSpeech } = speech
+  const speechSyncedStateRef = useRef(rec.state)
   useEffect(() => {
+    if (speechSyncedStateRef.current === rec.state) return
+    speechSyncedStateRef.current = rec.state
     if (rec.state === 'recording') {
       resumeSpeech()
     } else if (rec.state === 'paused') {
@@ -113,6 +117,7 @@ function CloneForm({
   }
 
   const pauseRecording = () => {
+    speechSyncedStateRef.current = 'paused'
     pauseSpeech()
     rec.pause()
   }
@@ -122,6 +127,7 @@ function CloneForm({
   }
 
   const stopRecording = () => {
+    speechSyncedStateRef.current = 'recorded'
     stopSpeech()
     rec.stop()
   }
@@ -268,15 +274,17 @@ function CloneForm({
         <p className={styles.script} aria-label="Recording script">
           {speech.supported && speech.words.length > 0
             ? speech.words.map((word, index) => {
-                const stateClass =
-                  index < speech.matchedCount
-                    ? styles.wordSpoken
-                    : index === speech.matchedCount && rec.state === 'recording'
-                      ? styles.wordCurrent
-                      : ''
+                const stateClass = speech.spokenWordIndices.has(index)
+                  ? styles.wordSpoken
+                  : index === speech.nextWordIndex && rec.state === 'recording'
+                    ? styles.wordCurrent
+                    : ''
                 return (
                   <span key={`${index}-${word}`}>
-                    <span className={stateClass ? `${styles.word} ${stateClass}` : styles.word}>
+                    <span
+                      className={stateClass ? `${styles.word} ${stateClass}` : styles.word}
+                      data-word={word}
+                    >
                       {word}
                     </span>
                     {index < speech.words.length - 1 ? ' ' : ''}
@@ -409,10 +417,21 @@ function Progress({
   useEffect(() => {
     if (voice.status === 'cloning' || done.current) return
     done.current = true
+    // Keep the cached voice list aligned synchronously before onReady selects this voice,
+    // so MyVoicesPanel does not revert selection to an older voice while listMyVoices refetches.
+    queryClient.setQueryData<MyVoices>(myVoicesKey, (prev) => {
+      if (!prev) return prev
+      const exists = prev.voices.some((v) => v.id === voice.id)
+      const voices = exists
+        ? prev.voices.map((v) => (v.id === voice.id ? voice : v))
+        : [voice, ...prev.voices]
+      const used = voices.filter((v) => v.status !== 'failed').length
+      return { ...prev, voices, used }
+    })
     void invalidateWallet(queryClient)
     void queryClient.invalidateQueries({ queryKey: myVoicesKey })
     if (voice.status === 'ready') onReady(voice.id)
-  }, [voice.status, voice.id, queryClient, onReady])
+  }, [voice, queryClient, onReady])
 
   const gone = error instanceof ApiError && error.status === 404
   return (

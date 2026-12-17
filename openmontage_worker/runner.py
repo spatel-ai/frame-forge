@@ -277,7 +277,7 @@ def _invoke_openmontage_compose(
             "OPENMONTAGE_CACHE_MAX_GB": str(cache_max_gb),
         }
     )
-    # Streamed live to the terminal (D-090); stdout is still parsed for the cost line below.
+    # Streamed live to the terminal (D-091); stdout is still parsed for the cost line below.
     proc = run_live(
         [_openmontage_python(repo_dir), "-c", inline_script, str(manifest_file)],
         label=f"youtube {work_dir.name} | openmontage",
@@ -290,7 +290,7 @@ def _invoke_openmontage_compose(
     if proc.returncode != 0:
         report_file = manifest_file.with_name("check_report.json")
         if report_file.is_file():
-            # Kept out of the terminal: the findings quote page text (D-091).
+            # Kept out of the terminal: the findings quote page text (D-092).
             try:
                 problems = check_report_problems(json.loads(report_file.read_text("utf-8")))
             except ValueError:
@@ -379,7 +379,7 @@ def render_youtube_job(
 
     if settings.render_runtime == "hyperframes":
         # Claude authors the character animation; a page the quality check rejects goes back to
-        # Claude once with the findings. No template fallback (D-091).
+        # Claude once with the findings. No template fallback (D-092).
         llm_cost = 0.0
         repair: tuple[str, list[str]] | None = None
         spent = 0.0

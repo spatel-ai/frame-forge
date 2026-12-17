@@ -1,4 +1,4 @@
-"""Run a subprocess and show its output in the terminal while it runs (D-090).
+"""Run a subprocess and show its output in the terminal while it runs (D-091).
 
 Every stdout/stderr line is logged as it arrives (or handed to a callback), a heartbeat line is
 logged while the process is quiet, and the full output is still returned for the caller to parse.

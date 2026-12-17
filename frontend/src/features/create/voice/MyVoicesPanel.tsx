@@ -38,7 +38,11 @@ export function MyVoicesPanel({
   const del = useMutation({
     mutationFn: (id: string) => deleteMyVoice(id),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: myVoicesKey }),
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
+      if (playingId === deletedId) {
+        player.stop()
+        setPlayingId(null)
+      }
       setConfirming(null)
       setDeleteError(null)
     },
@@ -72,15 +76,19 @@ export function MyVoicesPanel({
   const atCap = data.used >= data.max_voices
   const capReason = `You have ${data.used} voices, the most an account can keep. Delete one to add another.`
 
+  const stopPreview = () => {
+    player.stop()
+    setPlayingId(null)
+  }
   const preview = (v: MyVoice) => {
-    if (playingId === v.id && player.state === 'playing') return player.stop()
+    if (playingId === v.id && player.state === 'playing') return stopPreview()
     setPlayingId(v.id)
     void player.play(() => fetchMyVoicePreview(v.id))
   }
   const playButton = (v: MyVoice) => {
     const mine = playingId === v.id
     return mine && player.state === 'playing' ? (
-      <Button variant="secondary" onClick={player.stop} aria-label={`Stop the ${v.name} preview`}>Stop</Button>
+      <Button variant="secondary" onClick={stopPreview} aria-label={`Stop the ${v.name} preview`}>Stop</Button>
     ) : (
       <Button
         variant="secondary"
@@ -99,7 +107,14 @@ export function MyVoicesPanel({
     ) : null
 
   const recordButton = (
-    <Button variant="secondary" disabled={atCap} onClick={() => setRecording(true)}>
+    <Button
+      variant="secondary"
+      disabled={atCap}
+      onClick={() => {
+        if (player.state === 'playing' || player.state === 'loading') stopPreview()
+        setRecording(true)
+      }}
+    >
       Record a new voice
     </Button>
   )
@@ -152,7 +167,7 @@ export function MyVoicesPanel({
                 )}
                 <div className={styles.actions}>
                   {isReady(v) && playButton(v)}
-                  <Button variant="quiet" aria-label={`Delete ${v.name}`} onClick={() => setConfirming(v)}>Delete</Button>
+                  <Button variant="quiet" aria-label={`Delete ${v.name}`} onClick={() => { setDeleteError(null); setConfirming(v) }}>Delete</Button>
                 </div>
                 {previewMessage(v)}
               </li>
@@ -173,7 +188,10 @@ export function MyVoicesPanel({
       <Dialog
         open={!!confirming}
         onClose={() => {
-          if (!del.isPending) setConfirming(null)
+          if (!del.isPending) {
+            setConfirming(null)
+            setDeleteError(null)
+          }
         }}
         title="Delete this voice?"
       >
@@ -185,7 +203,7 @@ export function MyVoicesPanel({
             <Button variant="danger" busy={del.isPending} busyLabel="Deleting…" onClick={() => confirming && del.mutate(confirming.id)}>
               Delete voice
             </Button>
-            <Button variant="quiet" onClick={() => setConfirming(null)}>Keep voice</Button>
+            <Button variant="quiet" disabled={del.isPending} onClick={() => { setConfirming(null); setDeleteError(null) }}>Keep voice</Button>
           </DialogActions>
         </div>
       </Dialog>,

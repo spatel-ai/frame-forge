@@ -43,7 +43,7 @@ each voice generation at about $0.10 per 1,000 characters with MiniMax, or $0.02
 ## Claude through Claude Code (`claude -p`) and scheduled prompts
 
 Script generation and the YouTube planner/Atelier call Claude by running Claude Code's
-non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-088).
+non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
 
 1. Install Claude Code where the backend (and the OpenMontage worker) runs:
    macOS/Linux/WSL `curl -fsSL https://claude.ai/install.sh | bash`; Windows PowerShell
@@ -59,7 +59,7 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-088).
    never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
    (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit; Opus can think for minutes before writing an animation page).
 
-Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-089); an answer from
+Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-090); an answer from
 any other model is rejected.
 
 Check it from a shell: `echo "Say hi" | claude -p --output-format json` should print a JSON

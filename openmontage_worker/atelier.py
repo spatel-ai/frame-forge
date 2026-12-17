@@ -122,7 +122,7 @@ def plan_scenes_sync(
     model: str,
     timeout_seconds: float = 180.0,
 ) -> tuple[dict[str, Any], float]:
-    """Scene plan from Claude through the CLI. No offline scenes (D-091): without Claude, or if
+    """Scene plan from Claude through the CLI. No offline scenes (D-092): without Claude, or if
     Claude's answer is not a usable plan, the job fails with WorkerAtelierError."""
     if not claude_cli:
         raise WorkerAtelierError(
@@ -339,7 +339,7 @@ def build_atelier_workspace_sync(
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
 ) -> WorkerAtelierResult:
-    """Claude authors the character-animated page; no template fallback (D-091). See the
+    """Claude authors the character-animated page; no template fallback (D-092). See the
     backend's generate_atelier_workspace, which this mirrors."""
     total_duration = round(sum(float(s.get("duration_seconds") or 5.0) for s in scenes), 3)
     audio_rel_src = f"assets/{audio_path.name}"

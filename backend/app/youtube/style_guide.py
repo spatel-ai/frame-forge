@@ -1,5 +1,5 @@
 # ruff: noqa: E501  (the embedded SVG rig keeps its markup on one line per element)
-"""Character design and animation guidance from the Cartoon Shorts Reference Library (D-090).
+"""Character design and animation guidance from the Cartoon Shorts Reference Library (D-091).
 
 Source: the owner's Google Sheet "Cartoon Shorts Reference Library"
 (https://docs.google.com/spreadsheets/d/1fDi6fUNm7rGux1vA2BdTFHAAJ9GXUUFN4e6O0bddF44),
@@ -259,7 +259,7 @@ def planner_style_system_text() -> str:
     )
 
 
-# ---- Checking an authored page (D-091) ------------------------------------------------------
+# ---- Checking an authored page (D-092) ------------------------------------------------------
 
 _SECTION_RE = re.compile(r"<section\b([^>]*)>(.*?)</section>", re.S | re.I)
 _SCENE_ID_RE = re.compile(r'id="scene-(\d+)"')

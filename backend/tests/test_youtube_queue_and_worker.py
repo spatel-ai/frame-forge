@@ -374,7 +374,7 @@ def _character_page(scene_bodies: list[str]) -> str:
 
 
 def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_template(tmp_path):
-    """D-091: Claude's character page is used; a page without characters goes back to Claude
+    """D-092: Claude's character page is used; a page without characters goes back to Claude
     with the exact problems; if it is still wrong the job fails (AtelierError), no template."""
     import asyncio
     import wave
@@ -467,7 +467,7 @@ def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_templa
 def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     database_url, tmp_path, monkeypatch
 ):
-    """D-091: the worker plans and animates with Claude; a page the quality check rejects goes
+    """D-092: the worker plans and animates with Claude; a page the quality check rejects goes
     back to Claude once with the findings; with Claude off the job fails (no template)."""
     import json as _json
 
@@ -586,7 +586,7 @@ def test_failed_render_shows_customer_a_plain_message_not_raw_output(
 def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_off(
     database_url, tmp_path, monkeypatch
 ):
-    """D-091, in-process path: Claude plans and animates; a page `hyperframes check` rejects
+    """D-092, in-process path: Claude plans and animates; a page `hyperframes check` rejects
     goes back to Claude once with the findings, then renders; the job is Ready only then.
     With Claude off, OpenMontage jobs are refused up front (503) instead of falling back."""
     import asyncio

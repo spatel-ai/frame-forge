@@ -150,7 +150,7 @@ async def generate_atelier_workspace(
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
 ) -> AtelierResult:
-    """Have Claude author the character-animated HyperFrames page (D-091).
+    """Have Claude author the character-animated HyperFrames page (D-092).
 
     There is no template fallback: a page that misses the character requirements goes back to
     Claude with the exact problems (up to `max_attempts` calls), then the job fails with

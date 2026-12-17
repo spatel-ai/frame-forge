@@ -3,22 +3,31 @@ Mock provider only: nothing reaches fal.ai. Samples are made with ffmpeg, as in 
 Covers R-94 only as far as the mock can (MOCK-VERIFIED)."""
 
 import asyncio
+import math
 import shutil
+import struct
 import subprocess
 import threading
 import time
+import wave
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fal_client.client import Completed
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import text
 
+from app import providers
 from app.core.config import Settings
 from app.main import create_app
 from app.my_voices import staff
-from app.providers import CloneLockInFailed, MockProvider
+from app.providers import CloneLockInFailed, FalProvider, MockProvider
 from app.wallet import ledger
+from tests.conftest import CONSENT_FORM
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -529,7 +538,12 @@ def test_staff_list_refund_once_mark_ready_mark_failed(owner, settings, capsys):
 
     assert staff.main(["list"], settings=settings) == 0
     out = capsys.readouterr().out
-    assert all(v in out for v in (a, b, c)) and "3 voice(s) need review" in out
+    assert (
+        all(v in out for v in (a, b, c))
+        and "req_id=" in out
+        and "preview_tries=0" in out
+        and "3 voice(s) need review" in out
+    )
 
     assert staff.main(["refund", a], settings=settings) == 0
     assert staff.main(["refund", a], settings=settings) == 1  # once only
@@ -885,3 +899,159 @@ def test_unknown_provider_status_keeps_needs_review_and_charge(owner, samples):
     assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "needs_review"
     assert balance(owner, owner.user_id) == CREDITS - 150
     assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 0
+
+
+def test_preview_recovery_stops_after_the_capped_number_of_paid_tries(owner, settings):
+    """Money rule 5 (R-94 readiness): a needs_review voice with a provider id whose preview
+    speech call keeps failing is tried at most `clone_preview_recovery_max_attempts` times,
+    then waits for staff. No refund, no new clone, no further speech calls."""
+    voice_id = seed_voice(owner, owner.user_id, status="needs_review")
+    provider = owner.app.state.my_voices.provider
+    calls: list[str | None] = []
+
+    async def failing_speech(text, language, preset_voice=None, custom_voice_id=None):
+        calls.append(custom_voice_id)
+        raise RuntimeError("speech call failed")
+
+    provider.synthesize_speech = failing_speech
+    limit = settings.clone_preview_recovery_max_attempts
+    for _ in range(limit + 3):
+        assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert calls == ["mock-clone-seed"] * limit
+    attempts = "SELECT preview_recovery_attempts FROM cloned_voices WHERE id = :i"
+    assert scalar(owner, attempts, i=voice_id) == limit
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "needs_review"
+
+    # Even once the provider works again, the reconciler leaves the voice to staff.
+    del provider.synthesize_speech
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert provider.custom_voice_calls == []
+    assert provider.clone_count == 0
+    assert scalar(owner, "SELECT count(*) FROM ledger_entries WHERE kind = 'clone_return'") == 0
+
+
+def test_preview_recovery_counts_a_successful_try(owner, settings):
+    """A recovery that works on its first try makes exactly one paid speech call."""
+    voice_id = seed_voice(owner, owner.user_id, status="needs_review")
+    provider = owner.app.state.my_voices.provider
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 1
+    assert owner.get(f"/api/v1/my-voices/{voice_id}").json()["status"] == "ready"
+    assert provider.custom_voice_calls == ["mock-clone-seed"]
+    attempts = "SELECT preview_recovery_attempts FROM cloned_voices WHERE id = :i"
+    assert scalar(owner, attempts, i=voice_id) == 1
+    assert asyncio.run(owner.app.state.my_voices.reconcile_once()) == 0
+    assert provider.custom_voice_calls == ["mock-clone-seed"]
+
+
+# ---- the real provider class end to end, with a fake fal client (no network) -----------------
+
+
+class FakeFalClient:
+    """Stands in for the fal_client module: every clone completes with one voice id and every
+    speech call returns one link. Records what our code sends; proves nothing about fal itself
+    (R-94 stays Not verified until the owner's live test)."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict]] = []
+
+    async def upload_file_async(self, path):
+        return "https://fal.example/sample.wav"
+
+    async def submit_async(self, model, arguments, start_timeout=None):
+        self.calls.append((model, arguments))
+        return SimpleNamespace(request_id="req-e2e")
+
+    async def status_async(self, model, request_id):
+        return Completed(logs=None, metrics={})
+
+    async def result_async(self, model, request_id):
+        return {"custom_voice_id": "fal-voice-e2e"}
+
+    async def cancel_async(self, model, request_id):
+        return None
+
+    async def subscribe_async(self, model, arguments, client_timeout):
+        self.calls.append((model, arguments))
+        return {"audio": {"url": "https://fal.example/speech.wav"}, "duration_ms": 2000}
+
+
+def two_second_wav() -> bytes:
+    buffer = BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(
+            b"".join(
+                struct.pack("<h", int(5000 * math.sin(2 * math.pi * 220 * i / 16000)))
+                for i in range(32000)
+            )
+        )
+    return buffer.getvalue()
+
+
+def portrait_png() -> bytes:
+    out = BytesIO()
+    Image.new("RGB", (480, 640), "teal").save(out, "PNG")
+    return out.getvalue()
+
+
+def test_fal_provider_path_record_clone_save_id_then_speak_a_script(
+    settings, sign_up, grant, samples, monkeypatch
+):
+    """The owner's flow on the real FalProvider class with a fake fal client: a recorded sample
+    is cloned, the provider's voice id is saved on the voice, and a job's script is spoken with
+    that id in `voice_setting.voice_id`. One clone request, no retries, 150 + 10 credits."""
+    monkeypatch.setattr(providers, "CLONE_POLL_INTERVAL_SECONDS", 0)
+    fake = FakeFalClient()
+    provider = FalProvider(settings)
+    provider._fal = fake
+
+    async def download(url):
+        return two_second_wav()
+
+    provider._download = download  # type: ignore[method-assign]
+    with start(settings, provider) as client:
+        user = sign_up(client)
+        grant(client, user, CREDITS)
+
+        r = post(client, samples["good"], name="Studio voice")
+        assert r.status_code == 202, r.text
+        voice = wait_status(client, r.json()["id"])
+        assert voice["status"] == "ready"
+        saved = scalar(
+            client, "SELECT provider_voice_id FROM cloned_voices WHERE id = :i", i=voice["id"]
+        )
+        assert saved == "fal-voice-e2e"
+        preview = client.get(f"/api/v1/my-voices/{voice['id']}/preview")
+        assert preview.status_code == 200
+        assert preview.headers.get("cache-control") == "private"
+
+        job = client.post(
+            "/api/v1/jobs",
+            files={"image": ("me.png", portrait_png(), "image/png")},
+            data={
+                **CONSENT_FORM,
+                "script": "Hello, this video is in my own cloned voice.",
+                "language": "English",
+                "voice_kind": "my_voice",
+                "my_voice_id": voice["id"],
+            },
+        )
+        assert job.status_code == 201, job.text
+        deadline = time.monotonic() + 10
+        while client.get(f"/api/v1/jobs/{job.json()['id']}").json()["status"] == "audio_generating":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert client.get(f"/api/v1/jobs/{job.json()['id']}").json()["status"] == "audio_ready"
+
+        models = [model for model, _ in fake.calls]
+        assert models == [
+            "fal-ai/minimax/voice-clone",  # the clone, once
+            "fal-ai/minimax/speech-02-hd",  # the lock-in preview
+            "fal-ai/minimax/speech-02-hd",  # the job's script
+        ]
+        script_call = fake.calls[2][1]
+        assert script_call["voice_setting"] == {"voice_id": "fal-voice-e2e"}
+        assert script_call["text"] == "Hello, this video is in my own cloned voice."
+        assert balance(client, user) == CREDITS - 150 - 10

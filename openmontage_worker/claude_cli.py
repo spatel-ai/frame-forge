@@ -7,10 +7,10 @@ Verified against Claude Code 2.1.345 (`claude --help`, 2026-12-17) and https://c
 - The prompt goes in on stdin and the system prompt through `--system-prompt-file`, so long or
   multi-line text never passes through a command line (Windows length and quoting limits).
 - `--output-format stream-json --verbose --include-partial-messages` prints one JSON event per
-  line while Claude works (shown live in the terminal, D-090), ending with the result object:
+  line while Claude works (shown live in the terminal, D-091), ending with the result object:
   `result`, `is_error`, `total_cost_usd`, `usage` (token counts) and `modelUsage`. A failed run
   exits non-zero and/or sets `is_error`.
-- Every call is autonomous (D-090): AUTONOMOUS_PREAMBLE leads the system prompt, and
+- Every call is autonomous (D-091): AUTONOMOUS_PREAMBLE leads the system prompt, and
   `--permission-prompts none` denies anything that would wait for an approval.
 - `--tools ""`, `--max-turns 1`, `--setting-sources ""`, `--strict-mcp-config` and an empty
   working directory keep the call a plain completion: no tools, no repository CLAUDE.md, hooks,
@@ -43,7 +43,7 @@ _MAX_STDERR_LOG = 300
 _PROGRESS_EVERY_SECONDS = 3.0
 _THINKING_EVERY_SECONDS = 10.0
 
-# Leads every system prompt (D-090). Frameforge runs Claude unattended: nobody can answer.
+# Leads every system prompt (D-091). Frameforge runs Claude unattended: nobody can answer.
 AUTONOMOUS_PREAMBLE = """OPERATING MODE: AUTONOMOUS, NON-INTERACTIVE.
 You are one step of an automated Frameforge video pipeline. No human reads your reply before the
 next step runs, and nobody can answer questions or approve anything.

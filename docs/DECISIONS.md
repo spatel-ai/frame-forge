@@ -1386,7 +1386,21 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Validation:** `backend/app/voice_presets/bench_limits.py` (`20` sequential + `5` parallel harness with `--confirm-paid-run` Gate C guard) and `backend/tests/test_us048_voice_limits.py` (`MOCK-VERIFIED`: 20+5 mock run, simulated `429` tracking, Gate C refusal, and Kokoro fallback routing). Live `fal.ai` run awaits owner approval (`Gate C`).
 
-## D-088 — Claude runs through Claude Code's CLI (`claude -p`); a backend scheduler runs YouTube prompts at set times
+## D-088 — The reconciler makes at most two paid preview calls per voice
+
+**Status:** Proposed (engineering default under money rule 5, 2026-12-11; owner to confirm) · 2026-12-11 · Area: backend
+
+**Choice:** For a `needs_review` voice that has a provider voice id but no preview, the reconciler makes the paid preview speech call at most `clone_preview_recovery_max_attempts` times (2). Each try is counted in `cloned_voices.preview_recovery_attempts` (migration 0019) with a compare-and-set before the call, so a crash mid-call also counts. After the last try the voice stays `needs_review` and staff finish it (`python -m app.my_voices.staff`). Polling a queued clone is not limited.
+
+**Alternatives:** Keep retrying every 30 s with no limit (as US-042 shipped); make no automatic preview call at all and leave every such voice to staff.
+
+**Why:** With the real provider each try is a paid MiniMax call, and a call that keeps failing (for example a voice id the speech model refuses) would be paid for every 30 s for ever. Money rule 5 forbids repeating paid calls without a bound. Two tries still recover a voice after a one-off failure without staff.
+
+**Trade-off:** A voice whose two tries both fail waits for staff even if the provider recovers later; staff then use `mark-ready` (no preview clip) or `refund`. Worst case per voice: two speech calls of the short lock-in sentence (well under $0.01 at $0.10 per 1,000 characters).
+
+**Validation:** `backend/tests/test_m57_my_voices.py`: `test_preview_recovery_stops_after_the_capped_number_of_paid_tries` and `test_preview_recovery_counts_a_successful_try`; `backend/tests/test_m57_migration.py::test_0019_up_and_down`. MOCK-VERIFIED; no live run.
+
+## D-089 — Claude runs through Claude Code's CLI (`claude -p`); a backend scheduler runs YouTube prompts at set times
 
 **Status:** Proposed (owner request, 2026-12-17) · 2026-12-17 · Area: backend
 
@@ -1400,7 +1414,7 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (fake `claude` executable: arguments, stdin, isolation, auth env, failure, timeout; scheduler one-shot, repeat, crash, two-instance race, credits, owner-only routes) and the access matrix — `MOCK-VERIFIED`. Flags and the no-credential JSON result were checked against Claude Code 2.1.345 without a billed call. One owner-approved live call (2026-12-17, the owner's Claude Code login, script prompt, `--model claude-opus-4-1`): returned pure JSON in 23 s for $0.067 with the system prompt cached (2,258 tokens written); the CLI reported model `claude-opus-5-5`, not the requested one; the plan failed only `character_bible.visual_spec` ≤ 400 characters (the repair loop was not run, to keep it to one call). CLI path `VERIFIED` for one call; script quality not verified.
 
-## D-089 — Every Claude call uses Claude Opus 5.5 only
+## D-090 — Every Claude call uses Claude Opus 5.5 only
 
 **Status:** Confirmed (owner, 2026-12-17) · 2026-12-17 · Area: backend
 
@@ -1408,13 +1422,13 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Alternatives:** Keep Sonnet for drafts and the planner; keep the models configurable with Opus 5.5 as the default (an old `backend/.env` value would silently win).
 
-**Why:** Owner instruction. The approved live call (D-088) showed the CLI can answer with a different model than requested, so the pin is enforced on the result as well as the request.
+**Why:** Owner instruction. The approved live call (D-089) showed the CLI can answer with a different model than requested, so the pin is enforced on the result as well as the request.
 
 **Trade-off:** Opus 5.5 for every stage costs more per call than a Sonnet draft or planner; there is no cheaper fallback model, so if Opus 5.5 is unavailable the call fails (script: 502 "please try again"; YouTube planner and Atelier: the offline plan and animated template).
 
-**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_opus_5_5`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. The D-088 live call was answered by `claude-opus-5-5`.
+**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_opus_5_5`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. The D-089 live call was answered by `claude-opus-5-5`.
 
-## D-090 — Reference-library style guide with a reusable house cast; autonomous Claude calls; live terminal logs
+## D-091 — Reference-library style guide with a reusable house cast; autonomous Claude calls; live terminal logs
 
 **Status:** Proposed (owner request, 2026-12-17) · 2026-12-17 · Area: backend
 

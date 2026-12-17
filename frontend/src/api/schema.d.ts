@@ -2760,7 +2760,9 @@ export interface operations {
     create_my_voice_api_v1_my_voices_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

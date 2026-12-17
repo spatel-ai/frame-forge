@@ -210,6 +210,15 @@ ROWS: list[Row] = [
     # Saving a script on its own: any logged-in caller saves into their own library only.
     *[Row("POST", "/api/v1/scripts", actor, 201) for actor in ("owner", "other", "admin")],
     Row("POST", "/api/v1/scripts", "anonymous", 401, "not_authenticated"),
+    # US-049 idea-to-script generator: any logged-in caller; nothing is stored or charged. The
+    # matrix sends no body to /generate, so it is refused before any model call (mock or live).
+    *[Row("GET", "/api/v1/scripts/languages", actor, 200) for actor in ("owner", "other", "admin")],
+    Row("GET", "/api/v1/scripts/languages", "anonymous", 401, "not_authenticated"),
+    *[
+        Row("POST", "/api/v1/scripts/generate", actor, 422, "validation_error")
+        for actor in ("owner", "other", "admin")
+    ],
+    Row("POST", "/api/v1/scripts/generate", "anonymous", 401, "not_authenticated"),
     Row("GET", "/api/v1/scripts/{script_id}", "owner", 200),
     Row("DELETE", "/api/v1/scripts/{script_id}", "owner", 204),
     *[
@@ -325,18 +334,7 @@ ROWS: list[Row] = [
             ("DELETE", "/api/v1/youtube/jobs/{job_id}"),
         )
     ],
-    # US-049 idea-to-script (Claude via `claude -p`, D-088; the mock generator in this matrix).
-    *[
-        Row(method, path, actor, 200)
-        for method, path in (
-            ("GET", "/api/v1/scripts/languages"),
-            ("POST", "/api/v1/scripts/generate"),
-        )
-        for actor in ("owner", "other", "admin")
-    ],
-    Row("GET", "/api/v1/scripts/languages", "anonymous", 401, "not_authenticated"),
-    Row("POST", "/api/v1/scripts/generate", "anonymous", 401, "not_authenticated"),
-    # Scheduled YouTube prompts (D-088): caller-owned, another user's schedule is a 404.
+    # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
     *[Row("GET", "/api/v1/youtube/schedules", actor, 200) for actor in ("owner", "other", "admin")],
     *[
         Row("POST", "/api/v1/youtube/schedules", actor, 201)
@@ -465,8 +463,6 @@ def send(client: TestClient, method: str, path: str, order_id: str = "") -> http
         return client.put(path, json={"name": "Matrix Studio", "phone": "98555 92799"})
     if method == "POST" and path == "/api/v1/scripts":
         return client.post(path, json={"language": "English", "text": "Matrix script."})
-    if method == "POST" and path == "/api/v1/scripts/generate":
-        return client.post(path, json={"idea": "Three quick lighting tips", "language": "English"})
     if method == "POST" and path == "/api/v1/youtube/schedules":
         return client.post(
             path,
@@ -590,7 +586,7 @@ class World:
     template: str = ""  # a seeded active banner template (M5, T-506)
     voice: str = ""  # the owner's seeded ready cloned voice (M5.7, T-591)
     yt_job: str = ""  # the owner's seeded completed youtube job
-    yt_schedule: str = ""  # the owner's seeded youtube schedule (D-088)
+    yt_schedule: str = ""  # the owner's seeded youtube schedule (D-089)
     emails: dict[str, str] = field(default_factory=lambda: dict(EMAILS))
 
 

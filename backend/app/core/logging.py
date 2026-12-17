@@ -33,7 +33,7 @@ def configure_logging() -> None:
 
         factory._adds_request_id = True  # type: ignore[attr-defined]
         logging.setLogRecordFactory(factory)
-    # Everything goes to the terminal (stderr) as it happens (D-090). AVATAR_LOG_LEVEL=DEBUG shows
+    # Everything goes to the terminal (stderr) as it happens (D-091). AVATAR_LOG_LEVEL=DEBUG shows
     # more; Python `warnings` are routed into the same log.
     level = os.getenv("AVATAR_LOG_LEVEL", "INFO").strip().upper() or "INFO"
     logging.basicConfig(level=getattr(logging, level, logging.INFO), format=LOG_FORMAT)
