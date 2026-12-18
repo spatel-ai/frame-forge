@@ -506,7 +506,7 @@ def _render_with_agent(
     if (
         isinstance(existing_plan, dict)
         and existing_plan.get("author_mode") == "agent"
-        and existing_plan.get("narration")
+        and isinstance(existing_plan.get("narration"), str)
     ):
         plan, narration_cost = existing_plan, 0.0
     else:
@@ -518,23 +518,32 @@ def _render_with_agent(
             model=settings.claude_model,
             timeout_seconds=settings.claude_cli_timeout_seconds,
         )
-    log.info("%s | [2/5] voiceover: Frameforge voice for the narration", tag)
-    audio_path, tts_cost = prepare_voiceover_sync(
-        narration=str(plan["narration"]),
-        language=str(job.get("language") or "English"),
-        work_dir=work_dir,
-        duration_seconds=target_duration,
-        provider=settings.provider,
-        fal_key=settings.fal_key,
-        voice_preference=settings.voice,
-    )
-    audio_seconds = media_duration_seconds(audio_path)
-    if audio_seconds <= 0:
-        raise RuntimeError("the voiceover has no length")
+    narration = str(plan.get("narration") or "").strip()
+    audio_path: Path | None = None
+    tts_cost = 0.0
+    if narration:
+        log.info("%s | [2/5] voiceover: Frameforge voice for the narration", tag)
+        audio_path, tts_cost = prepare_voiceover_sync(
+            narration=narration,
+            language=str(job.get("language") or "English"),
+            work_dir=work_dir,
+            duration_seconds=target_duration,
+            provider=settings.provider,
+            fal_key=settings.fal_key,
+            voice_preference=settings.voice,
+        )
+        seconds = media_duration_seconds(audio_path)
+        if seconds <= 0:
+            raise RuntimeError("the voiceover has no length")
+    else:
+        # The customer asked for a story told without a voice (D-093).
+        log.info("%s | [2/5] voiceover: none, the request asks for no narration", tag)
+        seconds = target_duration
     log.info(
-        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs of narration)",
+        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs%s)",
         tag,
-        audio_seconds,
+        seconds,
+        " of narration" if narration else ", no narration",
     )
     agent = make_video_with_agent(
         job=job,
@@ -543,9 +552,9 @@ def _render_with_agent(
         model=settings.claude_model,
         timeout_seconds=settings.agent_timeout_seconds,
         run_as_user=settings.agent_user,
-        narration=str(plan["narration"]),
+        narration=narration,
         audio_path=audio_path,
-        audio_seconds=audio_seconds,
+        seconds=seconds,
         output_path=output_path,
     )
     return RenderOutcome(

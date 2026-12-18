@@ -42,7 +42,8 @@ NARRATION_SYSTEM_PROMPT = (
     "Write in the requested language. Tell the request as a story or explanation that suits it, "
     "sized to the target duration at a natural speaking pace (about 2.3 words per second in "
     "English). Only the spoken words: no stage directions, scene labels, speaker names or "
-    "markdown."
+    "markdown. If the request asks for no narration, no voice or no spoken words, return "
+    '"narration": "" (an empty string) and still give a title.'
 )
 
 
@@ -67,7 +68,10 @@ def write_narration_sync(
     model: str,
     timeout_seconds: float,
 ) -> tuple[dict[str, Any], float]:
-    """Claude writes the narration words. Returns ({"title", "narration", ...}, cost in USD)."""
+    """Claude writes the narration words. Returns ({"title", "narration", ...}, cost in USD).
+
+    An empty narration is valid: the customer asked for a video told without a voice (D-093).
+    """
     if not claude_cli:
         raise AgentRenderError(
             "Claude is off (AVATAR_CLAUDE_MODE=mock or the Claude CLI was not found), so this "
@@ -92,9 +96,13 @@ def write_narration_sync(
         parsed = json.loads(cleaned)
     except ValueError as exc:
         raise AgentRenderError("Claude's narration was not valid JSON") from exc
-    narration = parsed.get("narration") if isinstance(parsed, dict) else None
-    if not isinstance(narration, str) or not narration.strip():
-        raise AgentRenderError("Claude's narration was empty")
+    if not isinstance(parsed, dict):
+        raise AgentRenderError("Claude's narration was not a JSON object")
+    narration = parsed.get("narration")
+    if narration is None:
+        narration = ""
+    if not isinstance(narration, str):
+        raise AgentRenderError("Claude's narration was not text")
     plan = {
         "title": str(parsed.get("title") or "").strip(),
         "narration": narration.strip(),
@@ -111,15 +119,26 @@ def build_agent_prompt(
     language: str,
     style_hint: str,
     narration: str,
-    audio_path: Path,
-    audio_seconds: float,
+    audio_path: Path | None,
+    seconds: float,
 ) -> str:
     """The task for the agent: OpenMontage's own process, with the requester's standing choices.
 
     The choices are the ones the local runs made (character-animation, Remotion, atelier, no
     music, full-run pre-authorization); nothing here sets a visual style.
     """
-    seconds = f"{audio_seconds:.1f}"
+    length = f"{seconds:.1f}"
+    if narration and audio_path is not None:
+        sound = f"""4. Narration: already recorded by the requester's voice service. It is the only
+   narration. Do not generate speech and do not change or re-time the audio.
+   - Audio file: {audio_path} ({length} seconds). Copy it into the project's assets/audio/.
+   - Its words: <narration>{narration}</narration>
+   Time the scenes and the characters' actions to these words across the full {length} seconds."""
+        deliverable_sound = "with the narration audio"
+    else:
+        sound = f"""4. No narration: the requester wants the story told visually, without a voice.
+   Do not generate speech. The video runs {length} seconds."""
+        deliverable_sound = "with no narration"
     return f"""Make one finished video with OpenMontage, in this repository, from start to finish.
 
 Read AGENT_GUIDE.md first, then follow it and the skills it points to, exactly as you would for a
@@ -132,18 +151,14 @@ project's decision_log when the run starts.
 2. pipeline_selection: character-animation.
 3. render_runtime_selection: remotion. composition_mode: atelier (hand-authored, bespoke).
    HyperFrames is also installed; record it under options_considered.
-4. Narration: already recorded by the requester's voice service. It is the only narration. Do not
-   generate speech and do not change or re-time the audio.
-   - Audio file: {audio_path} ({seconds} seconds). Copy it into the project's assets/audio/.
-   - Its words: <narration>{narration}</narration>
-   Time the scenes and the characters' actions to these words across the full {seconds} seconds.
+{sound}
 5. music_source: none.
 6. Use only OpenMontage's local tools. Do not call paid providers and do not look for API keys.
 7. Do not open the Backlot board or a browser for review; review renders and frames yourself.
 
 Project id: {project_id} (initialize the project with exactly this id).
-Deliverable: projects/{project_id}/renders/final.mp4, 1920x1080 landscape, at least {seconds}
-seconds long, with the narration audio.
+Deliverable: projects/{project_id}/renders/final.mp4, 1920x1080 landscape, at least {length}
+seconds long, {deliverable_sound}.
 
 The video request (language: {language}; requested style: {style_hint}):
 <customer_request>
@@ -237,6 +252,15 @@ def finish_video(
     )
 
 
+def finish_silent_video(video_path: Path, output_path: Path) -> None:
+    """No narration was asked for: keep the agent's video as it is, once it is playable."""
+    has_video, video_seconds = _probe(video_path)
+    if not has_video or video_seconds <= 0:
+        raise AgentRenderError("the agent's final.mp4 has no playable video")
+    shutil.copyfile(video_path, output_path)
+    log.info("agent | video kept as made (no narration asked for): %.1fs", video_seconds)
+
+
 def _remove_project(repo_dir: Path, project_id: str, run_as_user: str) -> None:
     """Delete the agent's project folders. Under a separate user they belong to that user, so the
     worker removes them through the two rm commands the image's sudoers allows."""
@@ -270,11 +294,12 @@ def make_video_with_agent(
     timeout_seconds: float,
     run_as_user: str,
     narration: str,
-    audio_path: Path,
-    audio_seconds: float,
+    audio_path: Path | None,
+    seconds: float,
     output_path: Path,
 ) -> ClaudeAgentResult:
-    """Run the agent and leave the finished video, with the Frameforge narration, at output_path."""
+    """Run the agent and leave the finished video at output_path: with the Frameforge narration
+    when there is one, else as the agent made it (the customer asked for no voice)."""
     if not claude_cli:
         raise AgentRenderError("Claude is off, so this video cannot be made")
     project_id = project_id_for(str(job.get("id") or ""))
@@ -284,9 +309,11 @@ def make_video_with_agent(
     try:
         # The agent may run as another user, which cannot read /data: hand it a readable copy.
         inbox.chmod(0o755)
-        shared_audio = inbox / f"narration{audio_path.suffix or '.wav'}"
-        shutil.copyfile(audio_path, shared_audio)
-        shared_audio.chmod(0o644)
+        shared_audio: Path | None = None
+        if narration and audio_path is not None:
+            shared_audio = inbox / f"narration{audio_path.suffix or '.wav'}"
+            shutil.copyfile(audio_path, shared_audio)
+            shared_audio.chmod(0o644)
         result = run_claude_agent(
             cli=claude_cli,
             model=model,
@@ -297,7 +324,7 @@ def make_video_with_agent(
                 style_hint=str(job.get("pipeline") or "animated-explainer"),
                 narration=narration,
                 audio_path=shared_audio,
-                audio_seconds=audio_seconds,
+                seconds=seconds,
             ),
             cwd=repo_dir,
             timeout_seconds=timeout_seconds,
@@ -310,7 +337,10 @@ def make_video_with_agent(
         produced = repo_dir / "projects" / project_id / "renders" / "final.mp4"
         if not produced.is_file():
             raise AgentRenderError(f"the agent finished without {produced}")
-        finish_video(produced, audio_path, output_path, audio_seconds)
+        if shared_audio is not None and audio_path is not None:
+            finish_video(produced, audio_path, output_path, seconds)
+        else:
+            finish_silent_video(produced, output_path)
     finally:
         shutil.rmtree(inbox, ignore_errors=True)
     _remove_project(repo_dir, project_id, run_as_user)

@@ -81,7 +81,7 @@ makes a video the way a local OpenMontage run does: Claude writes the narration,
 the voice, then Claude Code runs as an agent inside the OpenMontage repository and follows its
 `AGENT_GUIDE.md` and skills through the `character-animation` pipeline (Remotion, atelier, all
 approval gates pre-authorized), and the worker lays the Frameforge voice onto the agent's video.
-No house cast or style rules are sent in this mode. One video can take tens of minutes and uses
+A prompt that asks for no narration gets a video with no voice, told visually. No house cast or style rules are sent in this mode. One video can take tens of minutes and uses
 several times more Claude usage than a single call. Settings: `YT_AUTHOR_MODE` (`agent`, or
 `atelier` for the older single-call page), `YT_AGENT_TIMEOUT_SECONDS` (default 3600) and
 `YT_AGENT_USER` (the worker image sets `agent`: a separate user with no access to `/data` and no

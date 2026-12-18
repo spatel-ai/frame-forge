@@ -142,7 +142,7 @@ def test_agent_prompt_follows_openmontage_with_the_local_run_choices():
         style_hint="animated-explainer",
         narration="The fox jumps.",
         audio_path=Path("/tmp/ff-agent-x/narration.wav"),
-        audio_seconds=12.3,
+        seconds=12.3,
     )
     for expected in (
         "AGENT_GUIDE.md",
@@ -201,11 +201,11 @@ def test_finish_video_keeps_the_frameforge_voice_and_never_cuts_it(tmp_path):
         agent_render.finish_video(bad, voice, tmp_path / "out3.mp4", 3.0)
 
 
-def _fake_narration(calls: list[dict[str, object]]):
+def _fake_narration(calls: list[dict[str, object]], narration: str = "The fox jumps for the star."):
     def fake(**kwargs):
         calls.append(kwargs)
         return ClaudeCliResult(
-            text=json.dumps({"title": "Fox and star", "narration": "The fox jumps for the star."}),
+            text=json.dumps({"title": "Fox and star", "narration": narration}),
             model="claude-opus-5-5",
             input_tokens=10,
             output_tokens=20,
@@ -342,3 +342,81 @@ def test_worker_settings_author_mode_and_agent_limits():
         WorkerSettings(author_mode="template")
     with pytest.raises(ValueError, match="YT_AGENT_TIMEOUT_SECONDS"):
         WorkerSettings(agent_timeout_seconds=0)
+
+
+def test_no_narration_request_gets_a_silent_story_prompt():
+    """D-093 (owner report 2026-12-18): a request "without narration or text" is valid. The agent
+    is told to tell the story visually, with no voice and no audio file."""
+    prompt = agent_render.build_agent_prompt(
+        project_id="ff-abc",
+        prompt="Tell the complete story visually without narration or text.",
+        language="English",
+        style_hint="animated-explainer",
+        narration="",
+        audio_path=None,
+        seconds=30.0,
+    )
+    assert "4. No narration" in prompt and "The video runs 30.0 seconds." in prompt
+    assert "Audio file:" not in prompt and "<narration>" not in prompt
+    assert "with no narration" in prompt
+    assert '"narration": ""' in agent_render.NARRATION_SYSTEM_PROMPT
+
+
+@needs_ffmpeg
+def test_worker_makes_a_video_without_voice_when_no_narration_is_asked(
+    database_url, tmp_path, monkeypatch
+):
+    """D-093 (owner report 2026-12-18): Claude returns an empty narration for a "no narration"
+    request; the job no longer fails. No voice is made, the agent gets the target length, and its
+    video is kept as made."""
+    from openmontage_worker import runner as runner_mod
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-sil", 200)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    repo = tmp_path / "openmontage"
+    repo.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    narration_calls: list[dict[str, object]] = []
+    agent_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(agent_render, "run_claude_print", _fake_narration(narration_calls, ""))
+    monkeypatch.setattr(
+        agent_render,
+        "run_claude_agent",
+        _fake_agent(
+            agent_calls, video_seconds=3.0, final_line="DONE projects/{id}/renders/final.mp4"
+        ),
+    )
+
+    def no_voice(**_kwargs):
+        raise AssertionError("no voice should be made when no narration is asked for")
+
+    monkeypatch.setattr(runner_mod, "prepare_voiceover_sync", no_voice)
+    job = service.enqueue(
+        "u-sil",
+        CreateYouTubeJobIn(
+            prompt="A little robot plants a seed. Tell it visually without narration or text.",
+            target_duration_seconds=30,
+        ),
+    )
+    worker = StandaloneWorker(
+        WorkerSettings(
+            database_url=database_url,
+            data_dir=data,
+            openmontage_repo_dir=repo,
+            worker_mode="openmontage",
+            provider="mock",
+            claude_mode_setting="cli",
+            claude_cli_path=sys.executable,
+        )  # fmt: skip
+    )
+    assert worker.run_once() is True
+    done = service.store.get(job["id"])
+    assert done is not None and done["status"] == COMPLETED, done
+    assert done["plan_json"]["narration"] == ""
+    kinds, seconds = _streams(data / "youtube" / job["id"] / "final.mp4")
+    assert kinds == {"video"} and 2.9 <= seconds <= 3.1
+    agent_prompt = str(agent_calls[0]["prompt"])
+    assert "4. No narration" in agent_prompt and "30.0 seconds" in agent_prompt
