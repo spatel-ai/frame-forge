@@ -96,6 +96,12 @@ class WorkerSettings:
     claude_cli_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("CLAUDE_CLI_TIMEOUT_SECONDS", "600"))
     )
+    # The Atelier call writes the whole animated page in one answer; on Opus 5.5 it took 1062 s
+    # for a 30 s video and exceeded 1200 s for another (2026-12-18), so it gets its own, longer
+    # limit (D-095). The planner and other calls keep CLAUDE_CLI_TIMEOUT_SECONDS.
+    claude_atelier_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "2400"))
+    )
     # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
     claude_model: str = CLAUDE_MODEL
 
@@ -112,6 +118,10 @@ class WorkerSettings:
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
+            )
+        if self.claude_cli_timeout_seconds <= 0 or self.claude_atelier_timeout_seconds <= 0:
+            raise ValueError(
+                "CLAUDE_CLI_TIMEOUT_SECONDS and CLAUDE_ATELIER_TIMEOUT_SECONDS must be above 0."
             )
         if self.voice_engine not in ("mithi", "fal"):
             raise ValueError(f"YT_VOICE_ENGINE must be 'mithi' or 'fal', got {self.voice_engine!r}")

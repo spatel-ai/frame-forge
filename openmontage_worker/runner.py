@@ -401,7 +401,7 @@ def render_youtube_job(
                 work_dir=work_dir,
                 claude_cli=settings.claude_cli,
                 model=settings.claude_model,
-                timeout_seconds=settings.claude_cli_timeout_seconds,
+                timeout_seconds=settings.claude_atelier_timeout_seconds,
                 repair=repair,
                 max_attempts=2 if repair is None else 1,
             )
