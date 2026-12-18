@@ -74,6 +74,16 @@ class WorkerSettings:
     )
     fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
     voice: str = field(default_factory=lambda: os.getenv("AVATAR_VOICE", "minimax").strip().lower())
+    # YouTube narration voice (D-094): "mithi" (free, on this CPU) or "fal" (the fal.ai voices
+    # above). Worker-only on purpose: AVATAR_VOICE is shared with the talking-head backend, which
+    # keeps its fal.ai voice and refuses any other value.
+    voice_engine: str = field(
+        default_factory=lambda: os.getenv("YT_VOICE_ENGINE", "mithi").strip().lower()
+    )
+    mithi_model_dir: Path = field(
+        default_factory=lambda: Path(os.getenv("YT_MITHI_MODEL_DIR", "/opt/mithi").strip())
+    )
+    mithi_threads: int = field(default_factory=lambda: _int_env("YT_MITHI_THREADS", 4, minimum=1))
     # Claude runs through Claude Code's CLI (`claude -p`, D-089). AVATAR_CLAUDE_MODE: "cli" or
     # "mock"; empty follows AVATAR_PROVIDER (mock -> no Claude calls). The CLI reads its own
     # credential from the environment (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, Bedrock, ...).
@@ -103,6 +113,8 @@ class WorkerSettings:
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
             )
+        if self.voice_engine not in ("mithi", "fal"):
+            raise ValueError(f"YT_VOICE_ENGINE must be 'mithi' or 'fal', got {self.voice_engine!r}")
         if self.worker_mode not in ("mock", "openmontage"):
             raise ValueError(
                 f"YT_WORKER_MODE must be 'mock' or 'openmontage', got {self.worker_mode!r}"

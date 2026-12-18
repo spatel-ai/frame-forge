@@ -369,6 +369,9 @@ def render_youtube_job(
         provider=settings.provider,
         fal_key=settings.fal_key,
         voice_preference=settings.voice,
+        voice_engine=settings.voice_engine,
+        mithi_model_dir=settings.mithi_model_dir,
+        mithi_threads=settings.mithi_threads,
     )
     audio_dur = media_duration_seconds(audio_path)
     log.info(
