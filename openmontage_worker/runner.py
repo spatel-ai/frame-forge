@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .agent_render import make_video_with_agent, write_narration_sync
 from .atelier import (
     build_atelier_workspace_sync,
     media_duration_seconds,
@@ -320,7 +321,7 @@ def render_youtube_job(
     paid_step = job.get("tier") == "premium"
     tag = f"youtube {job.get('id')}"
     log.info(
-        "%s | [1/5] planning scenes: %s, %s, %s, %ss (worker mode %s)",
+        "%s | [1/5] starting: %s, %s, %s, %ss (worker mode %s)",
         tag,
         job.get("pipeline"),
         job.get("tier"),
@@ -338,6 +339,9 @@ def render_youtube_job(
             paid_step_attempted=paid_step,
             plan_json=existing_plan,
         )
+
+    if settings.author_mode == "agent":
+        return _render_with_agent(job, work_dir, settings, output_path, target_duration, tag)
 
     plan, plan_cost = (
         (existing_plan, 0.0)
@@ -468,5 +472,86 @@ def render_youtube_job(
         actual_cost_usd=round(plan_cost + tts_cost + spent, 4),
         render_runtime=settings.render_runtime,
         paid_step_attempted=paid_step,
+        plan_json=plan,
+    )
+
+
+def lock_data_dir(data_dir: Path) -> None:
+    """Make /data private to the worker before an agent runs as another user (D-093).
+
+    /data is shared with the backend (same uid) and holds every customer's files. Fails closed:
+    if it cannot be made private, the agent does not start.
+    """
+    try:
+        os.chmod(data_dir, 0o700)
+        mode = data_dir.stat().st_mode & 0o777
+    except OSError as exc:
+        raise RuntimeError(f"cannot make {data_dir} private, so the agent was not started") from exc
+    if mode & 0o077:
+        raise RuntimeError(f"{data_dir} is still readable by others, so the agent was not started")
+
+
+def _render_with_agent(
+    job: dict[str, Any],
+    work_dir: Path,
+    settings: WorkerSettings,
+    output_path: Path,
+    target_duration: float,
+    tag: str,
+) -> RenderOutcome:
+    """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline."""
+    if settings.agent_user:
+        lock_data_dir(settings.data_dir)
+    existing_plan = job.get("plan_json")
+    if (
+        isinstance(existing_plan, dict)
+        and existing_plan.get("author_mode") == "agent"
+        and existing_plan.get("narration")
+    ):
+        plan, narration_cost = existing_plan, 0.0
+    else:
+        plan, narration_cost = write_narration_sync(
+            prompt=str(job.get("prompt") or ""),
+            language=str(job.get("language") or "English"),
+            target_duration_seconds=int(target_duration),
+            claude_cli=settings.claude_cli,
+            model=settings.claude_model,
+            timeout_seconds=settings.claude_cli_timeout_seconds,
+        )
+    log.info("%s | [2/5] voiceover: Frameforge voice for the narration", tag)
+    audio_path, tts_cost = prepare_voiceover_sync(
+        narration=str(plan["narration"]),
+        language=str(job.get("language") or "English"),
+        work_dir=work_dir,
+        duration_seconds=target_duration,
+        provider=settings.provider,
+        fal_key=settings.fal_key,
+        voice_preference=settings.voice,
+    )
+    audio_seconds = media_duration_seconds(audio_path)
+    if audio_seconds <= 0:
+        raise RuntimeError("the voiceover has no length")
+    log.info(
+        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs of narration)",
+        tag,
+        audio_seconds,
+    )
+    agent = make_video_with_agent(
+        job=job,
+        repo_dir=settings.openmontage_repo_dir,
+        claude_cli=settings.claude_cli,
+        model=settings.claude_model,
+        timeout_seconds=settings.agent_timeout_seconds,
+        run_as_user=settings.agent_user,
+        narration=str(plan["narration"]),
+        audio_path=audio_path,
+        audio_seconds=audio_seconds,
+        output_path=output_path,
+    )
+    return RenderOutcome(
+        output_path=output_path,
+        actual_cost_usd=round(narration_cost + tts_cost + agent.cost_usd, 4),
+        render_runtime="remotion",
+        paid_step_attempted=job.get("tier") == "premium",
         plan_json=plan,
     )

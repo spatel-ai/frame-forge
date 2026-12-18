@@ -88,6 +88,18 @@ class WorkerSettings:
     )
     # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
     claude_model: str = CLAUDE_MODEL
+    # How a video is made in openmontage mode (D-093). "agent": Claude Code runs OpenMontage's
+    # full pipeline with tools, as in a local run. "atelier": the older single-call page (D-092).
+    author_mode: str = field(
+        default_factory=lambda: os.getenv("YT_AUTHOR_MODE", "agent").strip().lower()
+    )
+    # One agent run may take long: it plans, designs, builds, renders, reviews and fixes.
+    agent_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("YT_AGENT_TIMEOUT_SECONDS", "3600"))
+    )
+    # The user the agent runs as (through sudo). The worker image sets "agent", a user with no
+    # access to /data; empty runs the agent as the worker's own user (a developer machine).
+    agent_user: str = field(default_factory=lambda: os.getenv("YT_AGENT_USER", "").strip())
 
     def __post_init__(self) -> None:
         if self.min_workers > self.max_workers:
@@ -103,6 +115,12 @@ class WorkerSettings:
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
             )
+        if self.author_mode not in ("agent", "atelier"):
+            raise ValueError(
+                f"YT_AUTHOR_MODE must be 'agent' or 'atelier', got {self.author_mode!r}"
+            )
+        if self.agent_timeout_seconds <= 0:
+            raise ValueError("YT_AGENT_TIMEOUT_SECONDS must be greater than 0.")
         if self.worker_mode not in ("mock", "openmontage"):
             raise ValueError(
                 f"YT_WORKER_MODE must be 'mock' or 'openmontage', got {self.worker_mode!r}"

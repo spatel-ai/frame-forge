@@ -55,8 +55,8 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
    for a Pro/Max subscription token; best for servers), an interactive `claude auth login`,
    or Bedrock / Vertex (`CLAUDE_CODE_USE_BEDROCK=1` / `CLAUDE_CODE_USE_VERTEX=1`). For Docker,
    put the variable in `backend/.env`.
-3. Turn it on: `AVATAR_CLAUDE_MODE=cli` (left empty it follows `AVATAR_PROVIDER`, so mock mode
-   never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
+3. Claude is on by default (`AVATAR_CLAUDE_MODE` empty or `cli`, D-092); `AVATAR_CLAUDE_MODE=mock`
+   turns it off, and then YouTube videos in OpenMontage mode are refused. If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
    (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit; Opus can think for minutes before writing an animation page).
 
 Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-090); an answer from
@@ -75,6 +75,20 @@ the 3 closest entries of the Cartoon Shorts Reference Library
 (`backend/app/youtube/reference/reference_library.csv`, a snapshot of the owner's Google Sheet;
 to refresh it, download the sheet as CSV over that file and copy it to
 `openmontage_worker/reference/`). References are technique only; their characters are never copied.
+
+**Agent mode: OpenMontage's full pipeline (D-093, the worker's default).** The OpenMontage worker
+makes a video the way a local OpenMontage run does: Claude writes the narration, Frameforge makes
+the voice, then Claude Code runs as an agent inside the OpenMontage repository and follows its
+`AGENT_GUIDE.md` and skills through the `character-animation` pipeline (Remotion, atelier, all
+approval gates pre-authorized), and the worker lays the Frameforge voice onto the agent's video.
+No house cast or style rules are sent in this mode. One video can take tens of minutes and uses
+several times more Claude usage than a single call. Settings: `YT_AUTHOR_MODE` (`agent`, or
+`atelier` for the older single-call page), `YT_AGENT_TIMEOUT_SECONDS` (default 3600) and
+`YT_AGENT_USER` (the worker image sets `agent`: a separate user with no access to `/data` and no
+secrets in its environment; leave it empty on a developer machine). To run agent mode locally,
+run the worker (`YT_IN_PROCESS_WORKER=false`, then `python -m openmontage_worker.worker`); the
+backend's in-process worker still uses the single-call page. Each agent step is logged as
+`youtube <job> agent |  120s  step 14: Write scene_plan.json`.
 
 **Live terminal output.** Run the backend (or `python -m openmontage_worker.worker`) in a terminal
 to watch each job as it runs:

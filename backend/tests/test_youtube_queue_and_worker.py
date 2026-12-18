@@ -524,6 +524,7 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
                 data_dir=tmp_path,
                 worker_mode="openmontage",
                 render_runtime="hyperframes",
+                author_mode="atelier",
                 provider="mock",
                 claude_mode_setting=mode,
                 claude_cli_path=sys.executable,
