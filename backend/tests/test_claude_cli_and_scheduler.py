@@ -82,6 +82,11 @@ print(json.dumps({{"type": "system", "subtype": "init", "model": args[args.index
 print("warning: fake slow network", file=sys.stderr, flush=True)
 print(json.dumps({{"type": "stream_event", "event": {{"type": "content_block_delta",
     "delta": {{"type": "thinking_delta", "thinking": "SECRET-THOUGHT"}}}}}}), flush=True)
+print(json.dumps({{"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 1234,
+    "estimated_tokens_delta": 1234}}), flush=True)
+print(json.dumps({{"type": "stream_event", "event": {{"type": "content_block_delta",
+    "delta": {{"type": "thinking_delta", "thinking": "",
+    "estimated_tokens": 1234}}}}}}), flush=True)
 for i in range(0, len(reply), 5):
     print(json.dumps({{"type": "stream_event", "event": {{"type": "content_block_delta",
         "delta": {{"type": "text_delta", "text": reply[i:i + 5]}}}}}}), flush=True)
@@ -529,6 +534,56 @@ def test_claude_progress_is_logged_live_without_prompt_or_answer_text(
     assert any("| finished in " in m and "$0.0042" in m for m in msgs)
     assert "SECRET-CUSTOMER-IDEA" not in joined and "SECRET-ANSWER-TEXT" not in joined
     assert "SECRET-THOUGHT" not in joined
+    assert any("| thinking... about 1234 tokens" in m for m in msgs)  # D-093
+    assert any("| thought for about 1234 tokens" in m for m in msgs)
+
+
+def test_claude_log_stream_full_logs_answer_and_thinking_text_line_by_line(
+    fake_claude, monkeypatch, caplog
+) -> None:
+    """D-093: CLAUDE_LOG_STREAM=full (owner opt-in, debugging) logs Claude's answer in whole
+    lines, long lines in 400-character pieces, and any thinking text Claude sends; never the
+    prompt."""
+    monkeypatch.setenv("CLAUDE_LOG_STREAM", "full")
+    long_line = "x" * 900
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", f"<!DOCTYPE html>\n<body>Pip waves</body>\n{long_line}")
+    caplog.set_level(logging.INFO, logger="avatar")
+    res = run_claude_print(
+        cli=fake_claude["path"], model=CLAUDE_MODEL, system_prompt="s",
+        user_prompt="SECRET-CUSTOMER-IDEA", timeout_seconds=30, label="youtube j1 | animation",
+    )  # fmt: skip
+    msgs = [r.getMessage() for r in caplog.records]
+    assert res.text.startswith("<!DOCTYPE html>")
+    assert "youtube j1 | animation | text | <!DOCTYPE html>" in msgs
+    assert "youtube j1 | animation | text | <body>Pip waves</body>" in msgs
+    pieces = [m for m in msgs if m.startswith("youtube j1 | animation | text | xxx")]
+    assert [len(m.split(" | text | ")[1]) for m in pieces] == [400, 400, 100]
+    assert "youtube j1 | animation | thought | SECRET-THOUGHT" in msgs
+    assert not any("| writing... " in m for m in msgs)  # the text itself replaces the counter
+    assert "SECRET-CUSTOMER-IDEA" not in "\n".join(msgs)
+
+
+@pytest.mark.parametrize("value", ["off", "bogus"])
+def test_claude_log_stream_off_is_quiet_and_unknown_values_mean_summary(
+    fake_claude, monkeypatch, caplog, value
+) -> None:
+    """D-093: `off` logs only start and finish; an unknown value behaves as `summary`."""
+    monkeypatch.setattr(claude_cli_mod, "_PROGRESS_EVERY_SECONDS", 0.0)
+    monkeypatch.setattr(claude_cli_mod, "_THINKING_EVERY_SECONDS", 0.0)
+    monkeypatch.setenv("CLAUDE_LOG_STREAM", value)
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", "SECRET-ANSWER-TEXT " * 4)
+    caplog.set_level(logging.INFO, logger="avatar")
+    run_claude_print(
+        cli=fake_claude["path"], model=CLAUDE_MODEL, system_prompt="s",
+        user_prompt="p", timeout_seconds=30, label="j",
+    )  # fmt: skip
+    msgs = [r.getMessage() for r in caplog.records]
+    joined = "\n".join(msgs)
+    assert any("| started: model=" in m for m in msgs)
+    assert any("| finished in " in m for m in msgs)
+    assert "SECRET-ANSWER-TEXT" not in joined and "SECRET-THOUGHT" not in joined
+    progress = any("| thinking... " in m or "| writing... " in m for m in msgs)
+    assert progress is (value == "bogus")
 
 
 def test_run_live_streams_lines_heartbeats_and_times_out(caplog, tmp_path) -> None:

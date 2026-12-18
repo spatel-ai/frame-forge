@@ -25,6 +25,7 @@ from sqlalchemy import create_engine, text
 from .config import WorkerSettings
 from .runner import render_youtube_job
 from .scaler import DockerComposeBackend, ThresholdScaler
+from .stages import StageLog
 
 log = logging.getLogger("openmontage_worker")
 
@@ -287,25 +288,25 @@ class StandaloneWorker:
         hb = threading.Thread(target=heartbeat, daemon=True)
         hb.start()
         started = time.monotonic()
+        stages = StageLog(job["id"])
         try:
-            outcome = render_youtube_job(job, work_dir, self.settings)
-            log.info("youtube %s | [4/5] saving the video", job["id"])
-            self._complete_job(
-                job,
-                outcome.output_path,
-                outcome.actual_cost_usd,
-                plan_json=outcome.plan_json,
-            )
-            log.info(
-                "youtube %s | [5/5] completed in %.0fs, cost $%.4f",
-                job["id"],
-                time.monotonic() - started,
-                outcome.actual_cost_usd,
-            )
+            outcome = render_youtube_job(job, work_dir, self.settings, stages)
+            with stages.stage(
+                "SAVE", "S3 upload" if self.settings.s3_bucket else "kept on the server's disk"
+            ):
+                self._complete_job(
+                    job,
+                    outcome.output_path,
+                    outcome.actual_cost_usd,
+                    plan_json=outcome.plan_json,
+                )
+                stages.note("job completed, credits charged")
+            stages.summary("COMPLETED", outcome.actual_cost_usd)
         except Exception as exc:
             log.exception(
                 "youtube %s | FAILED after %.0fs: %s", job["id"], time.monotonic() - started, exc
             )
+            stages.summary("FAILED")
             # The reason is in the FAILED log line; never store raw render output for customers.
             self._fail_job(
                 job,

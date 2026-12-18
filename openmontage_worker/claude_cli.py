@@ -42,6 +42,9 @@ log = logging.getLogger("openmontage_worker")
 _MAX_STDERR_LOG = 300
 _PROGRESS_EVERY_SECONDS = 3.0
 _THINKING_EVERY_SECONDS = 10.0
+_STREAM_MODES = ("off", "summary", "full")
+# A single answer line longer than this (minified HTML) is logged in pieces.
+_MAX_STREAM_LINE = 400
 
 # Leads every system prompt (D-091). Frameforge runs Claude unattended: nobody can answer.
 AUTONOMOUS_PREAMBLE = """OPERATING MODE: AUTONOMOUS, NON-INTERACTIVE.
@@ -145,14 +148,50 @@ def _model_from(data: dict[str, Any], requested: str) -> str:
     )
 
 
+def log_stream_mode() -> str:
+    """CLAUDE_LOG_STREAM (D-093). `summary` (default): progress only, never prompt or answer
+    text. `full`: also Claude's answer (and any thinking text Claude sends) line by line, for
+    debugging only, because it holds the customer's topic and narration. `off`: start and
+    finish only. Any other value counts as `summary`."""
+    value = os.getenv("CLAUDE_LOG_STREAM", "summary").strip().lower()
+    return value if value in _STREAM_MODES else "summary"
+
+
 @dataclass
 class _Progress:
-    """Turns stream-json events into short terminal lines; never logs prompt or answer text."""
+    """Turns stream-json events into terminal lines. Prompt and answer text are logged only in
+    `full` mode (D-093)."""
 
     label: str
+    mode: str = field(default_factory=log_stream_mode)
     chars: int = 0
+    thinking_tokens: int = 0
     last_report: float = field(default_factory=time.monotonic)
     started: float = field(default_factory=time.monotonic)
+    _pending: dict[str, str] = field(default_factory=dict)
+
+    def _stream(self, kind: str, chunk: str) -> None:
+        """Log `chunk` in whole lines; a very long line is cut into _MAX_STREAM_LINE pieces."""
+        buf = self._pending.get(kind, "") + chunk
+        while "\n" in buf:
+            line, buf = buf.split("\n", 1)
+            self._emit(kind, line)
+        while len(buf) >= _MAX_STREAM_LINE:
+            self._emit(kind, buf[:_MAX_STREAM_LINE])
+            buf = buf[_MAX_STREAM_LINE:]
+        self._pending[kind] = buf
+
+    def _emit(self, kind: str, line: str) -> None:
+        if line.strip():
+            log.info("%s | %s | %s", self.label, kind, line.rstrip())
+
+    def flush(self) -> None:
+        """Log any unfinished line and, outside `off`, how much Claude thought."""
+        for kind, buf in list(self._pending.items()):
+            self._emit(kind, buf)
+        self._pending.clear()
+        if self.mode != "off" and self.thinking_tokens:
+            log.info("%s | thought for about %d tokens", self.label, self.thinking_tokens)
 
     def __call__(self, line: str) -> None:
         if not line.startswith("{"):
@@ -169,20 +208,41 @@ class _Progress:
                 event.get("model"),
                 event.get("claude_code_version"),
             )
+        elif kind == "system" and event.get("subtype") == "thinking_tokens":
+            # Opus 5.5 sends no thinking text by default (API thinking display "omitted"), only
+            # this running estimate (seen live 2026-12-18; the event is not documented).
+            tokens = event.get("estimated_tokens")
+            if isinstance(tokens, int) and tokens >= 0:
+                self.thinking_tokens = tokens
         elif kind == "stream_event":
             inner = event.get("event") or {}
             delta = inner.get("delta") or {} if isinstance(inner, dict) else {}
             text = delta.get("text") if isinstance(delta, dict) else None
+            thought = delta.get("thinking") if isinstance(delta, dict) else None
             now = time.monotonic()
             if isinstance(text, str):
                 self.chars += len(text)
-                if now - self.last_report >= _PROGRESS_EVERY_SECONDS:
+                if self.mode == "full":
+                    self._stream("text", text)
+                elif self.mode == "summary" and now - self.last_report >= _PROGRESS_EVERY_SECONDS:
                     log.info("%s | writing... %d characters so far", self.label, self.chars)
                     self.last_report = now
-            elif self.chars == 0 and now - self.last_report >= _THINKING_EVERY_SECONDS:
+                return
+            if self.mode == "full" and isinstance(thought, str) and thought:
+                self._stream("thought", thought)
+            if (
+                self.chars == 0
+                and self.mode != "off"
+                and now - self.last_report >= _THINKING_EVERY_SECONDS
+            ):
                 # Before the first answer text Opus may think for minutes; events still arrive,
                 # so the quiet-process heartbeat never fires. Show that it is working.
-                log.info("%s | thinking... %.0fs since start", self.label, now - self.started)
+                log.info(
+                    "%s | thinking... %s%.0fs since start",
+                    self.label,
+                    f"about {self.thinking_tokens} tokens, " if self.thinking_tokens else "",
+                    now - self.started,
+                )
                 self.last_report = now
         elif kind == "assistant" and (event.get("error") or event.get("is_api_error_message")):
             log.warning(
@@ -213,6 +273,7 @@ def run_claude_print(
         system_file = workdir / "system-prompt.txt"
         system_file.write_text(AUTONOMOUS_PREAMBLE + "\n" + system_prompt, encoding="utf-8")
         args = build_claude_args(cli, model=model, system_prompt_file=system_file)
+        progress = _Progress(label)
         try:
             proc = run_live(
                 args,
@@ -222,13 +283,15 @@ def run_claude_print(
                 cwd=workdir,
                 env=env,
                 input_text=user_prompt,
-                on_stdout_line=_Progress(label),
+                on_stdout_line=progress,
             )
         except FileNotFoundError as exc:
             log.error("%s | Claude CLI not found at %r", label, cli)
             raise ClaudeCliError(f"Claude CLI not found at {cli!r}") from exc
         except subprocess.TimeoutExpired as exc:
             raise ClaudeCliError(f"Claude CLI timed out after {timeout_seconds:g}s") from exc
+        finally:
+            progress.flush()
 
     data = _parse_result(proc.stdout or "")
     if data is None:

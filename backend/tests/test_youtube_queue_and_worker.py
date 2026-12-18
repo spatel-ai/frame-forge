@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import shutil
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
 
@@ -465,7 +469,7 @@ def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_templa
 
 
 def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
-    database_url, tmp_path, monkeypatch
+    database_url, tmp_path, monkeypatch, caplog
 ):
     """D-092: the worker plans and animates with Claude; a page the quality check rejects goes
     back to Claude once with the findings; with Claude off the job fails (no template)."""
@@ -530,6 +534,7 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
             )  # fmt: skip
         )
 
+    caplog.set_level(logging.INFO, logger="openmontage_worker")
     assert worker("cli").run_once() is True
     done = service.store.get(job["id"])
     assert done is not None and done["status"] == COMPLETED
@@ -543,6 +548,26 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     assert index.read_text(encoding="utf-8") == page
     assert (tmp_path / "youtube" / job["id"] / "hyperframes" / "assets" / "voiceover.wav").is_file()
 
+    # D-093: the stages are logged in order, each started and finished, then one summary line.
+    tag = f"youtube {job['id']} | "
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith(tag)]
+    stage_lines = [m for m in lines if "] " in m and ("| started" in m or "| done in" in m)]
+    order = [m.split("] ", 1)[1].split(" ", 1)[0] for m in stage_lines]
+    assert order == [
+        "PLAN", "PLAN", "VOICEOVER", "VOICEOVER",
+        "ANIMATION", "ANIMATION", "RENDER",  # the first render failed the quality check
+        "ANIMATION", "ANIMATION", "RENDER", "RENDER",  # fixed page, rendered
+        "REVIEW", "REVIEW", "SAVE", "SAVE",
+    ]  # fmt: skip
+    assert any("[4/6] RENDER    | FAILED after" in m and "RenderCheckFailed" in m for m in lines)
+    plan_done = "2 scenes (Claude, $0.0400)"
+    assert any("[1/6] PLAN      | done in" in m and plan_done in m for m in lines)
+    assert lines[-1].startswith(tag + "SUMMARY | COMPLETED | plan ")
+    assert "review" in lines[-1] and "save" in lines[-1]
+    # The fake render is not a real video: the review warns and the job still completes.
+    assert (tmp_path / "youtube" / job["id"] / "review.json").is_file()
+    caplog.clear()
+
     # Claude off: the job fails with a plain message and the standard-tier hold is returned.
     job2 = service.enqueue(
         "u-sw", CreateYouTubeJobIn(prompt="Another short story here", target_duration_seconds=30)
@@ -552,6 +577,8 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     assert failed is not None and failed["status"] == FAILED
     assert failed["error"] == "We could not render this video. Please try again."
     assert ledger.get_wallet(engine, "u-sw").reserved_credits == 0
+    failed_summary = f"youtube {job2['id']} | SUMMARY | FAILED"
+    assert any(r.getMessage().startswith(failed_summary) for r in caplog.records)
 
 
 def test_failed_render_shows_customer_a_plain_message_not_raw_output(
@@ -652,3 +679,40 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     assert "[layout/text_occluded]" in prompts[2]
     assert renders == [page, page]
     assert done["plan_json"]["title"] == "The Fox and the Star"
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="needs ffmpeg"
+)
+def test_review_reports_a_silent_or_still_video_and_never_raises(tmp_path):
+    """D-093: the review checks size, length, sound and movement; problems are warnings."""
+    from openmontage_worker.review import review_video, run_review
+
+    video = tmp_path / "final.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1920x1080:r=30:d=4",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "4", "-shortest",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video),
+        ],
+        check=True,
+    )  # fmt: skip
+    checks = {c.name: c for c in review_video(video, expected_seconds=4.0)}
+    assert checks["picture"].ok and "1920x1080" in checks["picture"].detail
+    assert checks["length"].ok
+    assert checks["sound track"].ok
+    assert not checks["sound"].ok  # digital silence for the whole video
+    assert checks["black frames"].ok  # blue, not black
+    assert not checks["movement"].ok  # one colour for 4 s: a still picture
+
+    assert not review_video(video, expected_seconds=30.0)[1].ok  # wrong length is reported
+    summary = run_review(video, expected_seconds=4.0, tag="youtube t")
+    assert summary == "4 passed, 2 warning(s): sound, movement"
+    assert (tmp_path / "review.json").is_file()
+
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"ftypmp42")
+    assert run_review(broken, expected_seconds=4.0, tag="youtube t").startswith("0 passed")
+    assert run_review(tmp_path / "missing.mp4", expected_seconds=4.0, tag="youtube t") == (
+        "0 passed, 1 warning(s): file"
+    )

@@ -26,6 +26,8 @@ from .atelier import (
 )
 from .config import WorkerSettings
 from .live_process import run_live
+from .review import run_review
+from .stages import StageLog, file_note
 from .style_guide import check_report_problems
 
 log = logging.getLogger("openmontage_worker")
@@ -310,27 +312,31 @@ def _invoke_openmontage_compose(
 
 
 def render_youtube_job(
-    job: dict[str, Any], work_dir: Path, settings: WorkerSettings
+    job: dict[str, Any],
+    work_dir: Path,
+    settings: WorkerSettings,
+    stages: StageLog | None = None,
 ) -> RenderOutcome:
-    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline."""
+    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline.
+
+    Stages 1-5 (PLAN, VOICEOVER, ANIMATION, RENDER, REVIEW) are logged through `stages`; the
+    worker logs stage 6 (SAVE) and the summary (D-093).
+    """
+    stages = stages or StageLog(job.get("id"))
     work_dir.mkdir(parents=True, exist_ok=True)
     output_path = work_dir / "final.mp4"
     existing_plan = job.get("plan_json")
     target_duration = float(job.get("target_duration_seconds") or 30.0)
     paid_step = job.get("tier") == "premium"
-    tag = f"youtube {job.get('id')}"
-    log.info(
-        "%s | [1/5] planning scenes: %s, %s, %s, %ss (worker mode %s)",
-        tag,
-        job.get("pipeline"),
-        job.get("tier"),
-        job.get("language"),
-        int(target_duration),
-        settings.worker_mode,
-    )
+    tag = stages.tag
 
     if settings.worker_mode == "mock":
-        _render_mock_video(output_path, target_duration)
+        for name in ("PLAN", "VOICEOVER", "ANIMATION"):
+            stages.skip(name, "worker mode mock")
+        with stages.stage("RENDER", "mock video (no Claude, no OpenMontage)"):
+            _render_mock_video(output_path, target_duration)
+            stages.note(file_note(output_path))
+        _review(stages, output_path, target_duration)
         return RenderOutcome(
             output_path=output_path,
             actual_cost_usd=0.0,
@@ -339,41 +345,40 @@ def render_youtube_job(
             plan_json=existing_plan,
         )
 
-    plan, plan_cost = (
-        (existing_plan, 0.0)
-        if existing_plan and existing_plan.get("scenes")
-        else plan_scenes_sync(
-            prompt=str(job.get("prompt") or ""),
-            language=str(job.get("language") or "English"),
-            pipeline=str(job.get("pipeline") or "animated-explainer"),
-            tier=str(job.get("tier") or "standard"),
-            target_duration_seconds=int(target_duration),
-            claude_cli=settings.claude_cli,
-            model=settings.claude_model,
-            timeout_seconds=settings.claude_cli_timeout_seconds,
-        )
-    )
+    with stages.stage(
+        "PLAN",
+        f"{job.get('pipeline')}, {job.get('tier')}, {job.get('language')}, {int(target_duration)}s",
+    ):
+        if existing_plan and existing_plan.get("scenes"):
+            plan, plan_cost = existing_plan, 0.0
+            source = "saved plan"
+        else:
+            plan, plan_cost = plan_scenes_sync(
+                prompt=str(job.get("prompt") or ""),
+                language=str(job.get("language") or "English"),
+                pipeline=str(job.get("pipeline") or "animated-explainer"),
+                tier=str(job.get("tier") or "standard"),
+                target_duration_seconds=int(target_duration),
+                claude_cli=settings.claude_cli,
+                model=settings.claude_model,
+                timeout_seconds=settings.claude_cli_timeout_seconds,
+            )
+            source = f"Claude, ${plan_cost:.4f}"
+        stages.note(f"{len(plan.get('scenes') or [])} scenes ({source})")
 
-    log.info(
-        "%s | [2/5] voiceover: %d scenes planned (%s)",
-        tag,
-        len(plan.get("scenes") or []),
-        "Claude" if plan_cost > 0 else "saved plan",
-    )
-    narration = str(plan.get("narration") or job.get("prompt") or "").strip()
-    audio_path, tts_cost = prepare_voiceover_sync(
-        narration=narration,
-        language=str(job.get("language") or "English"),
-        work_dir=work_dir,
-        duration_seconds=target_duration,
-        provider=settings.provider,
-        fal_key=settings.fal_key,
-        voice_preference=settings.voice,
-    )
-    audio_dur = media_duration_seconds(audio_path)
-    log.info(
-        "%s | [3/5] rendering: %.1fs of audio, runtime %s", tag, audio_dur, settings.render_runtime
-    )
+    with stages.stage("VOICEOVER", f"provider {settings.provider}"):
+        narration = str(plan.get("narration") or job.get("prompt") or "").strip()
+        audio_path, tts_cost = prepare_voiceover_sync(
+            narration=narration,
+            language=str(job.get("language") or "English"),
+            work_dir=work_dir,
+            duration_seconds=target_duration,
+            provider=settings.provider,
+            fal_key=settings.fal_key,
+            voice_preference=settings.voice,
+        )
+        audio_dur = media_duration_seconds(audio_path)
+        stages.note(f"{file_note(audio_path)}, {audio_dur:.1f}s")
     scenes = scale_scenes_to_audio(list(plan.get("scenes") or []), audio_dur)
     budget_cap = float(job.get("estimated_cost_usd") or 1.0)
 
@@ -384,25 +389,30 @@ def render_youtube_job(
         repair: tuple[str, list[str]] | None = None
         spent = 0.0
         for render_try in (1, 2):
-            log.info(
-                "%s | animation: Claude is %s the character animation",
-                tag,
-                "writing" if repair is None else "fixing",
-            )
-            atelier = build_atelier_workspace_sync(
-                job=job,
-                plan=plan,
-                scenes=scenes,
-                audio_path=audio_path,
-                audio_duration=audio_dur,
-                work_dir=work_dir,
-                claude_cli=settings.claude_cli,
-                model=settings.claude_model,
-                timeout_seconds=settings.claude_cli_timeout_seconds,
-                repair=repair,
-                max_attempts=2 if repair is None else 1,
-            )
-            llm_cost += atelier.llm_cost_usd
+            with stages.stage(
+                "ANIMATION",
+                "Claude is writing the character animation"
+                if repair is None
+                else "Claude is fixing the page the quality check rejected",
+            ):
+                atelier = build_atelier_workspace_sync(
+                    job=job,
+                    plan=plan,
+                    scenes=scenes,
+                    audio_path=audio_path,
+                    audio_duration=audio_dur,
+                    work_dir=work_dir,
+                    claude_cli=settings.claude_cli,
+                    model=settings.claude_model,
+                    timeout_seconds=settings.claude_cli_timeout_seconds,
+                    repair=repair,
+                    max_attempts=2 if repair is None else 1,
+                )
+                llm_cost += atelier.llm_cost_usd
+                stages.note(
+                    f"{file_note(atelier.workspace_dir / 'index.html')}, "
+                    f"{len(atelier.cuts)} scenes, ${atelier.llm_cost_usd:.4f}"
+                )
             ed = {
                 "version": "1.0",
                 "project_id": job["id"],
@@ -416,16 +426,18 @@ def render_youtube_job(
             }
             manifest = {"version": "1.0", "assets": atelier.assets}
             try:
-                spent = _invoke_openmontage_compose(
-                    repo_dir=settings.openmontage_repo_dir,
-                    work_dir=work_dir,
-                    edit_decisions=ed,
-                    asset_manifest=manifest,
-                    output_path=output_path,
-                    audio_path=audio_path,
-                    budget_cap_usd=budget_cap,
-                    cache_max_gb=settings.cache_max_gb,
-                )
+                with stages.stage("RENDER", "HyperFrames checks the page and records it"):
+                    spent = _invoke_openmontage_compose(
+                        repo_dir=settings.openmontage_repo_dir,
+                        work_dir=work_dir,
+                        edit_decisions=ed,
+                        asset_manifest=manifest,
+                        output_path=output_path,
+                        audio_path=audio_path,
+                        budget_cap_usd=budget_cap,
+                        cache_max_gb=settings.cache_max_gb,
+                    )
+                    stages.note(file_note(output_path))
                 break
             except RenderCheckFailed as exc:
                 if render_try == 2:
@@ -437,6 +449,7 @@ def render_youtube_job(
                     "; ".join(exc.problems[:3]),
                 )
                 repair = (atelier.index_html, exc.problems)
+        _review(stages, output_path, audio_dur or target_duration)
         total_cost = round(plan_cost + llm_cost + tts_cost + spent, 4)
         return RenderOutcome(
             output_path=output_path,
@@ -446,6 +459,7 @@ def render_youtube_job(
             plan_json=plan,
         )
 
+    stages.skip("ANIMATION", f"runtime {settings.render_runtime} uses scene cards")
     edit_decisions, asset_manifest = build_edit_decisions(
         job_id=job["id"],
         plan={**plan, "scenes": scenes},
@@ -453,16 +467,19 @@ def render_youtube_job(
         work_dir=work_dir,
         audio_path=audio_path,
     )
-    spent = _invoke_openmontage_compose(
-        repo_dir=settings.openmontage_repo_dir,
-        work_dir=work_dir,
-        edit_decisions=edit_decisions,
-        asset_manifest=asset_manifest,
-        output_path=output_path,
-        audio_path=audio_path,
-        budget_cap_usd=budget_cap,
-        cache_max_gb=settings.cache_max_gb,
-    )
+    with stages.stage("RENDER", f"OpenMontage, runtime {settings.render_runtime}"):
+        spent = _invoke_openmontage_compose(
+            repo_dir=settings.openmontage_repo_dir,
+            work_dir=work_dir,
+            edit_decisions=edit_decisions,
+            asset_manifest=asset_manifest,
+            output_path=output_path,
+            audio_path=audio_path,
+            budget_cap_usd=budget_cap,
+            cache_max_gb=settings.cache_max_gb,
+        )
+        stages.note(file_note(output_path))
+    _review(stages, output_path, audio_dur or target_duration)
     return RenderOutcome(
         output_path=output_path,
         actual_cost_usd=round(plan_cost + tts_cost + spent, 4),
@@ -470,3 +487,9 @@ def render_youtube_job(
         paid_step_attempted=paid_step,
         plan_json=plan,
     )
+
+
+def _review(stages: StageLog, output_path: Path, expected_seconds: float) -> None:
+    """Stage 5: never fails the job; problems are logged as warnings (D-093)."""
+    with stages.stage("REVIEW", f"{output_path.name}: picture, length, sound, movement"):
+        stages.note(run_review(output_path, expected_seconds=expected_seconds, tag=stages.tag))
