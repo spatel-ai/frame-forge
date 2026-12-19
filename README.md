@@ -57,7 +57,7 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
    put the variable in `backend/.env`.
 3. Turn it on: `AVATAR_CLAUDE_MODE=cli` (left empty it follows `AVATAR_PROVIDER`, so mock mode
    never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
-   (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit; Opus can think for minutes before writing an animation page).
+   (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit). The OpenMontage worker's page-writing (Atelier) call has its own limit, `CLAUDE_ATELIER_TIMEOUT_SECONDS`, default 2400, because Opus can think for many minutes before writing an animation page (D-095).
 
 Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-090); an answer from
 any other model is rejected.
@@ -75,6 +75,14 @@ the 3 closest entries of the Cartoon Shorts Reference Library
 (`backend/app/youtube/reference/reference_library.csv`, a snapshot of the owner's Google Sheet;
 to refresh it, download the sheet as CSV over that file and copy it to
 `openmontage_worker/reference/`). References are technique only; their characters are never copied.
+
+**Narration voice (D-094).** YouTube narration is spoken by Mithi v2 Flash (Oomni AI,
+Apache-2.0), run free on the worker's CPU and baked into the worker image; the customer picks
+only the language (English, Hindi, Punjabi), each with one fixed voice set in
+`openmontage_worker/mithi_voice.py`. `YT_VOICE_ENGINE=fal` switches YouTube back to the fal.ai
+voices. Talking-head videos are not affected and keep their fal.ai voice. Mock mode
+(`AVATAR_PROVIDER=mock`) still makes a silent voiceover. Running the worker outside Docker with
+the Mithi voice needs the libraries and model folder listed in the worker Dockerfile.
 
 **Live terminal output.** Run the backend (or `python -m openmontage_worker.worker`) in a terminal
 to watch each job as it runs:

@@ -369,6 +369,9 @@ def render_youtube_job(
         provider=settings.provider,
         fal_key=settings.fal_key,
         voice_preference=settings.voice,
+        voice_engine=settings.voice_engine,
+        mithi_model_dir=settings.mithi_model_dir,
+        mithi_threads=settings.mithi_threads,
     )
     audio_dur = media_duration_seconds(audio_path)
     log.info(
@@ -398,7 +401,7 @@ def render_youtube_job(
                 work_dir=work_dir,
                 claude_cli=settings.claude_cli,
                 model=settings.claude_model,
-                timeout_seconds=settings.claude_cli_timeout_seconds,
+                timeout_seconds=settings.claude_atelier_timeout_seconds,
                 repair=repair,
                 max_attempts=2 if repair is None else 1,
             )

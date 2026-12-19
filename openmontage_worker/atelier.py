@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from .claude_cli import flatten_messages, run_claude_print
+from .mithi_voice import synthesize_narration
 from .style_guide import (
     atelier_style_system_text,
     character_page_problems,
@@ -201,10 +202,30 @@ def prepare_voiceover_sync(
     provider: str,
     fal_key: str,
     voice_preference: str,
+    voice_engine: str = "fal",
+    mithi_model_dir: Path | None = None,
+    mithi_threads: int = 4,
 ) -> tuple[Path, float]:
-    """Generate voiceover via fal.ai when configured, else clean silent WAV."""
+    """Generate the voiceover: Mithi on this CPU (free, D-094) or fal.ai; silent WAV in mock mode.
+
+    Mock mode stays silent and free whatever the engine, so tests never load the model.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
-    if provider == "mock" or not fal_key.strip():
+    if provider == "mock":
+        return write_silent_wav(work_dir / "voiceover.wav", duration_seconds), 0.0
+    if voice_engine == "mithi":
+        if mithi_model_dir is None:
+            raise RuntimeError("the Mithi voice is on but no model folder is set")
+        # Same 800-character limit as the fal.ai path (owner to decide on lifting it).
+        path = synthesize_narration(
+            narration=narration.strip()[:800],
+            language=language,
+            out_path=work_dir / "voiceover.wav",
+            model_dir=mithi_model_dir,
+            threads=mithi_threads,
+        )
+        return path, 0.0
+    if not fal_key.strip():
         return write_silent_wav(work_dir / "voiceover.wav", duration_seconds), 0.0
 
     clipped = narration.strip()[:800]
