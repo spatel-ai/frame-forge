@@ -351,6 +351,65 @@ def test_worker_settings_agent_limits():
         WorkerSettings(agent_timeout_seconds=0)
 
 
+def test_narration_json_is_found_inside_a_chatty_or_fenced_reply(monkeypatch):
+    """A local Cinematic job failed (2026-12-22) because Claude put a sentence before the JSON.
+    The narration is taken from a plain, fenced or wrapped reply; a reply with no JSON object
+    still fails clearly."""
+    replies = {
+        "plain": '{"title": "Carrot", "narration": "A rabbit runs."}',
+        "fenced": '```json\n{"title": "Carrot", "narration": "A rabbit runs."}\n```',
+        "chatty": 'Here is the narration:\n\n{"title": "Carrot", "narration": "A rabbit runs."}'
+        "\nHope this helps!",
+        "chatty fenced": 'Sure.\n```json\n{"title": "Carrot", "narration": "A rabbit runs."}\n```',
+        "braces first": 'Note {not json} then {"title": "Carrot", "narration": "A rabbit runs."}',
+    }
+    for name, reply in replies.items():
+        monkeypatch.setattr(
+            agent_render,
+            "run_claude_print",
+            lambda t=reply, **_kw: ClaudeCliResult(
+                text=t,
+                model="claude-opus-5-5",
+                input_tokens=1,
+                output_tokens=1,
+                cache_creation_input_tokens=0,
+                cache_read_input_tokens=0,
+                cost_usd=0.01,
+            ),
+        )
+        plan, _cost = agent_render.write_narration_sync(
+            prompt="A rabbit looks for his carrot",
+            language="English",
+            target_duration_seconds=30,
+            claude_cli="claude",
+            model="claude-opus-5-5",
+            timeout_seconds=60,
+        )
+        assert plan["narration"] == "A rabbit runs.", name
+    monkeypatch.setattr(
+        agent_render,
+        "run_claude_print",
+        lambda **_kw: ClaudeCliResult(
+            text="I cannot help with that.",
+            model="claude-opus-5-5",
+            input_tokens=1,
+            output_tokens=1,
+            cache_creation_input_tokens=0,
+            cache_read_input_tokens=0,
+            cost_usd=0.01,
+        ),
+    )
+    with pytest.raises(agent_render.AgentRenderError, match="not valid JSON"):
+        agent_render.write_narration_sync(
+            prompt="A rabbit looks for his carrot",
+            language="English",
+            target_duration_seconds=30,
+            claude_cli="claude",
+            model="claude-opus-5-5",
+            timeout_seconds=60,
+        )
+
+
 def test_no_narration_request_gets_a_silent_story_prompt():
     """D-093 (owner report 2026-12-18): a request "without narration or text" is valid. The agent
     is told to tell the story visually, with no voice and no audio file."""
