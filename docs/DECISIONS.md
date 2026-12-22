@@ -1473,3 +1473,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** A video can now take up to about 40 minutes in the page step, and up to twice that if the page fails the quality check and is rewritten once. A Claude call that is truly stuck holds the worker for up to 40 minutes before the job fails and the credits are returned. Long page calls use more of the Claude subscription's usage. This does not make videos faster.
 
 **Validation:** `backend/tests/test_youtube_queue_and_worker.py` — the planner call gets 600 s and both page calls 2400 s; defaults, override and the above-0 check — `MOCK-VERIFIED`. Not verified: a real page call that needs more than 1200 s finishing under the new limit.
+
+## D-102 — The YouTube worker's voice no longer depends on AVATAR_PROVIDER
+
+**Status:** Accepted · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** The OpenMontage worker no longer reads `AVATAR_PROVIDER`. The YouTube voiceover depends only on `YT_VOICE_ENGINE`: `mithi` (the default) speaks with Mithi on the worker's CPU, free, with no fal.ai call; `fal` uses the fal.ai voices, paid, and only when `FAL_KEY` is set. A test video without a voice comes only from `YT_WORKER_MODE=mock`, which never reaches the voice step. On the server: `AVATAR_PROVIDER=mock` and `YT_VOICE_ENGINE=mithi`.
+
+**Alternatives:** Setting `AVATAR_PROVIDER=fal` (or any value other than `mock`) for the worker only, in `docker-compose.server.yml`: works without a code change, but keeps a talking-head setting deciding the YouTube voice, the cause of the bug below.
+
+**Why:** On the server, YouTube videos were made with a silent voiceover (owner report, 2026-12-22). The worker treated `AVATAR_PROVIDER` as unset, which defaults to `mock`, and in mock it wrote a silent WAV before Mithi was ever tried; rebuilding the image could not change that. The owner wants `AVATAR_PROVIDER` kept at `mock` on the server so no talking-head call is paid by mistake, and the YouTube voice must not depend on it.
+
+**Trade-off:** A worker started with `YT_WORKER_MODE=openmontage` always makes a real voice now, even if the shell still says `AVATAR_PROVIDER=mock`; Mithi is free, so this costs nothing. `YT_VOICE_ENGINE=fal` with a key set is still a paid choice, made on purpose.
+
+**Validation:** `backend/tests/test_youtube_mithi_voice.py` (with `AVATAR_PROVIDER` set to mock, fal or nothing, the worker does not read it, speaks with Mithi and makes no network call even with a key present; Mithi without a fal key; the fal engine without a key) and `backend/tests/test_claude_cli_and_scheduler.py` (Claude on or off without the provider) — `MOCK-VERIFIED`. Not verified: a video made on the server after deploying this.

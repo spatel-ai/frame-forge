@@ -289,9 +289,8 @@ def test_worker_planner_uses_cli_and_never_falls_back_offline(fake_claude, monke
 def test_worker_settings_claude_mode(fake_claude, monkeypatch) -> None:
     monkeypatch.setenv("CLAUDE_CLI_PATH", fake_claude["path"])
     monkeypatch.delenv("AVATAR_CLAUDE_MODE", raising=False)
-    assert WorkerSettings(provider="mock").claude_cli == fake_claude["path"]  # D-092
-    assert WorkerSettings(provider="fal").claude_cli == fake_claude["path"]
-    assert WorkerSettings(provider="fal", claude_mode_setting="mock").claude_cli == ""
+    assert WorkerSettings().claude_cli == fake_claude["path"]  # D-092
+    assert WorkerSettings(claude_mode_setting="mock").claude_cli == ""
 
 
 # ---- Scheduler ------------------------------------------------------------------------------
