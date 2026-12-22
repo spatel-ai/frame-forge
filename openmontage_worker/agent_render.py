@@ -49,6 +49,31 @@ NARRATION_SYSTEM_PROMPT = (
 )
 
 
+def _first_json_object(text: str) -> Any:
+    """The JSON answer in Claude's reply: the whole reply, a ```json block, or the first JSON
+    object inside a reply that has a sentence around it. None when there is no JSON."""
+    cleaned = text.strip()
+    fenced = _JSON_FENCE_RE.match(cleaned)
+    if fenced:
+        cleaned = fenced.group(1).strip()
+    try:
+        return json.loads(cleaned)
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    start = cleaned.find("{")
+    while start != -1:
+        try:
+            value, _end = decoder.raw_decode(cleaned, start)
+        except ValueError:
+            start = cleaned.find("{", start + 1)
+            continue
+        if isinstance(value, dict):
+            return value
+        start = cleaned.find("{", start + 1)
+    return None
+
+
 class AgentRenderError(RuntimeError):
     """The agent run did not produce a usable video. The message is for logs, not customers."""
 
@@ -90,14 +115,9 @@ def write_narration_sync(
         timeout_seconds=timeout_seconds,
         label="claude narration",
     )
-    cleaned = res.text.strip()
-    fenced = _JSON_FENCE_RE.match(cleaned)
-    if fenced:
-        cleaned = fenced.group(1).strip()
-    try:
-        parsed = json.loads(cleaned)
-    except ValueError as exc:
-        raise AgentRenderError("Claude's narration was not valid JSON") from exc
+    parsed = _first_json_object(res.text)
+    if parsed is None:
+        raise AgentRenderError("Claude's narration was not valid JSON")
     if not isinstance(parsed, dict):
         raise AgentRenderError("Claude's narration was not a JSON object")
     narration = parsed.get("narration")
