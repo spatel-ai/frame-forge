@@ -343,5 +343,6 @@ def make_video_with_agent(
             finish_silent_video(produced, output_path)
     finally:
         shutil.rmtree(inbox, ignore_errors=True)
-    _remove_project(repo_dir, project_id, run_as_user)
+        # Success or failure, the project folder goes: the log line holds the reason.
+        _remove_project(repo_dir, project_id, run_as_user)
     return result

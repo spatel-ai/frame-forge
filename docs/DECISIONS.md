@@ -1505,3 +1505,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** A video can now take up to about 40 minutes in the page step, and up to twice that if the page fails the quality check and is rewritten once. A Claude call that is truly stuck holds the worker for up to 40 minutes before the job fails and the credits are returned. Long page calls use more of the Claude subscription's usage. This does not make videos faster.
 
 **Validation:** `backend/tests/test_youtube_queue_and_worker.py` — the planner call gets 600 s and both page calls 2400 s; defaults, override and the above-0 check — `MOCK-VERIFIED`. Not verified: a real page call that needs more than 1200 s finishing under the new limit.
+
+## D-096 — The YouTube worker keeps only the finished video on disk
+
+**Status:** Accepted (agreed with the owner, 2026-12-18; built 2026-12-22) · 2026-12-22 · Area: worker
+
+**Choice:** After the standalone worker completes a job, it deletes every working file in `data/youtube/<job>/` (voice file, `compose_inputs.json`, `hyperframes/`, scene images) and keeps only `final.mp4`, which the backend serves from disk. When S3 is on, the local `final.mp4` is deleted too, but only after the upload succeeded and the job was marked completed by this worker. A failed job's folder is deleted. Agent mode (D-093) now also deletes its OpenMontage project folder (`projects/ff-<job>`) when the run fails, not only when it succeeds. A worker whose lease was taken over by another worker does not delete anything, since that worker may be making the same video in the same folder. A cleanup error is logged and never fails a job.
+
+**Alternatives:** Keep everything (disk fills with files nobody uses); keep the failed job's files for debugging (the FAILED log line already holds the reason; agreed that logs are enough); a separate scheduled cleanup job (more moving parts for the same result).
+
+**Why:** Owner request: working files take disk space and no one reads them after the video is made. With S3 on, the job record has no local file name, so the backend never serves the local copy.
+
+**Trade-off:** A failed job can no longer be inspected from its files; only the log line remains. The backend's own in-process render path (`backend/app/youtube/service.py`, used when the backend renders jobs itself) is not changed.
+
+**Validation:** `backend/tests/test_youtube_queue_and_worker.py::test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3` (only `final.mp4` kept without S3; folder deleted after a successful upload, and the file was present at upload time; failed render and failed upload leave no folder; a taken-over job is left alone), plus the Atelier and agent-mode end-to-end tests (only `final.mp4` left; agent project folder removed after a FAILED reply) — `MOCK-VERIFIED`. Turning the cleanup off makes these three tests fail. Not verified: a real S3 upload followed by deletion on the deployed worker.

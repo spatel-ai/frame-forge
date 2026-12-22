@@ -222,6 +222,7 @@ def _fake_agent(calls: list[dict[str, object]], *, video_seconds: float, final_l
         calls.append(kwargs)
         prompt = str(kwargs["prompt"])
         project_id = prompt.split("Project id: ")[1].split(" ")[0]
+        (Path(kwargs["cwd"]) / "projects" / project_id).mkdir(parents=True, exist_ok=True)
         if final_line.startswith("DONE projects/"):
             _make_video(
                 Path(kwargs["cwd"]) / "projects" / project_id / "renders" / "final.mp4",
@@ -296,6 +297,7 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
     assert done["plan_json"]["author_mode"] == "agent"
     final = data / "youtube" / job["id"] / "final.mp4"
     kinds, seconds = _streams(final)
+    assert [p.name for p in final.parent.iterdir()] == ["final.mp4"]  # voice file cleaned up
     assert kinds == {"video", "audio"} and seconds >= 14.9
     assert len(narration_calls) == 1 and len(agent_calls) == 1
     call = agent_calls[0]
@@ -317,6 +319,9 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
     failed = service.store.get(job2["id"])
     assert failed is not None and failed["status"] == FAILED
     assert failed["error"] == "We could not render this video. Please try again."
+    # The failed run's project folder and the job's folder are both gone.
+    assert not (repo / "projects" / agent_render.project_id_for(job2["id"])).exists()
+    assert not (data / "youtube" / job2["id"]).exists()
 
     # 3. The agent says DONE but no video exists: the job fails, never Ready.
     monkeypatch.setattr(

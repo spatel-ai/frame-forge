@@ -11,6 +11,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -112,7 +113,8 @@ class StandaloneWorker:
         output_path: Path,
         actual_cost_usd: float,
         plan_json: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
+        """Save the video and mark the job completed. True when this worker completed it."""
         now = datetime.now(timezone.utc)
         output_key: str | None = None
         output_file: str | None = output_path.name
@@ -192,6 +194,15 @@ class StandaloneWorker:
                         "user_id": job["user_id"],
                     },
                 )
+        return bool(res.rowcount)
+
+    def _owns(self, job_id: str) -> bool:
+        """Whether this worker still holds the job (its lease was not taken over)."""
+        with self.engine.connect() as conn:
+            holder = conn.execute(
+                text("SELECT worker_id FROM youtube_jobs WHERE id = :job_id"), {"job_id": job_id}
+            ).scalar()
+        return holder == self.worker_id
 
     def _fail_job(self, job: dict[str, Any], error: str, *, capture_charge: bool) -> None:
         now = datetime.now(timezone.utc)
@@ -290,12 +301,15 @@ class StandaloneWorker:
         try:
             outcome = render_youtube_job(job, work_dir, self.settings)
             log.info("youtube %s | [4/5] saving the video", job["id"])
-            self._complete_job(
+            completed = self._complete_job(
                 job,
                 outcome.output_path,
                 outcome.actual_cost_usd,
                 plan_json=outcome.plan_json,
             )
+            if completed:
+                keep = None if self.settings.s3_bucket else outcome.output_path.name
+                _clean_work_dir(work_dir, keep=keep)
             log.info(
                 "youtube %s | [5/5] completed in %.0fs, cost $%.4f",
                 job["id"],
@@ -306,12 +320,17 @@ class StandaloneWorker:
             log.exception(
                 "youtube %s | FAILED after %.0fs: %s", job["id"], time.monotonic() - started, exc
             )
+            # Only the worker that still holds the job may delete its folder: after a lost lease
+            # another worker may be making the same video in it.
+            owned = self._owns(job["id"])
             # The reason is in the FAILED log line; never store raw render output for customers.
             self._fail_job(
                 job,
                 "We could not render this video. Please try again.",
                 capture_charge=(job.get("tier") == "premium"),
             )
+            if owned:
+                _clean_work_dir(work_dir, keep=None)
         finally:
             done.set()
             hb.join(timeout=2)
@@ -326,6 +345,27 @@ class StandaloneWorker:
                 worked = False
             if not worked:
                 self._stop.wait(self.settings.poll_interval_seconds)
+
+
+def _clean_work_dir(work_dir: Path, *, keep: str | None) -> None:
+    """Delete a finished job's working files. `keep` names the one file to keep (the video the
+    backend serves from disk); None deletes the whole folder (the video is in S3, or the job
+    failed and the log line has the reason). Never fails the job: a leftover file is only disk."""
+    try:
+        if keep is None:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            return
+        if not work_dir.is_dir():
+            return
+        for child in work_dir.iterdir():
+            if child.name == keep:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+    except OSError:
+        log.warning("Could not clean the working folder %s", work_dir)
 
 
 def run_scaler(settings: WorkerSettings, *, stop_event: threading.Event) -> None:
