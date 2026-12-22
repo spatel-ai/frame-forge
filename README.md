@@ -77,9 +77,11 @@ to refresh it, download the sheet as CSV over that file and copy it to
 `openmontage_worker/reference/`). References are technique only; their characters are never copied.
 
 **Three ways to make a video (D-098).** The customer picks one on the YouTube page: **Standard**
-(the single-call page below), **Studio** (agent mode, next paragraph) or **Cinematic** (D-099:
-Studio's agent run with a true-3D brief, a GLSL distance-field scene like the local Moon video,
-rendered on a GPU). Cinematic is off unless `YT_CINEMATIC_ENABLED=true` (backend) and the
+(the single-call page below), **Studio** (agent mode, next paragraph) or **Cinematic** (D-099,
+D-100: Studio's agent run with a true-3D brief: the world and characters are one GLSL
+distance-field scene like the local Moon video, filmed by a three.js camera, rendered on a GPU;
+three.js must be installed in OpenMontage's `remotion-composer`, which the worker image does, and
+locally: `npm install --no-save three@0.180.0 @react-three/fiber@8.18.0 @remotion/three@4.0.484`). Cinematic is off unless `YT_CINEMATIC_ENABLED=true` (backend) and the
 worker has `YT_RENDER_GL` set (`angle`, `angle-egl`, `egl` or `vulkan`); until then the page shows
 it as "Coming soon" and the API refuses it. The choice is saved on the job
 and the schedule as `mode`; the price is the same for Standard and Studio for now. Studio is

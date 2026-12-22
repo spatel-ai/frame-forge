@@ -113,10 +113,11 @@ class WorkerSettings:
     )
     # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
     claude_model: str = CLAUDE_MODEL
-    # Cinematic (D-099): the WebGL renderer Remotion uses on this worker's GPU. Empty means no GPU,
-    # and a Cinematic job fails at once instead of rendering on the CPU (about 400 s a frame).
+    # Cinematic (D-099, D-100): the WebGL renderer Remotion uses on this worker's GPU. Empty
+    # means no GPU, and a Cinematic job fails at once instead of rendering on the CPU (about 400 s
+    # a frame).
     render_gl: str = field(default_factory=lambda: os.getenv("YT_RENDER_GL", "").strip().lower())
-    # A Cinematic run also renders 3D, so it gets its own, longer limit.
+    # A Cinematic run also builds and renders 3D, so it gets its own, longer limit.
     cinematic_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("YT_CINEMATIC_TIMEOUT_SECONDS", "7200"))
     )

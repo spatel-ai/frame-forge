@@ -564,10 +564,22 @@ def test_worker_gpu_setting_allows_only_gpu_renderers():
         WorkerSettings(cinematic_timeout_seconds=0)
 
 
-def test_cinematic_prompt_asks_for_true_3d_on_the_gpu_and_studio_does_not():
-    """D-099: the Cinematic brief asks for a GLSL distance-field 3D scene rendered with the
-    worker's GPU renderer, never on the CPU, within the run's time limit; Studio's prompt sets
-    no visual style."""
+def _fake_openmontage(tmp_path, with_three=True):
+    """An OpenMontage folder with (or without) three.js installed in remotion-composer."""
+    repo = tmp_path / "openmontage"
+    modules = repo / "remotion-composer" / "node_modules"
+    for pkg in agent_render.THREE_PACKAGES if with_three else ():
+        (modules / pkg).mkdir(parents=True)
+        (modules / pkg / "package.json").write_text("{}")
+    repo.mkdir(parents=True, exist_ok=True)
+    return repo
+
+
+def test_cinematic_prompt_asks_for_a_shader_world_filmed_by_a_three_js_camera():
+    """D-099, D-100: the Cinematic brief asks for the GLSL distance-field world and characters,
+    drawn on a full-screen quad, filmed by a three.js camera whose matrices reach the shader every
+    frame, with frame-driven moves, on the worker's GPU renderer and within the time limit; Studio
+    sets no visual style."""
     common = {
         "project_id": "ff-abc",
         "prompt": "A fox tries to catch a falling star",
@@ -581,8 +593,13 @@ def test_cinematic_prompt_asks_for_true_3d_on_the_gpu_and_studio_does_not():
     cinematic = agent_render.build_agent_prompt(
         **common, cinematic_gl="angle", time_limit_minutes=120
     )
-    assert "GLSL" not in studio and "--gl=" not in studio
+    assert "GLSL" not in studio and "--gl=" not in studio and "three.js" not in studio
     assert "distance-field" in cinematic and "GLSL" in cinematic
+    assert "PerspectiveCamera" in cinematic and "CatmullRomCurve3" in cinematic
+    assert "full-screen quad" in cinematic and "toneMapped={false}" in cinematic
+    assert "matrixWorld and projectionMatrixInverse" in cinematic
+    assert "from the frame number" in cinematic
+    assert "No downloaded models" in cinematic
     assert "--gl=angle" in cinematic and "Never use swangle or swiftshader" in cinematic
     assert "within 120 minutes" in cinematic
     assert "never a known character" in cinematic
@@ -591,13 +608,21 @@ def test_cinematic_prompt_asks_for_true_3d_on_the_gpu_and_studio_does_not():
     assert "A fox tries to catch a falling star" in cinematic
 
 
+def test_cinematic_stops_clearly_when_three_js_is_not_installed(tmp_path):
+    """D-100: the worker checks three.js in OpenMontage's remotion-composer before the agent
+    starts and names what is missing."""
+    agent_render.check_three_installed(_fake_openmontage(tmp_path / "ok"))
+    with pytest.raises(agent_render.AgentRenderError, match="three.js.*@remotion/three"):
+        agent_render.check_three_installed(_fake_openmontage(tmp_path / "no", with_three=False))
+
+
 @needs_ffmpeg
 def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
     database_url, tmp_path, monkeypatch
 ):
-    """D-099 end to end on the worker (mock Claude): a Cinematic job on a worker with
-    YT_RENDER_GL=angle runs the agent with the 3D brief, --gl=angle and the Cinematic time limit,
-    and completes like a Studio job."""
+    """D-099, D-100 end to end on the worker (mock Claude): a Cinematic job on a worker with
+    YT_RENDER_GL=angle and three.js installed runs the agent with the shader-and-camera brief,
+    --gl=angle and the Cinematic time limit, and completes like a Studio job."""
     engine = create_engine(database_url)
     _seed_user(engine, "u-cin", 200)
     settings = Settings(
@@ -607,8 +632,7 @@ def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
         youtube_cinematic_enabled=True,
     )
     service = YouTubeService(settings, engine, MockProvider(settings))
-    repo = tmp_path / "openmontage"
-    repo.mkdir()
+    repo = _fake_openmontage(tmp_path)
     data = tmp_path / "data"
     data.mkdir()
     narration_calls: list[dict[str, object]] = []
@@ -649,3 +673,4 @@ def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
     assert call["timeout_seconds"] == 5400
     prompt = str(call["prompt"])
     assert "--gl=angle" in prompt and "distance-field" in prompt and "within 90 minutes" in prompt
+    assert "PerspectiveCamera" in prompt
