@@ -130,7 +130,8 @@ def build_agent_prompt(
 
     The choices are the ones the local runs made (character-animation, Remotion, atelier, no
     music, full-run pre-authorization). Studio sets no visual style. Cinematic (cinematic_gl set,
-    D-099) adds the true-3D look of the local Moon video and renders WebGL on the GPU.
+    D-099) adds the true-3D look of the local Moon video, a moving film camera made with
+    Remotion's own tools (D-103), and renders WebGL on the GPU.
     """
     length = f"{seconds:.1f}"
     cinematic = ""
@@ -138,9 +139,23 @@ def build_agent_prompt(
         cinematic = f"""
 8. look: cinematic true 3D. Write the world as one distance-field (ray-marched) scene in GLSL,
    traced per pixel inside Remotion: tactile forms lit like a feature film (a warm key light, a
-   rim light, soft fill, real soft shadows and occlusion), depth of field, gentle bloom, and
-   several camera setups rather than one locked view. No downloaded models, textures or stock
-   components. Characters are original; never a known character, brand or franchise.
+   rim light, soft fill, real soft shadows and occlusion), depth of field and gentle bloom.
+   No downloaded models, textures or stock components.
+   Characters are original; never a known character, brand or franchise.
+   Camera: move it like a film camera, in every shot; never a locked view.
+   - Every frame, work out the camera's position and the point it looks at in TypeScript from
+     useCurrentFrame(), and pass both to the shader as uniforms; the shader builds each ray from
+     them. Keep the camera math in TypeScript with Remotion's interpolate and Easing (smooth
+     starts and stops, no jumps); do not add a 3D library.
+   - The look-at point follows the character the shot is about, so the camera keeps them framed.
+   - Pick a move for each shot from these five, using at least three different ones in the
+     video: dolly-in (slowly closer, for feelings and close-ups), orbit (around a character,
+     for reveals and rooms), tracking (alongside a moving character, for chases), crane-up
+     (rising from low to high, for wide views) and slow push (a gentle drift forward, for calm
+     scenes and talk).
+   - Keep moves slow enough to watch, never through the ground or an object, and the main
+     character inside the frame; check this in your preview stills.
+   - Drive every motion and camera move from the frame number, never from the clock.
 9. GPU rendering: this machine renders WebGL on its GPU. Pass --gl={cinematic_gl} to every
    Remotion still and render command. Never use swangle or swiftshader: they render on the CPU,
    far too slowly. The whole run must finish within {time_limit_minutes} minutes, so time one

@@ -1575,3 +1575,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** Agent runs have no percentage, because the number of steps is not known ahead; the messages are a best guess from tool names and may repeat when the agent redoes work. The backend's in-process worker (development, `YT_IN_PROCESS_WORKER=true`) does not report progress; the customer sees the status only, as before.
 
 **Validation:** `backend/tests/test_youtube_progress.py` (fixed messages without the tool input, the agent stream driving them, dedupe, the 40 cap, throttled saving and the final flush, only the holding worker writing, the worker saving steps end to end and marking a restart, the list and detail answers, dropping malformed items, migration 0024 up and down) and `frontend/src/features/youtube/JobProgress.test.tsx` (newest step while active, all steps on Details, Details only for a finished job, nothing without progress, a plain message when the steps cannot be loaded, elapsed-time format) — `MOCK-VERIFIED`. Not verified: a real Studio or Cinematic run showing its steps in the browser.
+
+## D-103 — Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js
+
+**Status:** Proposed — for the owner's comparison of 5 prompts against the three.js hybrid · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.
+
+**Alternatives:** D-099 as it was (one line: "several camera setups rather than one locked view"; the camera mostly stood still between cuts). The three.js hybrid (a three.js camera for the same shader scene, proposed on branch `feat/cinematic-threejs`).
+
+**Why:** Owner (2026-12-22): if the camera movement of the three.js video can be had from the prompt alone, three.js is over-engineering. The D-099 brief said almost nothing about the camera while the hybrid's brief described it in detail, so a comparison of the two measured the instructions, not three.js. With this change both briefs ask for the same camera; only the tool differs.
+
+**Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.

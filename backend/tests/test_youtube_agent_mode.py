@@ -591,6 +591,33 @@ def test_cinematic_prompt_asks_for_true_3d_on_the_gpu_and_studio_does_not():
     assert "A fox tries to catch a falling star" in cinematic
 
 
+def test_cinematic_prompt_asks_for_a_moving_film_camera_without_a_3d_library():
+    """D-103: the shader Cinematic brief asks for a camera moved every frame from TypeScript
+    (position and look-at point as uniforms, Remotion's interpolate and Easing), five named
+    moves with at least three used, safe framing checked in stills, frame-driven motion, and no
+    3D library; Studio gets none of it."""
+    common = {
+        "project_id": "ff-abc",
+        "prompt": "A rabbit looks for his carrot",
+        "language": "English",
+        "style_hint": "animated-explainer",
+        "narration": "",
+        "audio_path": None,
+        "seconds": 30.0,
+    }
+    studio = agent_render.build_agent_prompt(**common)
+    cinematic = agent_render.build_agent_prompt(**common, cinematic_gl="angle")
+    for move in ("dolly-in", "orbit", "tracking", "crane-up", "slow push"):
+        assert move in cinematic and move not in studio
+    assert "useCurrentFrame()" in cinematic and "uniforms" in cinematic
+    assert "interpolate and Easing" in cinematic and "at least three different" in cinematic
+    assert "never through the ground" in cinematic and "preview stills" in cinematic
+    assert "never from the clock" in cinematic
+    assert "do not add a 3D library" in cinematic
+    assert "three.js" not in cinematic and "THREE" not in cinematic
+    assert "never a locked view" in cinematic
+
+
 @needs_ffmpeg
 def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
     database_url, tmp_path, monkeypatch

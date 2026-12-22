@@ -1087,5 +1087,16 @@
     "trade_off": "Agent runs have no percentage, because the number of steps is not known ahead; the messages are a best guess from tool names and may repeat when the agent redoes work. The backend's in-process worker (development, `YT_IN_PROCESS_WORKER=true`) does not report progress; the customer sees the status only, as before.",
     "validation": "`backend/tests/test_youtube_progress.py` (fixed messages without the tool input, the agent stream driving them, dedupe, the 40 cap, throttled saving and the final flush, only the holding worker writing, the worker saving steps end to end and marking a restart, the list and detail answers, dropping malformed items, migration 0024 up and down) and `frontend/src/features/youtube/JobProgress.test.tsx` (newest step while active, all steps on Details, Details only for a finished job, nothing without progress, a plain message when the steps cannot be loaded, elapsed-time format) — `MOCK-VERIFIED`. Not verified: a real Studio or Cinematic run showing its steps in the browser.",
     "date": "2026-12-22"
+  },
+  {
+    "id": "D-103",
+    "decision": "Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js",
+    "status": "Proposed — for the owner's comparison of 5 prompts against the three.js hybrid",
+    "waiting_on": "",
+    "area": "Youtube, worker",
+    "choice": "The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.",
+    "trade_off": "The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.",
+    "validation": "`backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.",
+    "date": "2026-12-22"
   }
 ]
