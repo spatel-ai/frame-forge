@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -121,13 +122,28 @@ def build_agent_prompt(
     narration: str,
     audio_path: Path | None,
     seconds: float,
+    cinematic_gl: str = "",
+    time_limit_minutes: int = 60,
 ) -> str:
     """The task for the agent: OpenMontage's own process, with the requester's standing choices.
 
     The choices are the ones the local runs made (character-animation, Remotion, atelier, no
-    music, full-run pre-authorization); nothing here sets a visual style.
+    music, full-run pre-authorization). Studio sets no visual style. Cinematic (cinematic_gl set,
+    D-099) adds the true-3D look of the local Moon video and renders WebGL on the GPU.
     """
     length = f"{seconds:.1f}"
+    cinematic = ""
+    if cinematic_gl:
+        cinematic = f"""
+8. look: cinematic true 3D. Write the world as one distance-field (ray-marched) scene in GLSL,
+   traced per pixel inside Remotion: tactile forms lit like a feature film (a warm key light, a
+   rim light, soft fill, real soft shadows and occlusion), depth of field, gentle bloom, and
+   several camera setups rather than one locked view. No downloaded models, textures or stock
+   components. Characters are original; never a known character, brand or franchise.
+9. GPU rendering: this machine renders WebGL on its GPU. Pass --gl={cinematic_gl} to every
+   Remotion still and render command. Never use swangle or swiftshader: they render on the CPU,
+   far too slowly. The whole run must finish within {time_limit_minutes} minutes, so time one
+   1080p still early and keep the scene light enough for the full render to fit."""
     if narration and audio_path is not None:
         sound = f"""4. Narration: already recorded by the requester's voice service. It is the only
    narration. Do not generate speech and do not change or re-time the audio.
@@ -139,6 +155,10 @@ def build_agent_prompt(
         sound = f"""4. No narration: the requester wants the story told visually, without a voice.
    Do not generate speech. The video runs {length} seconds."""
         deliverable_sound = "with no narration"
+    review_and_look = (
+        "7. Do not open the Backlot board or a browser for review; review renders and frames"
+        " yourself." + cinematic
+    )
     return f"""Make one finished video with OpenMontage, in this repository, from start to finish.
 
 Read AGENT_GUIDE.md first, then follow it and the skills it points to, exactly as you would for a
@@ -154,7 +174,7 @@ project's decision_log when the run starts.
 {sound}
 5. music_source: none.
 6. Use only OpenMontage's local tools. Do not call paid providers and do not look for API keys.
-7. Do not open the Backlot board or a browser for review; review renders and frames yourself.
+{review_and_look}
 
 Project id: {project_id} (initialize the project with exactly this id).
 Deliverable: projects/{project_id}/renders/final.mp4, 1920x1080 landscape, at least {length}
@@ -285,6 +305,55 @@ def _remove_project(repo_dir: Path, project_id: str, run_as_user: str) -> None:
             shutil.rmtree(target, ignore_errors=True)
 
 
+# Remotion's webpack build cache. It only speeds up the next bundle, so clearing it never changes a
+# video. node_modules/.remotion (the headless browser) is a different folder and is never touched.
+REMOTION_CACHE_PARTS = ("remotion-composer", "node_modules", ".cache")
+
+
+def _folder_bytes(path: Path) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def trim_remotion_cache(repo_dir: Path, run_as_user: str, max_gb: int) -> bool:
+    """Clear Remotion's build cache when it is over max_gb (D-097). Called only before a job
+    starts, never during a render; each worker container has its own OpenMontage copy. Never
+    fails the job: a cache left in place only uses disk. True when it was cleared."""
+    cache = repo_dir.joinpath(*REMOTION_CACHE_PARTS)
+    try:
+        if not cache.is_dir() or cache.is_symlink():
+            return False
+        size = _folder_bytes(cache)
+        if size <= max_gb * 1024**3:
+            return False
+        log.info(
+            "Remotion cache is %.1f GB, over the %d GB limit; clearing it before this job",
+            size / 1024**3,
+            max_gb,
+        )
+        if run_as_user:
+            # The agent made these files; the image's sudoers allows exactly this one command.
+            subprocess.run(  # noqa: S603 - argument list, no shell
+                ["sudo", "-n", "-u", run_as_user, "/usr/bin/rm", "-rf", "--", str(cache)],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        else:
+            shutil.rmtree(cache, ignore_errors=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        log.warning("Could not clear the Remotion cache at %s", cache)
+        return False
+
+
 def make_video_with_agent(
     *,
     job: dict[str, Any],
@@ -297,6 +366,8 @@ def make_video_with_agent(
     audio_path: Path | None,
     seconds: float,
     output_path: Path,
+    remotion_cache_max_gb: int = 2,
+    cinematic_gl: str = "",
 ) -> ClaudeAgentResult:
     """Run the agent and leave the finished video at output_path: with the Frameforge narration
     when there is one, else as the agent made it (the customer asked for no voice)."""
@@ -305,6 +376,7 @@ def make_video_with_agent(
     project_id = project_id_for(str(job.get("id") or ""))
     # A job retried after a worker crash starts clean.
     _remove_project(repo_dir, project_id, run_as_user)
+    trim_remotion_cache(repo_dir, run_as_user, remotion_cache_max_gb)
     inbox = Path(tempfile.mkdtemp(prefix="ff-agent-"))
     try:
         # The agent may run as another user, which cannot read /data: hand it a readable copy.
@@ -325,6 +397,8 @@ def make_video_with_agent(
                 narration=narration,
                 audio_path=shared_audio,
                 seconds=seconds,
+                cinematic_gl=cinematic_gl,
+                time_limit_minutes=max(1, int(timeout_seconds // 60)),
             ),
             cwd=repo_dir,
             timeout_seconds=timeout_seconds,

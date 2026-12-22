@@ -76,14 +76,23 @@ the 3 closest entries of the Cartoon Shorts Reference Library
 to refresh it, download the sheet as CSV over that file and copy it to
 `openmontage_worker/reference/`). References are technique only; their characters are never copied.
 
-**Agent mode: OpenMontage's full pipeline (D-093, the worker's default).** The OpenMontage worker
+**Three ways to make a video (D-098).** The customer picks one on the YouTube page: **Standard**
+(the single-call page below), **Studio** (agent mode, next paragraph) or **Cinematic** (D-099:
+Studio's agent run with a true-3D brief, a GLSL distance-field scene like the local Moon video,
+rendered on a GPU). Cinematic is off unless `YT_CINEMATIC_ENABLED=true` (backend) and the
+worker has `YT_RENDER_GL` set (`angle`, `angle-egl`, `egl` or `vulkan`); until then the page shows
+it as "Coming soon" and the API refuses it. The choice is saved on the job
+and the schedule as `mode`; the price is the same for Standard and Studio for now. Studio is
+offered only where the OpenMontage worker makes videos (`YT_IN_PROCESS_WORKER=false`) or in mock
+mode.
+
+**Agent mode: OpenMontage's full pipeline (D-093, the Studio option).** The OpenMontage worker
 makes a video the way a local OpenMontage run does: Claude writes the narration, Frameforge makes
 the voice, then Claude Code runs as an agent inside the OpenMontage repository and follows its
 `AGENT_GUIDE.md` and skills through the `character-animation` pipeline (Remotion, atelier, all
 approval gates pre-authorized), and the worker lays the Frameforge voice onto the agent's video.
 A prompt that asks for no narration gets a video with no voice, told visually. No house cast or style rules are sent in this mode. One video can take tens of minutes and uses
-several times more Claude usage than a single call. Settings: `YT_AUTHOR_MODE` (`agent`, or
-`atelier` for the older single-call page), `YT_AGENT_TIMEOUT_SECONDS` (default 3600) and
+several times more Claude usage than a single call. Settings: `YT_AGENT_TIMEOUT_SECONDS` (default 3600) and
 `YT_AGENT_USER` (the worker image sets `agent`: a separate user with no access to `/data` and no
 secrets in its environment; leave it empty on a developer machine). To run agent mode locally,
 run the worker (`YT_IN_PROCESS_WORKER=false`, then `python -m openmontage_worker.worker`); the

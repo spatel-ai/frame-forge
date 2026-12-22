@@ -1043,5 +1043,38 @@
     "trade_off": "A failed job can no longer be inspected from its files; only the log line remains. The backend's own in-process render path (`backend/app/youtube/service.py`, used when the backend renders jobs itself) is not changed.",
     "validation": "`backend/tests/test_youtube_queue_and_worker.py::test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3` (only `final.mp4` kept without S3; folder deleted after a successful upload, and the file was present at upload time; failed render and failed upload leave no folder; a taken-over job is left alone), plus the Atelier and agent-mode end-to-end tests (only `final.mp4` left; agent project folder removed after a FAILED reply) — `MOCK-VERIFIED`. Turning the cleanup off makes these three tests fail. Not verified: a real S3 upload followed by deletion on the deployed worker.",
     "date": "2026-12-22"
+  },
+  {
+    "id": "D-097",
+    "decision": "Remotion's build cache in agent mode is capped at 2 GB",
+    "status": "Accepted",
+    "waiting_on": "",
+    "area": "Worker",
+    "choice": "Before each agent-mode job (D-093), the worker measures Remotion's webpack build cache, `/openmontage/remotion-composer/node_modules/.cache`, and deletes it when it is over `YT_REMOTION_CACHE_MAX_GB` (default 2, at least 1). The agent creates those files as user `agent`, so the worker deletes them through one new sudoers rule naming that exact path, with no wildcard. `node_modules/.remotion` (the headless browser) is never touched. A failure to clear is logged and never stops the job.",
+    "trade_off": "The first job after a clear rebuilds the bundle and is slower; by how much is not measured. Measuring the folder adds a short walk of its files before each agent job.",
+    "validation": "`backend/tests/test_youtube_agent_mode.py` — kept under the limit, cleared over it with the browser folder kept, the exact sudo command as the agent user, a failure not raised, and the Dockerfile's sudo rule matching the deleted path — `MOCK-VERIFIED`. The sudoers rules were checked with `visudo -c` (parsed OK). Not verified: a clear inside the built worker image, and the slowdown of the next render.",
+    "date": "2026-12-22"
+  },
+  {
+    "id": "D-098",
+    "decision": "The customer chooses how a YouTube video is made: Standard, Studio or Cinematic",
+    "status": "Accepted",
+    "waiting_on": "",
+    "area": "Youtube, worker, frontend",
+    "choice": "A new per-job field `mode` (`standard`, `studio`, `cinematic`) on `youtube_jobs` and `youtube_schedules` (migration 0023; existing rows become `standard`; a check constraint refuses other values). The YouTube page shows the three as cards from `GET /youtube/config` (`modes`: id, label, description, available). **Standard** is the single-call page (D-092). **Studio** (\"Full creative process for richer animation\") is agent mode (D-093). **Cinematic** (\"Film-like 3D video. Coming soon.\") is not available: the card is disabled and the API refuses it with 422 before any credits are held, because it needs a GPU (owner: a business decision for the client). Studio is available only where the OpenMontage worker makes videos (`YT_IN_PROCESS_WORKER=false`), or in mock mode, since the backend's in-process worker has no agent mode. The worker picks the path from the job's `mode`; a `cinematic` job that reaches it fails instead of being made another way. The worker setting `YT_AUTHOR_MODE` (D-093) is removed. Standard and Studio cost the same credits for now (owner: price is not a question yet). The website now uses the generated contract types for the YouTube routes, which were hand-written before.",
+    "trade_off": "One more migration; a teammate adding another migration on a parallel branch must re-point one of the two at merge. Labels and descriptions live in the backend (`_MODES` in `backend/app/youtube/service.py`) so the page has no hard-coded list.",
+    "validation": "`backend/tests/test_youtube_queue_and_worker.py` (migration: old rows become standard, unknown mode refused, downgrade; config lists the three, Cinematic not available, a job keeps its mode, Cinematic refused with no credits held, Studio not offered by the in-process worker; the worker sends Studio to the agent and Standard and old rows to the single call, and refuses Cinematic), `backend/tests/test_claude_cli_and_scheduler.py` (a Studio schedule makes Studio jobs; a Cinematic schedule is refused), the agent-mode tests now use Studio jobs, and `frontend/src/features/youtube/YouTubePage.test.tsx` (three cards, Cinematic disabled, the chosen mode is sent and shown in the list) — `MOCK-VERIFIED`. Not verified: a real Studio and a real Standard video from the website on the deployed worker.",
+    "date": "2026-12-22"
+  },
+  {
+    "id": "D-099",
+    "decision": "Cinematic is Studio's agent run with a true-3D brief, rendered on a GPU, behind a switch",
+    "status": "Accepted",
+    "waiting_on": "",
+    "area": "Youtube, worker",
+    "choice": "The Cinematic option (D-098) makes a video the way the local \"Moon\" video was made (`cartoon-moon-catcher`, 2026-12-15): the same agent run as Studio (OpenMontage's `character-animation` pipeline, Remotion), plus a brief asking for one distance-field (ray-marched) scene in GLSL traced per pixel in Remotion, film lighting, soft shadows, depth of field, bloom and several camera setups, with no downloaded models or stock components and only original characters. The agent must pass the worker's GPU renderer to every Remotion command (`--gl=<YT_RENDER_GL>`) and never use `swangle` or `swiftshader`, and it is told the run's time limit so it times one still early. It is off by default: the backend offers it only with `YT_CINEMATIC_ENABLED=true` (and only where the OpenMontage worker makes videos, or in mock mode); otherwise the page shows \"Coming soon\" and the API refuses it. The worker accepts `YT_RENDER_GL` only as `angle`, `angle-egl`, `egl` or `vulkan` (Remotion 4.0.484's GPU renderers, checked in the installed package); with it empty, a Cinematic job fails at once. Cinematic runs use `YT_CINEMATIC_TIMEOUT_SECONDS` (default 7200) instead of the Studio limit. Price: the same as Standard and Studio for now.",
+    "trade_off": "Slow even on a GPU: one 1080p frame of the Moon video took about 5.2 s on the laptop's Intel Iris Xe (`--gl=angle`), so a 30-second video's frames alone take about 78 minutes there; a server GPU's speed is not measured. More Claude usage than Studio (longer run). GPU access inside the worker's Docker container (device passthrough, the `agent` user's access to it) is not set up or verified.",
+    "validation": "`backend/tests/test_youtube_queue_and_worker.py` (off by default with \"Coming soon\" and refused; on: offered and queued as cinematic; never offered by the in-process worker; a Cinematic job on a worker without `YT_RENDER_GL` fails at once) and `backend/tests/test_youtube_agent_mode.py` (only GPU renderers accepted; the Cinematic prompt asks for the GLSL 3D scene, `--gl=angle`, never the CPU renderers, within the time limit, while Studio's sets no style; end to end, a Cinematic job runs the agent with `--gl=angle` and the Cinematic time limit) — `MOCK-VERIFIED`. Not verified: a real Cinematic video from the worker, on the laptop GPU or a server GPU.",
+    "date": "2026-12-22"
   }
 ]

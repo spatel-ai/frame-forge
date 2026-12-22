@@ -1084,6 +1084,12 @@ export interface components {
              */
             language: string;
             /**
+             * Mode
+             * @default standard
+             * @enum {string}
+             */
+            mode: "standard" | "studio" | "cinematic";
+            /**
              * Pipeline
              * @default animated-explainer
              * @enum {string}
@@ -1113,6 +1119,12 @@ export interface components {
              * @default English
              */
             language: string;
+            /**
+             * Mode
+             * @default standard
+             * @enum {string}
+             */
+            mode: "standard" | "studio" | "cinematic";
             /**
              * Pipeline
              * @default animated-explainer
@@ -1812,6 +1824,8 @@ export interface components {
             min_duration_seconds: number;
             /** Min Workers */
             min_workers: number;
+            /** Modes */
+            modes: components["schemas"]["YouTubeModeOut"][];
             /** Pipelines */
             pipelines: components["schemas"]["YouTubePipelineOut"][];
             /** Render Runtime */
@@ -1838,6 +1852,11 @@ export interface components {
             id: string;
             /** Language */
             language: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "standard" | "studio" | "cinematic";
             /**
              * Needs Review
              * @default false
@@ -1868,6 +1887,20 @@ export interface components {
             updated_at: string;
             /** Video Url */
             video_url?: string | null;
+        };
+        /** YouTubeModeOut */
+        YouTubeModeOut: {
+            /** Available */
+            available: boolean;
+            /** Description */
+            description: string;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "standard" | "studio" | "cinematic";
+            /** Label */
+            label: string;
         };
         /** YouTubePipelineOut */
         YouTubePipelineOut: {
@@ -1913,6 +1946,11 @@ export interface components {
             last_job_id?: string | null;
             /** Last Run At */
             last_run_at?: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "standard" | "studio" | "cinematic";
             /** Next Run At */
             next_run_at: string;
             /**

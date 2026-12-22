@@ -694,3 +694,23 @@ def test_claude_is_on_by_default_and_off_only_when_set(monkeypatch) -> None:
     assert Settings().claude_mode == "cli"
     monkeypatch.setenv("AVATAR_CLAUDE_MODE", "mock")
     assert Settings().claude_mode == "mock"
+
+
+def test_schedule_keeps_its_mode_and_refuses_cinematic(database_url, tmp_path):
+    """D-098: a Studio schedule makes Studio jobs; a Cinematic schedule is refused when created."""
+    from app.core.errors import ApiError
+
+    engine, scheduler = _scheduler(database_url, tmp_path)
+    _seed_user(engine, "u1", 500)
+    now = datetime.now(timezone.utc)
+    row = scheduler.create("u1", _sched_in(now - timedelta(minutes=1), mode="studio"))
+    assert scheduler.to_out(row).mode == "studio"
+    assert scheduler.run_due(now) == 1
+    after = scheduler.store.get_owned(row["id"], "u1")
+    assert after is not None
+    job = scheduler.youtube.store.get(after["last_job_id"])
+    assert job is not None and job["mode"] == "studio"
+
+    with pytest.raises(ApiError) as err:
+        scheduler.create("u1", _sched_in(now + timedelta(hours=1), mode="cinematic"))
+    assert err.value.status_code == 422 and "mode" in (err.value.fields or {})

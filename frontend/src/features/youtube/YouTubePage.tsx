@@ -12,9 +12,10 @@ import {
   youtubeJobsKey,
   youtubeQueueStatsKey,
   type YouTubeJob,
+  type YouTubeModeId,
 } from '../../api/client'
 import { Banner, EmptyState, Pill, Skeleton } from '../../components/feedback'
-import { Button, Select, TextArea, countChars } from '../../components/form'
+import { Button, Select, SelectableCard, SelectableCardGroup, TextArea, countChars } from '../../components/form'
 import { Card, ExpandableText } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
@@ -42,6 +43,10 @@ function statusLabel(job: YouTubeJob): string {
   if (job.status === 'uploading') return 'Saving video'
   if (job.status === 'completed') return 'Ready'
   return 'Failed'
+}
+
+function modeLabel(modes: { id: string; label: string }[] | undefined, id: string): string {
+  return modes?.find((m) => m.id === id)?.label ?? id
 }
 
 const MIN_PROMPT_CHARS = 10
@@ -100,6 +105,8 @@ export default function YouTubePage() {
   const [prompt, setPrompt] = useState('')
   const [language, setLanguage] = useState('English')
   const [duration, setDuration] = useState(30)
+  const [mode, setMode] = useState<YouTubeModeId>('standard')
+  const [modeError, setModeError] = useState<string | undefined>()
   const [fieldError, setFieldError] = useState<string | undefined>()
   const [formError, setFormError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -121,6 +128,7 @@ export default function YouTubePage() {
           language,
           pipeline: 'animated-explainer',
           tier: 'standard',
+          mode,
           target_duration_seconds: duration,
         },
         idempotencyKeyRef.current,
@@ -141,6 +149,9 @@ export default function YouTubePage() {
     onError: (err) => {
       if (err instanceof ApiError && err.fields.prompt) {
         setFieldError(err.fields.prompt)
+        setFormError(null)
+      } else if (err instanceof ApiError && err.fields.mode) {
+        setModeError(err.fields.mode)
         setFormError(null)
       } else {
         setFormError(errMsg(err))
@@ -212,6 +223,23 @@ export default function YouTubePage() {
       ) : (
         <Card padding="lg">
           <form className={styles.form} onSubmit={handleSubmit} noValidate>
+            <SelectableCardGroup legend="How to make it" error={modeError}>
+              {cfg.modes.map((m) => (
+                <SelectableCard
+                  key={m.id}
+                  value={m.id}
+                  label={m.label}
+                  description={m.description}
+                  checked={mode === m.id}
+                  disabled={!m.available}
+                  onChange={() => {
+                    setMode(m.id)
+                    setModeError(undefined)
+                  }}
+                />
+              ))}
+            </SelectableCardGroup>
+
             <TextArea
               label="Video topic or prompt"
               hint={`Describe your YouTube video idea (at least 10 characters and 2 words, up to ${MAX_PROMPT_CHARS} characters).`}
@@ -309,8 +337,8 @@ export default function YouTubePage() {
                     <div className={styles.jobMeta}>
                       <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
                       <p className={styles.jobSub}>
-                        {job.language} · {job.target_duration_seconds}s · {job.credits_held}{' '}
-                        credits
+                        {modeLabel(cfg?.modes, job.mode)} · {job.language} ·{' '}
+                        {job.target_duration_seconds}s · {job.credits_held} credits
                       </p>
                     </div>
                     <div className={styles.jobHeaderActions}>

@@ -9,6 +9,11 @@ import YouTubePage from './YouTubePage'
 const baseConfig: api.YouTubeConfig = {
   enabled: true,
   languages: ['English', 'Hindi', 'Punjabi'],
+  modes: [
+    { id: 'standard', label: 'Standard', description: 'A quick animated video.', available: true },
+    { id: 'studio', label: 'Studio', description: 'Full creative process for richer animation.', available: true },
+    { id: 'cinematic', label: 'Cinematic', description: 'Film-like 3D video. Coming soon.', available: false },
+  ],
   tiers: [
     {
       id: 'standard',
@@ -66,6 +71,7 @@ describe('YouTubePage', () => {
         status: 'queued',
         tier: body.tier,
         pipeline: body.pipeline,
+        mode: body.mode,
         language: body.language,
         prompt: body.prompt,
         target_duration_seconds: body.target_duration_seconds,
@@ -102,6 +108,7 @@ describe('YouTubePage', () => {
           language: 'English',
           pipeline: 'animated-explainer',
           tier: 'standard',
+          mode: 'standard',
           target_duration_seconds: 60,
         },
         expect.any(String),
@@ -154,6 +161,7 @@ describe('YouTubePage', () => {
       status: 'queued',
       tier: 'standard',
       pipeline: 'animated-explainer',
+      mode: 'standard',
       language: 'English',
       prompt: 'How battery storage scales',
       target_duration_seconds: 30,
@@ -188,6 +196,7 @@ describe('YouTubePage', () => {
         status: 'completed',
         tier: 'standard',
         pipeline: 'animated-explainer',
+        mode: 'standard',
         language: 'English',
         prompt: 'How solar panels convert light',
         target_duration_seconds: 30,
@@ -240,6 +249,7 @@ describe('YouTubePage', () => {
           status: 'queued',
           tier: 'standard',
           pipeline: 'animated-explainer',
+          mode: 'standard',
           language: 'English',
           prompt: longPrompt,
           target_duration_seconds: 30,
@@ -288,5 +298,59 @@ describe('YouTubePage', () => {
     await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
     expect(await screen.findByText('Keep your video idea to 4000 characters or fewer.')).not.toBeNull()
     expect(createSpy).not.toHaveBeenCalled()
+  })
+
+  it('offers Standard, Studio and a disabled Cinematic, and sends the chosen mode (D-098)', async () => {
+    vi.spyOn(api, 'getYouTubeConfig').mockResolvedValue(baseConfig)
+    vi.spyOn(api, 'getYouTubeQueueStats').mockResolvedValue({
+      queued: 0,
+      active: 0,
+      desired_workers: 1,
+      min_workers: 1,
+      max_workers: 3,
+    })
+    const jobs: api.YouTubeJob[] = []
+    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async () => ({ items: [...jobs] }))
+    const createSpy = vi.spyOn(api, 'createYouTubeJob').mockImplementation(async (body) => {
+      const created: api.YouTubeJob = {
+        id: 'yt-studio',
+        status: 'queued',
+        tier: body.tier ?? 'standard',
+        pipeline: body.pipeline ?? 'animated-explainer',
+        mode: body.mode ?? 'standard',
+        language: body.language ?? 'English',
+        prompt: body.prompt,
+        target_duration_seconds: body.target_duration_seconds ?? 30,
+        credits_held: 25,
+        credits_captured: false,
+        queue_position: 1,
+        video_url: null,
+        error: null,
+        needs_review: false,
+        created_at: '2026-12-22T00:00:00Z',
+        updated_at: '2026-12-22T00:00:00Z',
+      }
+      jobs.unshift(created)
+      return created
+    })
+
+    const user = userEvent.setup()
+    renderPage()
+
+    const standard = (await screen.findByRole('radio', { name: /Standard/ })) as HTMLInputElement
+    const studio = screen.getByRole('radio', { name: /Studio/ }) as HTMLInputElement
+    const cinematic = screen.getByRole('radio', { name: /Cinematic/ }) as HTMLInputElement
+    expect(standard.checked).toBe(true)
+    expect(cinematic.disabled).toBe(true)
+    expect(screen.getByText('Film-like 3D video. Coming soon.')).not.toBeNull()
+
+    await user.click(studio)
+    expect(studio.checked).toBe(true)
+    await user.type(screen.getByLabelText(/Video topic or prompt/), 'A fox tries to catch a falling star')
+    await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalled())
+    expect(createSpy.mock.calls[0][0].mode).toBe('studio')
+    expect(await screen.findByText(/Studio · English/)).not.toBeNull()
   })
 })

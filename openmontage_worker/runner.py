@@ -320,9 +320,13 @@ def render_youtube_job(
     target_duration = float(job.get("target_duration_seconds") or 30.0)
     paid_step = job.get("tier") == "premium"
     tag = f"youtube {job.get('id')}"
+    # How the customer chose to make it (D-098): studio = agent mode (D-093), standard = the
+    # single-call page (D-092). Rows from before the mode column count as standard.
+    mode = str(job.get("mode") or "standard")
     log.info(
-        "%s | [1/5] starting: %s, %s, %s, %ss (worker mode %s)",
+        "%s | [1/5] starting: %s mode, %s, %s, %s, %ss (worker mode %s)",
         tag,
+        mode,
         job.get("pipeline"),
         job.get("tier"),
         job.get("language"),
@@ -340,8 +344,18 @@ def render_youtube_job(
             plan_json=existing_plan,
         )
 
-    if settings.author_mode == "agent":
+    if mode == "studio":
         return _render_with_agent(job, work_dir, settings, output_path, target_duration, tag)
+    if mode == "cinematic":
+        if not settings.render_gl:
+            # Never fall back to the CPU (about 400 s a frame) or to another mode (D-099).
+            raise RuntimeError("Cinematic needs a GPU, and YT_RENDER_GL is not set on this worker")
+        return _render_with_agent(
+            job, work_dir, settings, output_path, target_duration, tag,
+            cinematic_gl=settings.render_gl,
+        )  # fmt: skip
+    if mode != "standard":
+        raise RuntimeError(f"video mode {mode!r} is not available on this worker")
 
     plan, plan_cost = (
         (existing_plan, 0.0)
@@ -501,8 +515,11 @@ def _render_with_agent(
     output_path: Path,
     target_duration: float,
     tag: str,
+    *,
+    cinematic_gl: str = "",
 ) -> RenderOutcome:
-    """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline."""
+    """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline.
+    Studio, or Cinematic when cinematic_gl names the GPU renderer (D-099)."""
     if settings.agent_user:
         lock_data_dir(settings.data_dir)
     existing_plan = job.get("plan_json")
@@ -546,22 +563,27 @@ def _render_with_agent(
         log.info("%s | [2/5] voiceover: none, the request asks for no narration", tag)
         seconds = target_duration
     log.info(
-        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs%s)",
+        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs%s%s)",
         tag,
         seconds,
         " of narration" if narration else ", no narration",
+        f", cinematic 3D on the GPU, --gl={cinematic_gl}" if cinematic_gl else "",
     )
     agent = make_video_with_agent(
         job=job,
         repo_dir=settings.openmontage_repo_dir,
         claude_cli=settings.claude_cli,
         model=settings.claude_model,
-        timeout_seconds=settings.agent_timeout_seconds,
+        timeout_seconds=(
+            settings.cinematic_timeout_seconds if cinematic_gl else settings.agent_timeout_seconds
+        ),
         run_as_user=settings.agent_user,
         narration=narration,
         audio_path=audio_path,
         seconds=seconds,
         output_path=output_path,
+        remotion_cache_max_gb=settings.remotion_cache_max_gb,
+        cinematic_gl=cinematic_gl,
     )
     return RenderOutcome(
         output_path=output_path,

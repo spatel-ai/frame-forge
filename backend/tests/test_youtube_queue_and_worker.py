@@ -542,7 +542,6 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
                 data_dir=tmp_path,
                 worker_mode="openmontage",
                 render_runtime="hyperframes",
-                author_mode="atelier",
                 provider="mock",
                 claude_mode_setting=mode,
                 claude_cli_path=sys.executable,
@@ -770,3 +769,181 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     fail_next.append(True)
     job_id = run(local)
     assert (tmp_path / "youtube" / job_id / "voiceover.wav").is_file()
+
+
+def test_mode_migration_adds_column_with_standard_for_old_rows(empty_schema, admin_engine):
+    """D-098: migration 0023 adds `mode` to jobs and schedules; existing rows become standard,
+    and the database refuses an unknown mode. Downgrade removes it."""
+    from sqlalchemy.exc import IntegrityError
+
+    cfg = empty_schema.alembic_config()
+    command.upgrade(cfg, "0022")
+    schema = empty_schema.name
+    now = datetime.now(timezone.utc)
+    with admin_engine.begin() as conn:
+        conn.execute(
+            text(
+                f'INSERT INTO "{schema}".users (id, email, name, password_hash, created_at) '
+                "VALUES ('u-old', 'old@example.com', 'old', 'hash', :now)"
+            ),
+            {"now": now},
+        )
+        conn.execute(
+            text(
+                f'INSERT INTO "{schema}".youtube_jobs (id, user_id, language, prompt, '
+                "credits_held, created_at, updated_at) "
+                "VALUES ('j-old', 'u-old', 'English', 'An old job', 25, :now, :now)"
+            ),
+            {"now": now},
+        )
+    command.upgrade(cfg, "0023")
+    with admin_engine.connect() as conn:
+        mode = conn.execute(
+            text(f"SELECT mode FROM \"{schema}\".youtube_jobs WHERE id = 'j-old'")
+        ).scalar_one()
+    assert mode == "standard"
+    cols = {c["name"] for c in inspect(admin_engine).get_columns("youtube_schedules", schema)}
+    assert "mode" in cols
+    with pytest.raises(IntegrityError), admin_engine.begin() as conn:
+        conn.execute(text(f"UPDATE \"{schema}\".youtube_jobs SET mode = 'turbo'"))
+    command.downgrade(cfg, "0022")
+    cols = {c["name"] for c in inspect(admin_engine).get_columns("youtube_jobs", schema)}
+    assert "mode" not in cols
+
+
+def test_modes_are_offered_saved_and_cinematic_is_refused(database_url, tmp_path):
+    """D-098: the config lists Standard, Studio and Cinematic (Cinematic not available); a job
+    keeps its mode; Cinematic is refused before any credits are held; Studio is offered only
+    where the OpenMontage worker makes videos (or in mock mode), never by the in-process one."""
+    from app.core.errors import ApiError
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-mode", 500)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+
+    modes = {m.id: m for m in service.config().modes}
+    assert list(modes) == ["standard", "studio", "cinematic"]
+    assert modes["studio"].label == "Studio" and modes["studio"].available
+    assert modes["cinematic"].available is False and "Coming soon" in modes["cinematic"].description
+
+    default = service.enqueue("u-mode", CreateYouTubeJobIn(prompt="Explain how rain forms"))
+    studio = service.enqueue(
+        "u-mode", CreateYouTubeJobIn(prompt="A fox catches a falling star", mode="studio")
+    )
+    assert default["mode"] == "standard" and studio["mode"] == "studio"
+    assert service.to_out(studio).mode == "studio"
+    held = ledger.get_wallet(engine, "u-mode").reserved_credits
+    assert held == 50  # same price for both today
+
+    with pytest.raises(ApiError) as refused:
+        service.enqueue(
+            "u-mode", CreateYouTubeJobIn(prompt="A film about the moon", mode="cinematic")
+        )
+    assert refused.value.status_code == 422 and "mode" in (refused.value.fields or {})
+    assert ledger.get_wallet(engine, "u-mode").reserved_credits == held  # nothing held
+
+    in_process_live = YouTubeService(
+        Settings(
+            database_url=database_url,
+            data_dir=tmp_path,
+            youtube_worker_mode="openmontage",
+            youtube_in_process_worker=True,
+        ),
+        engine,
+        MockProvider(settings),
+    )
+    assert in_process_live.mode_available("studio") is False
+    worker_pool = YouTubeService(
+        Settings(
+            database_url=database_url,
+            data_dir=tmp_path,
+            youtube_worker_mode="openmontage",
+            youtube_in_process_worker=False,
+        ),
+        engine,
+        MockProvider(settings),
+    )
+    assert worker_pool.mode_available("studio") is True
+
+
+def test_worker_makes_standard_jobs_the_single_call_way_and_cinematic_needs_a_gpu(
+    tmp_path, monkeypatch
+):
+    """D-098: the job's mode picks the path. Studio goes to the agent, standard never does, and
+    a cinematic job that somehow reaches the worker fails instead of being made another way."""
+    import openmontage_worker.runner as runner_mod
+
+    calls: list[str] = []
+
+    def fake_agent(job, *_args, **_kwargs):
+        calls.append(f"agent:{job['id']}")
+        raise RuntimeError("stop here")
+
+    def fake_plan(**_kwargs):
+        calls.append("single-call")
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(runner_mod, "_render_with_agent", fake_agent)
+    monkeypatch.setattr(runner_mod, "plan_scenes_sync", fake_plan)
+    settings = WorkerSettings(data_dir=tmp_path, worker_mode="openmontage")
+    base = {"tier": "standard", "target_duration_seconds": 30, "prompt": "A short story here"}
+
+    for job in (
+        {**base, "id": "j-studio", "mode": "studio"},
+        {**base, "id": "j-standard", "mode": "standard"},
+        {**base, "id": "j-old"},  # a row from before the mode column
+    ):
+        with pytest.raises(RuntimeError, match="stop here"):
+            render_youtube_job(job, tmp_path / job["id"], settings)
+    assert calls == ["agent:j-studio", "single-call", "single-call"]
+
+    # Cinematic on a worker without a GPU setting fails at once (D-099), never on the CPU.
+    with pytest.raises(RuntimeError, match="needs a GPU"):
+        render_youtube_job({**base, "id": "j-cine", "mode": "cinematic"}, tmp_path / "c", settings)
+    assert calls == ["agent:j-studio", "single-call", "single-call"]
+
+
+def test_cinematic_is_offered_only_when_switched_on(database_url, tmp_path):
+    """D-099: Cinematic stays "Coming soon" and refused until YT_CINEMATIC_ENABLED is set; then
+    it is offered without "Coming soon" and a Cinematic job is queued and kept as cinematic."""
+    from app.core.errors import ApiError
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-cine", 500)
+    off = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    assert off.youtube_cinematic_enabled is False
+    service_off = YouTubeService(off, engine, MockProvider(off))
+    cine_off = {m.id: m for m in service_off.config().modes}["cinematic"]
+    assert cine_off.available is False and cine_off.description.endswith("Coming soon.")
+    with pytest.raises(ApiError):
+        service_off.enqueue(
+            "u-cine", CreateYouTubeJobIn(prompt="A film about the moon", mode="cinematic")
+        )
+
+    on = Settings(
+        database_url=database_url,
+        data_dir=tmp_path,
+        youtube_worker_mode="mock",
+        youtube_cinematic_enabled=True,
+    )
+    service_on = YouTubeService(on, engine, MockProvider(on))
+    cine_on = {m.id: m for m in service_on.config().modes}["cinematic"]
+    assert cine_on.available is True and "Coming soon" not in cine_on.description
+    job = service_on.enqueue(
+        "u-cine", CreateYouTubeJobIn(prompt="A film about the moon", mode="cinematic")
+    )
+    assert job["mode"] == "cinematic"
+    # Switched on but the backend makes videos itself (no agent there): still not offered.
+    in_process = YouTubeService(
+        Settings(
+            database_url=database_url,
+            data_dir=tmp_path,
+            youtube_worker_mode="openmontage",
+            youtube_in_process_worker=True,
+            youtube_cinematic_enabled=True,
+        ),
+        engine,
+        MockProvider(on),
+    )
+    assert in_process.mode_available("cinematic") is False

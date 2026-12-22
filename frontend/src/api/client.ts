@@ -321,54 +321,13 @@ export async function fetchMyVoicePreview(id: string): Promise<Blob> {
 }
 
 // OpenMontage YouTube Video pipeline (separate from Talking Heads; shares auth, credits, and storage).
-export type YouTubeTierId = 'standard' | 'premium'
-export type YouTubePipelineId = 'animated-explainer' | 'documentary-montage' | 'cinematic'
-export type YouTubeJobStatus =
-  | 'queued'
-  | 'planning'
-  | 'assets_ready'
-  | 'rendering'
-  | 'uploading'
-  | 'completed'
-  | 'failed'
-
-export interface YouTubeConfig {
-  enabled: boolean
-  languages: string[]
-  tiers: { id: YouTubeTierId; label: string; description: string; credits_per_30s: number }[]
-  pipelines: { id: YouTubePipelineId; label: string; description: string }[]
-  min_duration_seconds: number
-  max_duration_seconds: number
-  render_runtime: string
-  min_workers: number
-  max_workers: number
-}
-
-export interface CreateYouTubeJobBody {
-  prompt: string
-  language: string
-  pipeline: YouTubePipelineId
-  tier: YouTubeTierId
-  target_duration_seconds: number
-}
-
-export interface YouTubeJob {
-  id: string
-  status: YouTubeJobStatus
-  tier: YouTubeTierId
-  pipeline: YouTubePipelineId
-  language: string
-  prompt: string
-  target_duration_seconds: number
-  credits_held: number
-  credits_captured: boolean
-  queue_position: number | null
-  video_url: string | null
-  error: string | null
-  needs_review: boolean
-  created_at: string
-  updated_at: string
-}
+// Generated from the backend contract (src/api/openapi.json), like every other API type.
+export type YouTubeConfig = components['schemas']['YouTubeConfigOut']
+export type YouTubeMode = components['schemas']['YouTubeModeOut']
+export type YouTubeModeId = YouTubeMode['id']
+export type CreateYouTubeJobBody = components['schemas']['CreateYouTubeJobIn']
+export type YouTubeJob = components['schemas']['YouTubeJobOut']
+export type YouTubeJobStatus = YouTubeJob['status']
 
 export interface YouTubeQueueStats {
   queued: number

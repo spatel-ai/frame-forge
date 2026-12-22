@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 YouTubeTier = Literal["standard", "premium"]
 YouTubePipeline = Literal["animated-explainer", "documentary-montage", "cinematic"]
+# How the video is made (D-098): standard = one Claude call writes the animated page; studio =
+# Claude Code runs OpenMontage's full pipeline (agent mode, D-093); cinematic = 3D film-like video,
+# not built yet (needs a GPU). Separate from `tier` (premium is charged on failure) and from
+# `pipeline` (the requested style).
+YouTubeMode = Literal["standard", "studio", "cinematic"]
 YouTubeStatus = Literal[
     "queued",
     "planning",
@@ -31,9 +36,17 @@ class YouTubePipelineOut(BaseModel):
     description: str
 
 
+class YouTubeModeOut(BaseModel):
+    id: YouTubeMode
+    label: str
+    description: str
+    available: bool
+
+
 class YouTubeConfigOut(BaseModel):
     enabled: bool
     languages: list[str]
+    modes: list[YouTubeModeOut]
     tiers: list[YouTubeTierOut]
     pipelines: list[YouTubePipelineOut]
     min_duration_seconds: int
@@ -50,6 +63,7 @@ class CreateYouTubeJobIn(BaseModel):
     language: str = Field(default="English", min_length=1, max_length=32)
     pipeline: YouTubePipeline = "animated-explainer"
     tier: YouTubeTier = "standard"
+    mode: YouTubeMode = "standard"
     target_duration_seconds: int = Field(default=30, ge=15, le=180)
 
     @field_validator("prompt")
@@ -76,6 +90,7 @@ class YouTubeJobOut(BaseModel):
     status: YouTubeStatus
     tier: YouTubeTier
     pipeline: YouTubePipeline
+    mode: YouTubeMode
     language: str
     prompt: str
     target_duration_seconds: int
@@ -132,6 +147,7 @@ class YouTubeScheduleOut(BaseModel):
     language: str
     pipeline: YouTubePipeline
     tier: YouTubeTier
+    mode: YouTubeMode
     target_duration_seconds: int
     next_run_at: str
     repeat_every_minutes: int | None = None

@@ -64,8 +64,8 @@ ENV YT_MITHI_MODEL_DIR=/opt/mithi \
 #   files. /data is 700 and the worker re-checks that before each agent run.
 # - agent (uid 10002) runs Claude Code with tools inside /openmontage. It cannot read /data and
 #   gets no database, payment, storage or provider secrets (claude_cli.agent_env).
-# sudo lets the worker do exactly three things as agent: start claude, and remove an agent
-# project folder after a job.
+# sudo lets the worker do exactly four things as agent: start claude, remove an agent project
+# folder (two paths) after a job, and clear Remotion's build cache before a job (D-097).
 RUN useradd --system --uid 10001 --home-dir /worker worker \
     && useradd --system --uid 10002 --create-home --home-dir /home/agent --shell /bin/bash agent \
     && usermod -aG agent worker \
@@ -79,6 +79,7 @@ RUN useradd --system --uid 10001 --home-dir /worker worker \
         'worker ALL=(agent) NOPASSWD:SETENV: /usr/local/bin/claude' \
         'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/projects/ff-*' \
         'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/remotion-composer/projects/ff-*' \
+        'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/remotion-composer/node_modules/.cache' \
         > /etc/sudoers.d/ff-agent \
     && chmod 440 /etc/sudoers.d/ff-agent \
     && visudo -cf /etc/sudoers.d/ff-agent
@@ -91,7 +92,7 @@ RUN cd /openmontage/remotion-composer \
     && npx remotion browser ensure
 RUN npx --yes hyperframes@0.10.46 --version
 
-# The worker's own HyperFrames cache, for YT_AUTHOR_MODE=atelier.
+# The worker's own HyperFrames cache, for Standard videos (the single-call page, D-098).
 USER worker
 RUN npx --yes hyperframes@0.10.46 --version
 # The worker code last, so a code change rebuilds only this layer.

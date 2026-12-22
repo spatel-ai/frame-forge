@@ -675,6 +675,16 @@
             "title": "Language",
             "type": "string"
           },
+          "mode": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "studio",
+              "cinematic"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "pipeline": {
             "default": "animated-explainer",
             "enum": [
@@ -723,6 +733,16 @@
             "maxLength": 32,
             "minLength": 1,
             "title": "Language",
+            "type": "string"
+          },
+          "mode": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "studio",
+              "cinematic"
+            ],
+            "title": "Mode",
             "type": "string"
           },
           "pipeline": {
@@ -2661,6 +2681,13 @@
             "title": "Min Workers",
             "type": "integer"
           },
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeModeOut"
+            },
+            "title": "Modes",
+            "type": "array"
+          },
           "pipelines": {
             "items": {
               "$ref": "#/components/schemas/YouTubePipelineOut"
@@ -2683,6 +2710,7 @@
         "required": [
           "enabled",
           "languages",
+          "modes",
           "tiers",
           "pipelines",
           "min_duration_seconds",
@@ -2741,6 +2769,15 @@
           },
           "language": {
             "title": "Language",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "standard",
+              "studio",
+              "cinematic"
+            ],
+            "title": "Mode",
             "type": "string"
           },
           "needs_review": {
@@ -2818,6 +2855,7 @@
           "status",
           "tier",
           "pipeline",
+          "mode",
           "language",
           "prompt",
           "target_duration_seconds",
@@ -2827,6 +2865,39 @@
           "updated_at"
         ],
         "title": "YouTubeJobOut",
+        "type": "object"
+      },
+      "YouTubeModeOut": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "standard",
+              "studio",
+              "cinematic"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description",
+          "available"
+        ],
+        "title": "YouTubeModeOut",
         "type": "object"
       },
       "YouTubePipelineOut": {
@@ -2953,6 +3024,15 @@
             ],
             "title": "Last Run At"
           },
+          "mode": {
+            "enum": [
+              "standard",
+              "studio",
+              "cinematic"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "next_run_at": {
             "title": "Next Run At",
             "type": "string"
@@ -3018,6 +3098,7 @@
           "language",
           "pipeline",
           "tier",
+          "mode",
           "target_duration_seconds",
           "next_run_at",
           "runs_count",

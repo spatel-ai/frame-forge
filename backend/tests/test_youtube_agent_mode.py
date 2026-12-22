@@ -274,8 +274,6 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
             )  # fmt: skip
         )
 
-    assert worker().settings.author_mode == "agent"  # the default
-
     # 1. Success: a 2s agent video gets the 15s narration and holds its last frame.
     monkeypatch.setattr(
         agent_render,
@@ -287,7 +285,7 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
     job = service.enqueue(
         "u-ag",
         CreateYouTubeJobIn(
-            prompt="A fox tries to catch a falling star", target_duration_seconds=15
+            mode="studio", prompt="A fox tries to catch a falling star", target_duration_seconds=15
         ),
     )
     assert worker().run_once() is True
@@ -313,7 +311,10 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
         _fake_agent(agent_calls, video_seconds=2.0, final_line="FAILED: Remotion is missing"),
     )
     job2 = service.enqueue(
-        "u-ag", CreateYouTubeJobIn(prompt="Another short story here", target_duration_seconds=15)
+        "u-ag",
+        CreateYouTubeJobIn(
+            mode="studio", prompt="Another short story here", target_duration_seconds=15
+        ),
     )
     assert worker().run_once() is True
     failed = service.store.get(job2["id"])
@@ -330,7 +331,10 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
         _fake_agent(agent_calls, video_seconds=2.0, final_line="DONE but nothing rendered"),
     )
     job3 = service.enqueue(
-        "u-ag", CreateYouTubeJobIn(prompt="A third short story here", target_duration_seconds=15)
+        "u-ag",
+        CreateYouTubeJobIn(
+            mode="studio", prompt="A third short story here", target_duration_seconds=15
+        ),
     )
     assert worker().run_once() is True
     failed3 = service.store.get(job3["id"])
@@ -338,13 +342,11 @@ def test_standalone_worker_makes_the_video_with_the_openmontage_agent(
     assert ledger.get_wallet(engine, "u-ag").reserved_credits == 0
 
 
-def test_worker_settings_author_mode_and_agent_limits():
-    """D-093: agent is the default; atelier stays selectable; bad values are refused."""
-    assert WorkerSettings().author_mode == "agent"
+def test_worker_settings_agent_limits():
+    """D-093: the agent run's time limit has a default and must be above 0. Which path makes a
+    video is the job's own mode (D-098), not a worker setting."""
+    assert not hasattr(WorkerSettings(), "author_mode")
     assert WorkerSettings().agent_timeout_seconds == 3600
-    assert WorkerSettings(author_mode="atelier").author_mode == "atelier"
-    with pytest.raises(ValueError, match="YT_AUTHOR_MODE"):
-        WorkerSettings(author_mode="template")
     with pytest.raises(ValueError, match="YT_AGENT_TIMEOUT_SECONDS"):
         WorkerSettings(agent_timeout_seconds=0)
 
@@ -402,6 +404,7 @@ def test_worker_makes_a_video_without_voice_when_no_narration_is_asked(
     job = service.enqueue(
         "u-sil",
         CreateYouTubeJobIn(
+            mode="studio",
             prompt="A little robot plants a seed. Tell it visually without narration or text.",
             target_duration_seconds=30,
         ),
@@ -467,6 +470,7 @@ def test_agent_mode_speaks_the_narration_with_mithi_not_fal(database_url, tmp_pa
     job = service.enqueue(
         "u-mithi",
         CreateYouTubeJobIn(
+            mode="studio",
             prompt="A fox tries to catch a falling star",
             language="Hindi",
             target_duration_seconds=15,
@@ -497,3 +501,151 @@ def test_agent_mode_speaks_the_narration_with_mithi_not_fal(database_url, tmp_pa
     assert call["model_dir"] == model_dir and call["threads"] == 3
     kinds, _seconds = _streams(data / "youtube" / job["id"] / "final.mp4")
     assert kinds == {"video", "audio"}
+
+
+def test_remotion_cache_is_cleared_before_a_job_only_when_over_the_limit(tmp_path, monkeypatch):
+    """D-097: Remotion's build cache is cleared once it passes the limit, through the one sudo
+    command the image allows when the agent is a separate user; the headless browser folder is
+    never touched, and a failure to clear never stops the job."""
+    repo = tmp_path / "openmontage"
+    cache = repo.joinpath(*agent_render.REMOTION_CACHE_PARTS)
+    browser = repo / "remotion-composer" / "node_modules" / ".remotion"
+    (cache / "webpack").mkdir(parents=True)
+    browser.mkdir(parents=True)
+    (browser / "chrome").write_bytes(b"x" * 10)
+    (cache / "webpack" / "pack").write_bytes(b"x" * 2048)
+
+    assert WorkerSettings().remotion_cache_max_gb == 2
+    # Under the limit: kept.
+    assert agent_render.trim_remotion_cache(repo, "", 1) is False
+    assert cache.is_dir()
+
+    # Over the limit (limit shrunk so 2 KB counts as over): cleared, browser kept.
+    monkeypatch.setattr(agent_render, "_folder_bytes", lambda _p: 3 * 1024**3)
+    assert agent_render.trim_remotion_cache(repo, "", 2) is True
+    assert not cache.exists() and (browser / "chrome").is_file()
+
+    # As the agent user: exactly the sudoers command for this one path.
+    cache.mkdir(parents=True)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        agent_render.subprocess, "run", lambda args, **_kw: calls.append(list(args))
+    )
+    assert agent_render.trim_remotion_cache(repo, "agent", 2) is True
+    assert calls == [["sudo", "-n", "-u", "agent", "/usr/bin/rm", "-rf", "--", str(cache)]]
+
+    # A failure is logged, not raised.
+    def boom(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("rm", 300)
+
+    monkeypatch.setattr(agent_render.subprocess, "run", boom)
+    assert agent_render.trim_remotion_cache(repo, "agent", 2) is False
+
+
+def test_worker_image_sudoers_allows_clearing_exactly_the_remotion_cache():
+    """D-097: the sudo rule names the exact cache path, with no wildcard, and matches the path the
+    worker deletes inside the image (/openmontage)."""
+    dockerfile = (ROOT_DIR / "openmontage_worker" / "Dockerfile").read_text(encoding="utf-8")
+    cache = Path("/openmontage").joinpath(*agent_render.REMOTION_CACHE_PARTS)
+    assert f"worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- {cache}'" in dockerfile
+
+
+def test_worker_gpu_setting_allows_only_gpu_renderers():
+    """D-099: YT_RENDER_GL is empty (no GPU) or a GPU renderer; the CPU ones are refused.
+    Cinematic gets its own time limit."""
+    assert WorkerSettings().render_gl == ""
+    assert WorkerSettings().cinematic_timeout_seconds == 7200
+    for gl in ("angle", "angle-egl", "egl", "vulkan"):
+        assert WorkerSettings(render_gl=gl).render_gl == gl
+    for bad in ("swangle", "swiftshader", "opengl"):
+        with pytest.raises(ValueError, match="YT_RENDER_GL"):
+            WorkerSettings(render_gl=bad)
+    with pytest.raises(ValueError, match="YT_CINEMATIC_TIMEOUT_SECONDS"):
+        WorkerSettings(cinematic_timeout_seconds=0)
+
+
+def test_cinematic_prompt_asks_for_true_3d_on_the_gpu_and_studio_does_not():
+    """D-099: the Cinematic brief asks for a GLSL distance-field 3D scene rendered with the
+    worker's GPU renderer, never on the CPU, within the run's time limit; Studio's prompt sets
+    no visual style."""
+    common = {
+        "project_id": "ff-abc",
+        "prompt": "A fox tries to catch a falling star",
+        "language": "English",
+        "style_hint": "animated-explainer",
+        "narration": "",
+        "audio_path": None,
+        "seconds": 15.0,
+    }
+    studio = agent_render.build_agent_prompt(**common)
+    cinematic = agent_render.build_agent_prompt(
+        **common, cinematic_gl="angle", time_limit_minutes=120
+    )
+    assert "GLSL" not in studio and "--gl=" not in studio
+    assert "distance-field" in cinematic and "GLSL" in cinematic
+    assert "--gl=angle" in cinematic and "Never use swangle or swiftshader" in cinematic
+    assert "within 120 minutes" in cinematic
+    assert "never a known character" in cinematic
+    # The rest of the standing decisions are the same.
+    assert "pipeline_selection: character-animation" in cinematic
+    assert "A fox tries to catch a falling star" in cinematic
+
+
+@needs_ffmpeg
+def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
+    database_url, tmp_path, monkeypatch
+):
+    """D-099 end to end on the worker (mock Claude): a Cinematic job on a worker with
+    YT_RENDER_GL=angle runs the agent with the 3D brief, --gl=angle and the Cinematic time limit,
+    and completes like a Studio job."""
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-cin", 200)
+    settings = Settings(
+        database_url=database_url,
+        data_dir=tmp_path,
+        youtube_worker_mode="mock",
+        youtube_cinematic_enabled=True,
+    )
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    repo = tmp_path / "openmontage"
+    repo.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    narration_calls: list[dict[str, object]] = []
+    agent_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(agent_render, "run_claude_print", _fake_narration(narration_calls, ""))
+    monkeypatch.setattr(
+        agent_render,
+        "run_claude_agent",
+        _fake_agent(
+            agent_calls, video_seconds=3.0, final_line="DONE projects/{id}/renders/final.mp4"
+        ),
+    )
+    job = service.enqueue(
+        "u-cin",
+        CreateYouTubeJobIn(
+            mode="cinematic",
+            prompt="A little robot looks at the moon. Tell it visually without narration.",
+            target_duration_seconds=15,
+        ),
+    )
+    worker = StandaloneWorker(
+        WorkerSettings(
+            database_url=database_url,
+            data_dir=data,
+            openmontage_repo_dir=repo,
+            worker_mode="openmontage",
+            provider="mock",
+            claude_mode_setting="cli",
+            claude_cli_path=sys.executable,
+            render_gl="angle",
+            cinematic_timeout_seconds=5400,
+        )  # fmt: skip
+    )
+    assert worker.run_once() is True
+    done = service.store.get(job["id"])
+    assert done is not None and done["status"] == COMPLETED, done
+    call = agent_calls[0]
+    assert call["timeout_seconds"] == 5400
+    prompt = str(call["prompt"])
+    assert "--gl=angle" in prompt and "distance-field" in prompt and "within 90 minutes" in prompt

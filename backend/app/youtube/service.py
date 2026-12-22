@@ -54,6 +54,7 @@ from .schemas import (
     CreateYouTubeJobIn,
     YouTubeConfigOut,
     YouTubeJobOut,
+    YouTubeModeOut,
     YouTubePipelineOut,
     YouTubeQueueStatsOut,
     YouTubeTierOut,
@@ -98,6 +99,13 @@ _TIERS: tuple[tuple[str, str, str], ...] = (
         "Premium (AI Video Clips)",
         "Adds AI-generated video clips for hero scenes via OpenMontage video_selector.",
     ),
+)
+
+# The three ways to make a video (D-098). Labels and descriptions are what the customer reads.
+_MODES: tuple[tuple[str, str, str], ...] = (
+    ("standard", "Standard", "A quick animated video from one creative pass."),
+    ("studio", "Studio", "Full creative process for richer animation."),
+    ("cinematic", "Cinematic", "Film-like 3D video."),
 )
 
 _PIPELINES: tuple[tuple[str, str, str], ...] = (
@@ -154,6 +162,15 @@ class YouTubeService:
         return YouTubeConfigOut(
             enabled=self.settings.youtube_enabled,
             languages=list(self.settings.languages),
+            modes=[
+                YouTubeModeOut(
+                    id=mid,  # type: ignore[arg-type]
+                    label=label,
+                    description=desc if self.mode_available(mid) else f"{desc} Coming soon.",
+                    available=self.mode_available(mid),
+                )
+                for mid, label, desc in _MODES
+            ],
             tiers=[
                 YouTubeTierOut(
                     id=tid,  # type: ignore[arg-type]
@@ -177,6 +194,32 @@ class YouTubeService:
             min_workers=self.settings.youtube_min_workers,
             max_workers=self.settings.youtube_max_workers,
         )
+
+    def mode_available(self, mode: str) -> bool:
+        """Standard always. Studio and Cinematic only where the OpenMontage worker makes the
+        video (the in-process worker has no agent mode), or in mock mode. Cinematic also needs
+        YT_CINEMATIC_ENABLED, set once a worker has a GPU (D-099)."""
+        if mode == "standard":
+            return True
+        on_worker = (
+            not self.settings.youtube_in_process_worker
+            or self.settings.youtube_worker_mode == "mock"
+        )
+        if mode == "studio":
+            return on_worker
+        if mode == "cinematic":
+            return on_worker and self.settings.youtube_cinematic_enabled
+        return False
+
+    def check_mode(self, mode: str) -> None:
+        """Refuse a mode that cannot be made here, before any credits are held."""
+        if not self.mode_available(mode):
+            raise ApiError(
+                422,
+                "This video option is not available yet. Choose Standard or Studio.",
+                "validation_error",
+                {"mode": "This option is not available yet."},
+            )
 
     def credit_price(self, tier: str, target_duration_seconds: int) -> int:
         units = max(1, math.ceil(target_duration_seconds / 30))
@@ -235,6 +278,7 @@ class YouTubeService:
                 {"language": "Unsupported language."},
             )
         self.check_prompt(payload.prompt)
+        self.check_mode(payload.mode)
 
         credits_held = self.credit_price(payload.tier, payload.target_duration_seconds)
         estimated_cost_usd = 2.00 if payload.tier == "premium" else 0.15
@@ -245,6 +289,7 @@ class YouTubeService:
                 user_id=user_id,
                 tier=payload.tier,
                 pipeline=payload.pipeline,
+                mode=payload.mode,
                 language=payload.language,
                 prompt=payload.prompt,
                 target_duration_seconds=payload.target_duration_seconds,
@@ -306,6 +351,7 @@ class YouTubeService:
             status=job["status"],
             tier=job["tier"],
             pipeline=job["pipeline"],
+            mode=job.get("mode") or "standard",
             language=job["language"],
             prompt=job["prompt"],
             target_duration_seconds=job["target_duration_seconds"],
