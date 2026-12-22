@@ -85,6 +85,13 @@ class CreateYouTubeJobIn(BaseModel):
         return cleaned
 
 
+class YouTubeProgressStepOut(BaseModel):
+    """One step message for the customer (D-101): a fixed text, never a log line."""
+
+    at: str
+    text: str
+
+
 class YouTubeJobOut(BaseModel):
     id: str
     status: YouTubeStatus
@@ -100,6 +107,12 @@ class YouTubeJobOut(BaseModel):
     video_url: str | None = None
     error: str | None = None
     needs_review: bool = False
+    # The newest step message, in every job (D-101).
+    progress_latest: YouTubeProgressStepOut | None = None
+    # When the worker started on the job, to show how long it has been working.
+    progress_started_at: str | None = None
+    # Every step, only in the single-job answer (GET /youtube/jobs/{id}).
+    progress: list[YouTubeProgressStepOut] | None = None
     created_at: str
     updated_at: str
 

@@ -2794,6 +2794,41 @@
             "title": "Pipeline",
             "type": "string"
           },
+          "progress": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/YouTubeProgressStepOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "progress_latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YouTubeProgressStepOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Started At"
+          },
           "prompt": {
             "title": "Prompt",
             "type": "string"
@@ -2926,6 +2961,25 @@
           "description"
         ],
         "title": "YouTubePipelineOut",
+        "type": "object"
+      },
+      "YouTubeProgressStepOut": {
+        "description": "One step message for the customer (D-101): a fixed text, never a log line.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "title": "YouTubeProgressStepOut",
         "type": "object"
       },
       "YouTubeQueueStatsOut": {

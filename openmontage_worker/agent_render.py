@@ -31,6 +31,7 @@ from typing import Any
 
 from .claude_agent import ClaudeAgentResult, run_claude_agent
 from .claude_cli import run_claude_print
+from .progress import ProgressFn, no_progress
 
 log = logging.getLogger("openmontage_worker")
 
@@ -368,6 +369,7 @@ def make_video_with_agent(
     output_path: Path,
     remotion_cache_max_gb: int = 2,
     cinematic_gl: str = "",
+    progress: ProgressFn = no_progress,
 ) -> ClaudeAgentResult:
     """Run the agent and leave the finished video at output_path: with the Frameforge narration
     when there is one, else as the agent made it (the customer asked for no voice)."""
@@ -404,6 +406,7 @@ def make_video_with_agent(
             timeout_seconds=timeout_seconds,
             run_as_user=run_as_user,
             label=f"youtube {job.get('id')} agent",
+            progress=progress,
         )
         last_line = (result.final_message.splitlines() or [""])[-1].strip()
         if last_line.upper().startswith("FAILED"):
@@ -411,6 +414,7 @@ def make_video_with_agent(
         produced = repo_dir / "projects" / project_id / "renders" / "final.mp4"
         if not produced.is_file():
             raise AgentRenderError(f"the agent finished without {produced}")
+        progress("Adding the voice to the video" if shared_audio is not None else "Finishing")
         if shared_audio is not None and audio_path is not None:
             finish_video(produced, audio_path, output_path, seconds)
         else:

@@ -19,6 +19,7 @@ import { Button, Select, SelectableCard, SelectableCardGroup, TextArea, countCha
 import { Card, ExpandableText } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
+import { JobProgress } from './JobProgress'
 import styles from './YouTubePage.module.css'
 
 const ACTIVE_STATUSES = new Set(['queued', 'planning', 'assets_ready', 'rendering', 'uploading'])
@@ -376,6 +377,8 @@ export default function YouTubePage() {
                         ))}
                     </div>
                   </div>
+
+                  <JobProgress job={job} />
 
                   {job.error && (
                     <p className={styles.errorText} role="alert">

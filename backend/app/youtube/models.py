@@ -68,6 +68,8 @@ class YouTubeJob(Base):
     actual_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     needs_review: Mapped[bool] = mapped_column(Boolean, server_default=false())
     plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # The worker's short, fixed step messages for the customer, newest last (D-101).
+    progress: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)

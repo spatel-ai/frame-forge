@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from .config import WorkerSettings
+from .progress import JobProgress
 from .runner import render_youtube_job
 from .scaler import DockerComposeBackend, ThresholdScaler
 
@@ -298,9 +299,18 @@ class StandaloneWorker:
         hb = threading.Thread(target=heartbeat, daemon=True)
         hb.start()
         started = time.monotonic()
+        progress = JobProgress(self.engine, job["id"], self.worker_id)
+        # A job taken over after a crash or a restart starts again from the beginning.
+        progress(
+            "Restarted after an interruption"
+            if int(job.get("attempts") or 1) > 1
+            else "Getting started"
+        )
         try:
-            outcome = render_youtube_job(job, work_dir, self.settings)
+            outcome = render_youtube_job(job, work_dir, self.settings, progress)
             log.info("youtube %s | [4/5] saving the video", job["id"])
+            progress("Saving the video")
+            progress.close()
             completed = self._complete_job(
                 job,
                 outcome.output_path,
@@ -317,6 +327,7 @@ class StandaloneWorker:
                 outcome.actual_cost_usd,
             )
         except Exception as exc:
+            progress.close()
             log.exception(
                 "youtube %s | FAILED after %.0fs: %s", job["id"], time.monotonic() - started, exc
             )

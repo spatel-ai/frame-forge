@@ -1867,6 +1867,11 @@ export interface components {
              * @enum {string}
              */
             pipeline: "animated-explainer" | "documentary-montage" | "cinematic";
+            /** Progress */
+            progress?: components["schemas"]["YouTubeProgressStepOut"][] | null;
+            progress_latest?: components["schemas"]["YouTubeProgressStepOut"] | null;
+            /** Progress Started At */
+            progress_started_at?: string | null;
             /** Prompt */
             prompt: string;
             /** Queue Position */
@@ -1913,6 +1918,16 @@ export interface components {
             id: "animated-explainer" | "documentary-montage" | "cinematic";
             /** Label */
             label: string;
+        };
+        /**
+         * YouTubeProgressStepOut
+         * @description One step message for the customer (D-101): a fixed text, never a log line.
+         */
+        YouTubeProgressStepOut: {
+            /** At */
+            at: string;
+            /** Text */
+            text: string;
         };
         /** YouTubeQueueStatsOut */
         YouTubeQueueStatsOut: {

@@ -706,7 +706,7 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     service = YouTubeService(settings, engine, MockProvider(settings))
     fail_next: list[bool] = []
 
-    def fake_render(job, work_dir, _settings):
+    def fake_render(job, work_dir, _settings, _progress=None):
         work_dir.mkdir(parents=True, exist_ok=True)
         (work_dir / "voiceover.wav").write_bytes(b"wav")
         (work_dir / "compose_inputs.json").write_text("{}")

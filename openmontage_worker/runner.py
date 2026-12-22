@@ -27,6 +27,7 @@ from .atelier import (
 )
 from .config import WorkerSettings
 from .live_process import run_live
+from .progress import ProgressFn, no_progress
 from .style_guide import check_report_problems
 
 log = logging.getLogger("openmontage_worker")
@@ -311,9 +312,13 @@ def _invoke_openmontage_compose(
 
 
 def render_youtube_job(
-    job: dict[str, Any], work_dir: Path, settings: WorkerSettings
+    job: dict[str, Any],
+    work_dir: Path,
+    settings: WorkerSettings,
+    progress: ProgressFn = no_progress,
 ) -> RenderOutcome:
-    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline."""
+    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline.
+    `progress` gets the customer's step messages (D-101)."""
     work_dir.mkdir(parents=True, exist_ok=True)
     output_path = work_dir / "final.mp4"
     existing_plan = job.get("plan_json")
@@ -335,6 +340,7 @@ def render_youtube_job(
     )
 
     if settings.worker_mode == "mock":
+        progress("Rendering the video")
         _render_mock_video(output_path, target_duration)
         return RenderOutcome(
             output_path=output_path,
@@ -345,18 +351,22 @@ def render_youtube_job(
         )
 
     if mode == "studio":
-        return _render_with_agent(job, work_dir, settings, output_path, target_duration, tag)
+        return _render_with_agent(
+            job, work_dir, settings, output_path, target_duration, tag, progress=progress
+        )
     if mode == "cinematic":
         if not settings.render_gl:
             # Never fall back to the CPU (about 400 s a frame) or to another mode (D-099).
             raise RuntimeError("Cinematic needs a GPU, and YT_RENDER_GL is not set on this worker")
         return _render_with_agent(
             job, work_dir, settings, output_path, target_duration, tag,
-            cinematic_gl=settings.render_gl,
+            cinematic_gl=settings.render_gl, progress=progress,
         )  # fmt: skip
     if mode != "standard":
         raise RuntimeError(f"video mode {mode!r} is not available on this worker")
 
+    if not (existing_plan and existing_plan.get("scenes")):
+        progress("Writing the script")
     plan, plan_cost = (
         (existing_plan, 0.0)
         if existing_plan and existing_plan.get("scenes")
@@ -379,6 +389,7 @@ def render_youtube_job(
         "Claude" if plan_cost > 0 else "saved plan",
     )
     narration = str(plan.get("narration") or job.get("prompt") or "").strip()
+    progress(f"Recording the voice for {len(plan.get('scenes') or [])} scenes")
     audio_path, tts_cost = prepare_voiceover_sync(
         narration=narration,
         language=str(job.get("language") or "English"),
@@ -410,6 +421,7 @@ def render_youtube_job(
                 tag,
                 "writing" if repair is None else "fixing",
             )
+            progress("Animating the scenes" if repair is None else "Improving the animation")
             atelier = build_atelier_workspace_sync(
                 job=job,
                 plan=plan,
@@ -436,6 +448,7 @@ def render_youtube_job(
                 "metadata": {"proposal_render_runtime": "hyperframes"},
             }
             manifest = {"version": "1.0", "assets": atelier.assets}
+            progress("Rendering the video")
             try:
                 spent = _invoke_openmontage_compose(
                     repo_dir=settings.openmontage_repo_dir,
@@ -474,6 +487,7 @@ def render_youtube_job(
         work_dir=work_dir,
         audio_path=audio_path,
     )
+    progress("Rendering the video")
     spent = _invoke_openmontage_compose(
         repo_dir=settings.openmontage_repo_dir,
         work_dir=work_dir,
@@ -517,6 +531,7 @@ def _render_with_agent(
     tag: str,
     *,
     cinematic_gl: str = "",
+    progress: ProgressFn = no_progress,
 ) -> RenderOutcome:
     """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline.
     Studio, or Cinematic when cinematic_gl names the GPU renderer (D-099)."""
@@ -530,6 +545,7 @@ def _render_with_agent(
     ):
         plan, narration_cost = existing_plan, 0.0
     else:
+        progress("Writing the story")
         plan, narration_cost = write_narration_sync(
             prompt=str(job.get("prompt") or ""),
             language=str(job.get("language") or "English"),
@@ -543,6 +559,7 @@ def _render_with_agent(
     tts_cost = 0.0
     if narration:
         log.info("%s | [2/5] voiceover: Frameforge voice for the narration", tag)
+        progress("Recording the voice")
         audio_path, tts_cost = prepare_voiceover_sync(
             narration=narration,
             language=str(job.get("language") or "English"),
@@ -584,6 +601,7 @@ def _render_with_agent(
         output_path=output_path,
         remotion_cache_max_gb=settings.remotion_cache_max_gb,
         cinematic_gl=cinematic_gl,
+        progress=progress,
     )
     return RenderOutcome(
         output_path=output_path,

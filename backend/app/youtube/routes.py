@@ -98,7 +98,7 @@ def get_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
     job = service.store.get_owned(job_id, user.id)
     if job is None:
         raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
-    return service.to_out(job)
+    return service.to_out(job, full_progress=True)
 
 
 @router.get("/jobs/{job_id}/video", response_class=FileResponse, responses=_ERR)

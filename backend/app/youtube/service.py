@@ -56,6 +56,7 @@ from .schemas import (
     YouTubeJobOut,
     YouTubeModeOut,
     YouTubePipelineOut,
+    YouTubeProgressStepOut,
     YouTubeQueueStatsOut,
     YouTubeTierOut,
 )
@@ -132,6 +133,19 @@ class RenderResult:
     output_path: Path
     actual_cost_usd: float
     paid_step_attempted: bool = False
+
+
+def progress_steps(raw: Any) -> list[YouTubeProgressStepOut]:
+    """The worker's step messages as stored (D-101), keeping only well-formed ones."""
+    if not isinstance(raw, list):
+        return []
+    return [
+        YouTubeProgressStepOut(at=item["at"], text=item["text"][:120])
+        for item in raw[-40:]
+        if isinstance(item, dict)
+        and isinstance(item.get("at"), str)
+        and isinstance(item.get("text"), str)
+    ]
 
 
 class YouTubeService:
@@ -339,13 +353,14 @@ class YouTubeService:
                 log.warning("Could not remove YouTube S3 object %s", deleted["output_key"])
         shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
-    def to_out(self, job: dict[str, Any]) -> YouTubeJobOut:
+    def to_out(self, job: dict[str, Any], *, full_progress: bool = False) -> YouTubeJobOut:
         video_url: str | None = None
         if job["status"] == COMPLETED:
             if job.get("output_key") and self.storage is not None:
                 video_url = self.storage.url(job["output_key"])
             elif job.get("output_file"):
                 video_url = f"/api/v1/youtube/jobs/{job['id']}/video"
+        steps = progress_steps(job.get("progress"))
         return YouTubeJobOut(
             id=job["id"],
             status=job["status"],
@@ -361,6 +376,9 @@ class YouTubeService:
             video_url=video_url,
             error=job.get("error"),
             needs_review=bool(job.get("needs_review", False)),
+            progress_latest=steps[-1] if steps else None,
+            progress_started_at=steps[0].at if steps else None,
+            progress=steps if full_progress else None,
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )

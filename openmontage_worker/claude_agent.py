@@ -18,6 +18,7 @@ from typing import Any
 
 from .claude_cli import _MAX_STDERR_LOG, ClaudeCliError, _model_from, _parse_result
 from .live_process import run_live
+from .progress import ProgressFn, agent_step_message, no_progress
 
 log = logging.getLogger("openmontage_worker")
 
@@ -106,6 +107,8 @@ class _AgentProgress:
     """Logs what the agent is doing (tool names, files it writes), never prompt or answer text."""
 
     label: str
+    # The customer's step messages (D-101); the log lines below stay for engineers.
+    on_step: ProgressFn = no_progress
     turns: int = 0
     tools: int = 0
     started: float = field(default_factory=time.monotonic)
@@ -126,6 +129,7 @@ class _AgentProgress:
                 event.get("claude_code_version"),
                 len(event.get("tools") or []),
             )
+            self.on_step("The AI studio is starting")
         elif kind == "assistant":
             if event.get("error") or event.get("is_api_error_message"):
                 log.warning(
@@ -144,6 +148,7 @@ class _AgentProgress:
                         self.tools,
                         _describe_tool(part),
                     )
+                    self.on_step(agent_step_message(part))
 
 
 def _describe_tool(part: dict[str, Any]) -> str:
@@ -166,6 +171,7 @@ def run_claude_agent(
     timeout_seconds: float,
     run_as_user: str = "",
     label: str = "agent",
+    progress: ProgressFn = no_progress,
 ) -> ClaudeAgentResult:
     """Run Claude Code as an agent in `cwd` until it finishes. Blocking; call it from a thread."""
     env = agent_env(dict(os.environ), separate_user=bool(run_as_user))
@@ -191,7 +197,7 @@ def run_claude_agent(
             cwd=cwd,
             env=run_env,
             input_text=prompt,
-            on_stdout_line=_AgentProgress(label),
+            on_stdout_line=_AgentProgress(label, on_step=progress),
             heartbeat_seconds=30.0,
         )
     except FileNotFoundError as exc:
