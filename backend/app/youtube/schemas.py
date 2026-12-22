@@ -46,7 +46,7 @@ class YouTubeConfigOut(BaseModel):
 class CreateYouTubeJobIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str = Field(min_length=10, max_length=1000)
+    prompt: str = Field(min_length=10, max_length=4000)
     language: str = Field(default="English", min_length=1, max_length=32)
     pipeline: YouTubePipeline = "animated-explainer"
     tier: YouTubeTier = "standard"

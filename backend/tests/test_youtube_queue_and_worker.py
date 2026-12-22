@@ -219,6 +219,18 @@ def test_short_greeting_prompt_like_hi_is_rejected() -> None:
             CreateYouTubeJobIn(prompt=bad)
 
 
+def test_prompt_accepts_up_to_4000_characters() -> None:
+    """A long story prompt fits: 4000 characters are accepted, 4001 are refused."""
+    import pytest
+    from pydantic import ValidationError
+
+    ok = ("word " * 800).strip()[:3996] + " end"
+    assert len(ok) == 4000
+    assert CreateYouTubeJobIn(prompt=ok).prompt == ok
+    with pytest.raises(ValidationError):
+        CreateYouTubeJobIn(prompt=ok + "s")
+
+
 def test_idempotency_key_deduplicates_without_double_hold(database_url, tmp_path):
     engine = create_engine(database_url)
     _seed_user(engine, "u-idem", 200)

@@ -665,6 +665,126 @@
         "title": "CreateOrderIn",
         "type": "object"
       },
+      "CreateYouTubeJobIn": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "default": "English",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "pipeline": {
+            "default": "animated-explainer",
+            "enum": [
+              "animated-explainer",
+              "documentary-montage",
+              "cinematic"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "target_duration_seconds": {
+            "default": 30,
+            "maximum": 180.0,
+            "minimum": 15.0,
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          },
+          "tier": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "premium"
+            ],
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "CreateYouTubeJobIn",
+        "type": "object"
+      },
+      "CreateYouTubeScheduleIn": {
+        "additionalProperties": false,
+        "description": "A YouTube job request plus when to run it (D-089).",
+        "properties": {
+          "language": {
+            "default": "English",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "pipeline": {
+            "default": "animated-explainer",
+            "enum": [
+              "animated-explainer",
+              "documentary-montage",
+              "cinematic"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "repeat_every_minutes": {
+            "anyOf": [
+              {
+                "maximum": 525600.0,
+                "minimum": 15.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Repeat interval in minutes (15 or more). Omit for a one-time run.",
+            "title": "Repeat Every Minutes"
+          },
+          "run_at": {
+            "description": "When to run, ISO 8601 with a time zone, e.g. 2026-12-18T09:00:00+05:30.",
+            "format": "date-time",
+            "title": "Run At",
+            "type": "string"
+          },
+          "target_duration_seconds": {
+            "default": 30,
+            "maximum": 180.0,
+            "minimum": 15.0,
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          },
+          "tier": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "premium"
+            ],
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "run_at"
+        ],
+        "title": "CreateYouTubeScheduleIn",
+        "type": "object"
+      },
       "CreditIn": {
         "description": "The account's credit line (D-085). An empty `name` removes the credit from new videos;\n`phone` and `tagline` are optional.",
         "properties": {
@@ -2510,6 +2630,433 @@
           "available_credits"
         ],
         "title": "WalletOut",
+        "type": "object"
+      },
+      "YouTubeConfigOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "max_duration_seconds": {
+            "title": "Max Duration Seconds",
+            "type": "integer"
+          },
+          "max_workers": {
+            "title": "Max Workers",
+            "type": "integer"
+          },
+          "min_duration_seconds": {
+            "title": "Min Duration Seconds",
+            "type": "integer"
+          },
+          "min_workers": {
+            "title": "Min Workers",
+            "type": "integer"
+          },
+          "pipelines": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubePipelineOut"
+            },
+            "title": "Pipelines",
+            "type": "array"
+          },
+          "render_runtime": {
+            "title": "Render Runtime",
+            "type": "string"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeTierOut"
+            },
+            "title": "Tiers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "languages",
+          "tiers",
+          "pipelines",
+          "min_duration_seconds",
+          "max_duration_seconds",
+          "render_runtime",
+          "min_workers",
+          "max_workers"
+        ],
+        "title": "YouTubeConfigOut",
+        "type": "object"
+      },
+      "YouTubeJobListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeJobOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "YouTubeJobListOut",
+        "type": "object"
+      },
+      "YouTubeJobOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "credits_captured": {
+            "title": "Credits Captured",
+            "type": "boolean"
+          },
+          "credits_held": {
+            "title": "Credits Held",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "needs_review": {
+            "default": false,
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "pipeline": {
+            "enum": [
+              "animated-explainer",
+              "documentary-montage",
+              "cinematic"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "planning",
+              "assets_ready",
+              "rendering",
+              "uploading",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_duration_seconds": {
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          },
+          "tier": {
+            "enum": [
+              "standard",
+              "premium"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Url"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "tier",
+          "pipeline",
+          "language",
+          "prompt",
+          "target_duration_seconds",
+          "credits_held",
+          "credits_captured",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "YouTubeJobOut",
+        "type": "object"
+      },
+      "YouTubePipelineOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "animated-explainer",
+              "documentary-montage",
+              "cinematic"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description"
+        ],
+        "title": "YouTubePipelineOut",
+        "type": "object"
+      },
+      "YouTubeQueueStatsOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "desired_workers": {
+            "title": "Desired Workers",
+            "type": "integer"
+          },
+          "max_workers": {
+            "title": "Max Workers",
+            "type": "integer"
+          },
+          "min_workers": {
+            "title": "Min Workers",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "active",
+          "desired_workers",
+          "min_workers",
+          "max_workers"
+        ],
+        "title": "YouTubeQueueStatsOut",
+        "type": "object"
+      },
+      "YouTubeScheduleListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeScheduleOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "YouTubeScheduleListOut",
+        "type": "object"
+      },
+      "YouTubeScheduleOut": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Job Id"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "next_run_at": {
+            "title": "Next Run At",
+            "type": "string"
+          },
+          "pipeline": {
+            "enum": [
+              "animated-explainer",
+              "documentary-montage",
+              "cinematic"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "repeat_every_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Every Minutes"
+          },
+          "runs_count": {
+            "title": "Runs Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_duration_seconds": {
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          },
+          "tier": {
+            "enum": [
+              "standard",
+              "premium"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "prompt",
+          "language",
+          "pipeline",
+          "tier",
+          "target_duration_seconds",
+          "next_run_at",
+          "runs_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "YouTubeScheduleOut",
+        "type": "object"
+      },
+      "YouTubeTierOut": {
+        "properties": {
+          "credits_per_30s": {
+            "title": "Credits Per 30S",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "standard",
+              "premium"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description",
+          "credits_per_30s"
+        ],
+        "title": "YouTubeTierOut",
         "type": "object"
       }
     }
@@ -5156,6 +5703,582 @@
         "summary": "Razorpay webhook (signed raw body; deduped on the event id)",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/api/v1/youtube/config": {
+      "get": {
+        "operationId": "get_youtube_config_api_v1_youtube_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Get Youtube Config",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs": {
+      "get": {
+        "operationId": "list_youtube_jobs_api_v1_youtube_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "List Youtube Jobs",
+        "tags": [
+          "youtube"
+        ]
+      },
+      "post": {
+        "operationId": "create_youtube_job_api_v1_youtube_jobs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateYouTubeJobIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}": {
+      "delete": {
+        "operationId": "delete_youtube_job_api_v1_youtube_jobs__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      },
+      "get": {
+        "operationId": "get_youtube_job_api_v1_youtube_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/video": {
+      "get": {
+        "operationId": "download_youtube_video_api_v1_youtube_jobs__job_id__video_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Download Youtube Video",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/queue-stats": {
+      "get": {
+        "operationId": "get_queue_stats_api_v1_youtube_queue_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeQueueStatsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Get Queue Stats",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/schedules": {
+      "get": {
+        "operationId": "list_youtube_schedules_api_v1_youtube_schedules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeScheduleListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "List Youtube Schedules",
+        "tags": [
+          "youtube"
+        ]
+      },
+      "post": {
+        "operationId": "create_youtube_schedule_api_v1_youtube_schedules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateYouTubeScheduleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeScheduleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create Youtube Schedule",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/schedules/{schedule_id}": {
+      "delete": {
+        "description": "Stop and remove a schedule. Jobs it already started are kept.",
+        "operationId": "delete_youtube_schedule_api_v1_youtube_schedules__schedule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete Youtube Schedule",
+        "tags": [
+          "youtube"
+        ]
+      },
+      "get": {
+        "operationId": "get_youtube_schedule_api_v1_youtube_schedules__schedule_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeScheduleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Youtube Schedule",
+        "tags": [
+          "youtube"
         ]
       }
     },

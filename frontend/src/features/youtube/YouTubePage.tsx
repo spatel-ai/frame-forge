@@ -14,8 +14,8 @@ import {
   type YouTubeJob,
 } from '../../api/client'
 import { Banner, EmptyState, Pill, Skeleton } from '../../components/feedback'
-import { Button, Select, TextArea } from '../../components/form'
-import { Card } from '../../components/layout'
+import { Button, Select, TextArea, countChars } from '../../components/form'
+import { Card, ExpandableText } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
 import styles from './YouTubePage.module.css'
@@ -46,11 +46,16 @@ function statusLabel(job: YouTubeJob): string {
 
 const MIN_PROMPT_CHARS = 10
 const MIN_PROMPT_WORDS = 2
+/** Same limit as the server's `CreateYouTubeJobIn.prompt`. */
+export const MAX_PROMPT_CHARS = 4000
 
 function validatePrompt(raw: string): string | undefined {
   const normalized = raw.trim().replace(/\s+/g, ' ')
   if (normalized.length < MIN_PROMPT_CHARS || normalized.split(' ').filter(Boolean).length < MIN_PROMPT_WORDS) {
     return 'Describe your YouTube video idea in at least 10 characters and 2 words.'
+  }
+  if (countChars(normalized) > MAX_PROMPT_CHARS) {
+    return `Keep your video idea to ${MAX_PROMPT_CHARS} characters or fewer.`
   }
   return undefined
 }
@@ -209,9 +214,9 @@ export default function YouTubePage() {
           <form className={styles.form} onSubmit={handleSubmit} noValidate>
             <TextArea
               label="Video topic or prompt"
-              hint="Describe your YouTube video idea (at least 10 characters and 2 words, up to 1000 characters)."
+              hint={`Describe your YouTube video idea (at least 10 characters and 2 words, up to ${MAX_PROMPT_CHARS} characters).`}
               rows={4}
-              max={1000}
+              max={MAX_PROMPT_CHARS}
               value={prompt}
               error={fieldError}
               onChange={(e) => {
@@ -302,7 +307,7 @@ export default function YouTubePage() {
                 <div className={styles.jobCard}>
                   <div className={styles.jobHead}>
                     <div className={styles.jobMeta}>
-                      <h3 className={styles.jobPrompt}>{job.prompt}</h3>
+                      <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
                       <p className={styles.jobSub}>
                         {job.language} · {job.target_duration_seconds}s · {job.credits_held}{' '}
                         credits

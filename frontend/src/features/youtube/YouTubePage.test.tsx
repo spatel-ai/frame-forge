@@ -222,4 +222,71 @@ describe('YouTubePage', () => {
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('yt-del-1'))
     expect(await screen.findByText('No YouTube videos yet')).not.toBeNull()
   })
+
+  it('shows a long prompt short with Read more and Show less', async () => {
+    vi.spyOn(api, 'getYouTubeConfig').mockResolvedValue(baseConfig)
+    vi.spyOn(api, 'getYouTubeQueueStats').mockResolvedValue({
+      queued: 0,
+      active: 0,
+      desired_workers: 1,
+      min_workers: 1,
+      max_workers: 3,
+    })
+    const longPrompt = `${'A fox tries to catch a falling star. '.repeat(30)}The end.`
+    vi.spyOn(api, 'listYouTubeJobs').mockResolvedValue({
+      items: [
+        {
+          id: 'yt-long',
+          status: 'queued',
+          tier: 'standard',
+          pipeline: 'animated-explainer',
+          language: 'English',
+          prompt: longPrompt,
+          target_duration_seconds: 30,
+          credits_held: 25,
+          credits_captured: false,
+          queue_position: 1,
+          video_url: null,
+          error: null,
+          needs_review: false,
+          created_at: '2026-12-16T00:00:00Z',
+          updated_at: '2026-12-16T00:00:00Z',
+        },
+      ],
+    })
+
+    const user = userEvent.setup()
+    renderPage()
+
+    const heading = await screen.findByRole('heading', { level: 3, name: /A fox tries/ })
+    expect(heading.textContent).not.toContain('The end.')
+    await user.click(screen.getByRole('button', { name: 'Read more' }))
+    expect(heading.textContent).toContain('The end.')
+    await user.click(screen.getByRole('button', { name: 'Show less' }))
+    expect(heading.textContent).not.toContain('The end.')
+  })
+
+  it('stops a prompt over 4000 characters in the form, before any request', async () => {
+    vi.spyOn(api, 'getYouTubeConfig').mockResolvedValue(baseConfig)
+    vi.spyOn(api, 'getYouTubeQueueStats').mockResolvedValue({
+      queued: 0,
+      active: 0,
+      desired_workers: 1,
+      min_workers: 1,
+      max_workers: 3,
+    })
+    vi.spyOn(api, 'listYouTubeJobs').mockResolvedValue({ items: [] })
+    const createSpy = vi.spyOn(api, 'createYouTubeJob')
+
+    const user = userEvent.setup()
+    renderPage()
+
+    const promptInput = await screen.findByLabelText(/Video topic or prompt/)
+    expect(screen.getByText(/up to 4000 characters/)).not.toBeNull()
+    await user.click(promptInput)
+    await user.paste('story '.repeat(700))
+    await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
+    expect(await screen.findByText('Keep your video idea to 4000 characters or fewer.')).not.toBeNull()
+    expect(createSpy).not.toHaveBeenCalled()
+  })
 })
