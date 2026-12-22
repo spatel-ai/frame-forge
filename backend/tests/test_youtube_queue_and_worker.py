@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
 
@@ -528,6 +529,8 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
                 provider="mock",
                 claude_mode_setting=mode,
                 claude_cli_path=sys.executable,
+                claude_cli_timeout_seconds=600,
+                claude_atelier_timeout_seconds=2400,
             )  # fmt: skip
         )
 
@@ -536,6 +539,8 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     assert done is not None and done["status"] == COMPLETED
     assert done["plan_json"]["title"] == "Solar roofs"
     assert len(claude_calls) == 3  # plan, page, page fixed after the quality check
+    # D-095: the planner keeps the general limit; the page-writing calls get the longer one.
+    assert [c["timeout_seconds"] for c in claude_calls] == [600, 2400, 2400]
     fix_turn = claude_calls[2]["messages"][-1]["content"]  # type: ignore[index]
     assert "[layout/text_occluded]" in fix_turn
     assert len(composes) == 2
@@ -653,3 +658,18 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     assert "[layout/text_occluded]" in prompts[2]
     assert renders == [page, page]
     assert done["plan_json"]["title"] == "The Fox and the Star"
+
+
+def test_atelier_call_has_its_own_longer_time_limit(monkeypatch):
+    """D-095 (owner report 2026-12-18: the page call took 1062 s for one video and timed out at
+    1200 s for another): the Atelier call defaults to 2400 s; other Claude calls keep 600 s."""
+    monkeypatch.delenv("CLAUDE_CLI_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", raising=False)
+    defaults = WorkerSettings()
+    assert defaults.claude_cli_timeout_seconds == 600
+    assert defaults.claude_atelier_timeout_seconds == 2400
+    monkeypatch.setenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "3600")
+    assert WorkerSettings().claude_atelier_timeout_seconds == 3600
+    monkeypatch.setenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "0")
+    with pytest.raises(ValueError, match="CLAUDE_ATELIER_TIMEOUT_SECONDS"):
+        WorkerSettings()

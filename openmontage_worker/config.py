@@ -74,6 +74,16 @@ class WorkerSettings:
     )
     fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
     voice: str = field(default_factory=lambda: os.getenv("AVATAR_VOICE", "minimax").strip().lower())
+    # YouTube narration voice (D-094): "mithi" (free, on this CPU) or "fal" (the fal.ai voices
+    # above). Worker-only on purpose: AVATAR_VOICE is shared with the talking-head backend, which
+    # keeps its fal.ai voice and refuses any other value.
+    voice_engine: str = field(
+        default_factory=lambda: os.getenv("YT_VOICE_ENGINE", "mithi").strip().lower()
+    )
+    mithi_model_dir: Path = field(
+        default_factory=lambda: Path(os.getenv("YT_MITHI_MODEL_DIR", "/opt/mithi").strip())
+    )
+    mithi_threads: int = field(default_factory=lambda: _int_env("YT_MITHI_THREADS", 4, minimum=1))
     # Claude runs through Claude Code's CLI (`claude -p`, D-089). AVATAR_CLAUDE_MODE: "cli" or
     # "mock"; empty follows AVATAR_PROVIDER (mock -> no Claude calls). The CLI reads its own
     # credential from the environment (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, Bedrock, ...).
@@ -85,6 +95,12 @@ class WorkerSettings:
     )
     claude_cli_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("CLAUDE_CLI_TIMEOUT_SECONDS", "600"))
+    )
+    # The Atelier call writes the whole animated page in one answer; on Opus 5.5 it took 1062 s
+    # for a 30 s video and exceeded 1200 s for another (2026-12-18), so it gets its own, longer
+    # limit (D-095). The planner and other calls keep CLAUDE_CLI_TIMEOUT_SECONDS.
+    claude_atelier_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "2400"))
     )
     # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
     claude_model: str = CLAUDE_MODEL
@@ -121,6 +137,12 @@ class WorkerSettings:
             )
         if self.agent_timeout_seconds <= 0:
             raise ValueError("YT_AGENT_TIMEOUT_SECONDS must be greater than 0.")
+        if self.claude_cli_timeout_seconds <= 0 or self.claude_atelier_timeout_seconds <= 0:
+            raise ValueError(
+                "CLAUDE_CLI_TIMEOUT_SECONDS and CLAUDE_ATELIER_TIMEOUT_SECONDS must be above 0."
+            )
+        if self.voice_engine not in ("mithi", "fal"):
+            raise ValueError(f"YT_VOICE_ENGINE must be 'mithi' or 'fal', got {self.voice_engine!r}")
         if self.worker_mode not in ("mock", "openmontage"):
             raise ValueError(
                 f"YT_WORKER_MODE must be 'mock' or 'openmontage', got {self.worker_mode!r}"

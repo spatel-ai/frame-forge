@@ -39,6 +39,26 @@ RUN pip install --no-cache-dir sqlalchemy psycopg[binary] boto3 pydantic httpx
 # OpenMontage's own Python libraries (pyyaml, jsonschema, ...).
 RUN pip install --no-cache-dir -r /openmontage/requirements.txt
 
+# Mithi v2 Flash: the free YouTube narration voice, run on this CPU (D-094). Versions are the
+# ones the 2026-12-18 samples were made with. torch comes from the CPU-only index (the default
+# index pulls several GB of CUDA) and stays at 2.9: 2.16 removed torch.jit.script, which
+# misaki's curated-transformers still calls. The model is pinned to a Hugging Face commit and
+# baked in, so nothing is downloaded at run time. ~1.5 GB in all.
+ARG MITHI_REVISION=1fc0dd68496a2483508ec764d310146c41ff90be
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1" \
+    && pip install --no-cache-dir \
+        "transformers==5.27.1" "safetensors==0.8.0" "sentencepiece==0.2.3" "soundfile==0.14.0" \
+        "misaki[en]==0.9.4" "espeakng-loader==0.2.4" "phonemizer-fork==3.3.2" "spacy==3.8.21" \
+        "num2words==0.5.14" "huggingface_hub" \
+        "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" \
+    && hf download Oomni/mithi-v2-flash --revision "$MITHI_REVISION" --local-dir /opt/mithi \
+        --exclude "assets/*" \
+    && rm -rf /opt/mithi/.cache /root/.cache/huggingface \
+    && chmod -R a+rX /opt/mithi
+ENV YT_MITHI_MODEL_DIR=/opt/mithi \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1
+
 # Two users (D-093):
 # - worker (uid 10001, as the backend) claims jobs and owns /data, which holds every customer's
 #   files. /data is 700 and the worker re-checks that before each agent run.
@@ -76,6 +96,9 @@ USER worker
 RUN npx --yes hyperframes@0.10.46 --version
 # The worker code last, so a code change rebuilds only this layer.
 COPY --chown=worker:worker openmontage_worker /worker/openmontage_worker
+# Prove the Mithi voice loads and speaks as the worker user (fails the build if it cannot).
+RUN python -c "from pathlib import Path; from openmontage_worker.mithi_voice import synthesize_narration as s; s(narration='Hello from Frameforge.', language='English', out_path=Path('/tmp/mithi-check.wav'), model_dir=Path('/opt/mithi'), threads=2)" \
+    && rm -f /tmp/mithi-check.wav
 VOLUME ["/data"]
 
 CMD ["python", "-m", "openmontage_worker.worker"]

@@ -420,3 +420,75 @@ def test_worker_makes_a_video_without_voice_when_no_narration_is_asked(
     assert kinds == {"video"} and 2.9 <= seconds <= 3.1
     agent_prompt = str(agent_calls[0]["prompt"])
     assert "4. No narration" in agent_prompt and "30.0 seconds" in agent_prompt
+
+
+@needs_ffmpeg
+def test_agent_mode_speaks_the_narration_with_mithi_not_fal(database_url, tmp_path, monkeypatch):
+    """D-093 + D-094: with real settings (AVATAR_PROVIDER=fal, no fal.ai key), agent mode speaks
+    the narration with the Mithi voice in the job's language and never calls fal.ai."""
+    import httpx
+    from openmontage_worker import atelier
+
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-mithi", 200)
+    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    repo = tmp_path / "openmontage"
+    repo.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    model_dir = tmp_path / "mithi"
+    narration_calls: list[dict[str, object]] = []
+    agent_calls: list[dict[str, object]] = []
+    mithi_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(agent_render, "run_claude_print", _fake_narration(narration_calls))
+    monkeypatch.setattr(
+        agent_render,
+        "run_claude_agent",
+        _fake_agent(
+            agent_calls, video_seconds=2.0, final_line="DONE projects/{id}/renders/final.mp4"
+        ),
+    )
+
+    def fake_mithi(**kwargs):
+        mithi_calls.append(kwargs)
+        return atelier.write_silent_wav(Path(str(kwargs["out_path"])), 4.0)
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("fal.ai must not be called when the Mithi voice is on")
+
+    monkeypatch.setattr(atelier, "synthesize_narration", fake_mithi)
+    monkeypatch.setattr(httpx, "Client", no_network)
+    job = service.enqueue(
+        "u-mithi",
+        CreateYouTubeJobIn(
+            prompt="A fox tries to catch a falling star",
+            language="Hindi",
+            target_duration_seconds=15,
+        ),
+    )
+    worker = StandaloneWorker(
+        WorkerSettings(
+            database_url=database_url,
+            data_dir=data,
+            openmontage_repo_dir=repo,
+            worker_mode="openmontage",
+            provider="fal",
+            fal_key="",
+            voice_engine="mithi",
+            mithi_model_dir=model_dir,
+            mithi_threads=3,
+            claude_mode_setting="cli",
+            claude_cli_path=sys.executable,
+        )  # fmt: skip
+    )
+    assert worker.run_once() is True
+    done = service.store.get(job["id"])
+    assert done is not None and done["status"] == COMPLETED, done
+    assert len(mithi_calls) == 1
+    call = mithi_calls[0]
+    assert call["language"] == "Hindi"
+    assert call["narration"] == "The fox jumps for the star."
+    assert call["model_dir"] == model_dir and call["threads"] == 3
+    kinds, _seconds = _streams(data / "youtube" / job["id"] / "final.mp4")
+    assert kinds == {"video", "audio"}
