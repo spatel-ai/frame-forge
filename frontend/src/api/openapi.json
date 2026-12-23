@@ -889,6 +889,26 @@
         "title": "CreditOut",
         "type": "object"
       },
+      "EditYouTubeJobIn": {
+        "additionalProperties": false,
+        "description": "The scenes of the edited video, in their new order; a scene left out is removed.",
+        "properties": {
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/SceneEditIn"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Scenes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scenes"
+        ],
+        "title": "EditYouTubeJobIn",
+        "type": "object"
+      },
       "ErrorOut": {
         "properties": {
           "code": {
@@ -1997,6 +2017,46 @@
         "title": "SavedVoicesOut",
         "type": "object"
       },
+      "SceneEditIn": {
+        "additionalProperties": false,
+        "description": "One scene of an edited video (D-106), in its new place. `narration` None keeps the\nscene's words; `instruction` asks for a change to the scene's animation.",
+        "properties": {
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
+          },
+          "source_index": {
+            "minimum": 1.0,
+            "title": "Source Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_index"
+        ],
+        "title": "SceneEditIn",
+        "type": "object"
+      },
       "ScriptIn": {
         "description": "A script saved on its own from My scripts (owner request, 2026-11-17, R1 test order).",
         "properties": {
@@ -2816,6 +2876,22 @@
             "title": "Credits Held",
             "type": "integer"
           },
+          "editable": {
+            "default": false,
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "edited_from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited From Id"
+          },
           "error": {
             "anyOf": [
               {
@@ -3078,6 +3154,60 @@
           "max_workers"
         ],
         "title": "YouTubeQueueStatsOut",
+        "type": "object"
+      },
+      "YouTubeSceneOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "end_seconds": {
+            "title": "End Seconds",
+            "type": "number"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "narration": {
+            "title": "Narration",
+            "type": "string"
+          },
+          "start_seconds": {
+            "title": "Start Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "index",
+          "start_seconds",
+          "end_seconds",
+          "description",
+          "narration"
+        ],
+        "title": "YouTubeSceneOut",
+        "type": "object"
+      },
+      "YouTubeScenesOut": {
+        "properties": {
+          "has_narration": {
+            "title": "Has Narration",
+            "type": "boolean"
+          },
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeSceneOut"
+            },
+            "title": "Scenes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scenes",
+          "has_narration"
+        ],
+        "title": "YouTubeScenesOut",
         "type": "object"
       },
       "YouTubeScheduleListOut": {
@@ -6294,6 +6424,88 @@
         ]
       }
     },
+    "/api/v1/youtube/jobs/{job_id}/edit": {
+      "post": {
+        "operationId": "edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditYouTubeJobIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Edit Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
     "/api/v1/youtube/jobs/{job_id}/restore": {
       "post": {
         "operationId": "restore_youtube_job_api_v1_youtube_jobs__job_id__restore_post",
@@ -6361,6 +6573,78 @@
           }
         },
         "summary": "Restore Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/scenes": {
+      "get": {
+        "operationId": "list_youtube_scenes_api_v1_youtube_jobs__job_id__scenes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeScenesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List Youtube Scenes",
         "tags": [
           "youtube"
         ]

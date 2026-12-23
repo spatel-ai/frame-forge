@@ -1,0 +1,94 @@
+"""Scene-by-scene edits of a finished YouTube video (D-106): its scene list and edit checks.
+
+The worker stores each editable video's scenes in `plan_json["scenes"]`, every scene with
+`start_seconds`, `end_seconds`, `description` and `narration`, and sets `plan_json["editable"]`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from ..core.errors import ApiError
+from .db import COMPLETED
+from .schemas import EditYouTubeJobIn
+
+
+def _when(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value:
+        return datetime.fromisoformat(value)
+    return None
+
+
+def is_editable(job: dict[str, Any], now: datetime | None = None) -> bool:
+    """A completed, not archived video whose recipe is still kept and whose scene list passed
+    the worker's checks."""
+    expires = _when(job.get("recipe_expires_at"))
+    plan = job.get("plan_json") or {}
+    return (
+        job.get("status") == COMPLETED
+        and not job.get("archived_at")
+        and expires is not None
+        and expires > (now or datetime.now(timezone.utc))
+        and isinstance(plan, dict)
+        and plan.get("editable") is True
+    )
+
+
+def scenes_from_plan(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The scenes the customer sees, numbered from 1, in the video's order."""
+    out: list[dict[str, Any]] = []
+    for index, scene in enumerate((plan or {}).get("scenes") or [], start=1):
+        out.append(
+            {
+                "index": index,
+                "start_seconds": round(float(scene.get("start_seconds") or 0.0), 3),
+                "end_seconds": round(float(scene.get("end_seconds") or 0.0), 3),
+                "description": str(scene.get("description") or f"Scene {index}"),
+                "narration": str(scene.get("narration") or ""),
+            }
+        )
+    return out
+
+
+def _refuse(message: str) -> ApiError:
+    return ApiError(422, message, "validation_error", {"scenes": message})
+
+
+def validate_edit(
+    scenes: list[dict[str, Any]], edit: EditYouTubeJobIn, *, has_narration: bool
+) -> list[dict[str, Any]]:
+    """The edit list to store, `[{source_index, narration, instruction}]` in the new order, or a
+    422 naming the `scenes` field. A scene left out is removed."""
+    count = len(scenes)
+    seen: set[int] = set()
+    stored: list[dict[str, Any]] = []
+    changed = False
+    for item in edit.scenes:
+        if item.source_index > count:
+            raise _refuse(f"Scene {item.source_index} does not exist; this video has {count}.")
+        if item.source_index in seen:
+            raise _refuse(f"Scene {item.source_index} is listed twice.")
+        seen.add(item.source_index)
+        narration = item.narration
+        if narration is not None:
+            if not has_narration:
+                raise _refuse("This video has no voice, so its narration cannot be changed.")
+            if narration == scenes[item.source_index - 1]["narration"].strip():
+                narration = None
+        if narration is not None or item.instruction is not None:
+            changed = True
+        stored.append(
+            {
+                "source_index": item.source_index,
+                "narration": narration,
+                "instruction": item.instruction,
+            }
+        )
+    if [s["source_index"] for s in stored] != list(range(1, count + 1)):
+        changed = True
+    if not changed:
+        raise _refuse("Nothing was changed. Change, move or remove a scene first.")
+    return stored

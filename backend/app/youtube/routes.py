@@ -14,10 +14,12 @@ from .scheduler import YouTubeScheduler
 from .schemas import (
     CreateYouTubeJobIn,
     CreateYouTubeScheduleIn,
+    EditYouTubeJobIn,
     YouTubeConfigOut,
     YouTubeJobListOut,
     YouTubeJobOut,
     YouTubeQueueStatsOut,
+    YouTubeScenesOut,
     YouTubeScheduleListOut,
     YouTubeScheduleOut,
 )
@@ -141,6 +143,29 @@ def restore_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJob
 )
 def cancel_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
     return _service(request).cancel_job(user.id, job_id)
+
+
+# D-106: edit a finished video scene by scene. The edit is a new, free video; the original stays.
+@router.get(
+    "/jobs/{job_id}/scenes",
+    response_model=YouTubeScenesOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def list_youtube_scenes(request: Request, user: User, job_id: str) -> YouTubeScenesOut:
+    return _service(request).list_scenes(user.id, job_id)
+
+
+@router.post(
+    "/jobs/{job_id}/edit",
+    response_model=YouTubeJobOut,
+    status_code=202,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def edit_youtube_job(
+    request: Request, user: User, job_id: str, payload: EditYouTubeJobIn
+) -> YouTubeJobOut:
+    service = _service(request)
+    return service.to_out(service.edit_job(user.id, job_id, payload))
 
 
 # ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------

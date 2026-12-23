@@ -129,6 +129,11 @@ class WorkerSettings:
     # access to /data; empty runs the agent as the worker's own user (a developer machine).
     agent_user: str = field(default_factory=lambda: os.getenv("YT_AGENT_USER", "").strip())
 
+    # Scene-by-scene edits (D-106): how long a finished video keeps its recipe, and the most
+    # disk all recipes together may use (the ones that expire first go when it is passed).
+    recipe_days: int = field(default_factory=lambda: int(os.getenv("YT_RECIPE_DAYS", "15")))
+    recipe_max_gb: float = field(default_factory=lambda: float(os.getenv("YT_RECIPE_MAX_GB", "20")))
+
     def __post_init__(self) -> None:
         if self.min_workers > self.max_workers:
             raise ValueError("YT_MIN_WORKERS cannot exceed YT_MAX_WORKERS.")

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +208,17 @@ def build_agent_prompt(
         sound = f"""4. No narration: the requester wants the story told visually, without a voice.
    Do not generate speech. The video runs {length} seconds."""
         deliverable_sound = "with no narration"
+    unit = (
+        "a scene is a shot: a stretch of time with its own camera move and what is in view"
+        if cinematic_gl
+        else "a scene is one part of the story with its own staging and action"
+    )
+    scene_list = f"""Also write projects/{project_id}/frameforge_scenes.json, the video's scene list
+(here {unit}): a JSON list, in order, covering the whole video from 0 to its end, each item
+{{"start_seconds": number, "end_seconds": number, "description": "one short line", "narration":
+"the exact words spoken in it"}}. The narrations joined must be the whole narration word for word
+(empty strings when there is no narration). A later edit changes the video scene by scene from it.
+"""
     review_and_look = (
         "7. Do not open the Backlot board or a browser for review; review renders and frames"
         " yourself." + look
@@ -231,6 +243,7 @@ project's decision_log when the run starts.
 Project id: {project_id} (initialize the project with exactly this id).
 Deliverable: projects/{project_id}/renders/final.mp4, 1920x1080 landscape, at least {length}
 seconds long, {deliverable_sound}.
+{scene_list}
 
 The video request (language: {language}; requested style: {style_hint}):
 <customer_request>
@@ -333,6 +346,81 @@ def finish_silent_video(video_path: Path, output_path: Path) -> None:
     log.info("agent | video kept as made (no narration asked for): %.1fs", video_seconds)
 
 
+@dataclass(frozen=True)
+class AgentEdit:
+    """An edit run (D-106): the kept project to start from and the new scene list."""
+
+    previous_project: Path
+    previous_composer: Path | None
+    previous_project_id: str
+    scenes: list[dict[str, Any]]
+
+
+def build_agent_edit_section(
+    *,
+    previous_project: Path,
+    previous_composer: Path | None,
+    previous_project_id: str,
+    scenes: list[dict[str, Any]],
+) -> str:
+    """The part of the brief that turns a new run into an edit of a finished video (D-106)."""
+    keep = ("source_index", "start_seconds", "end_seconds", "description")
+    rows = [
+        {
+            "scene": n,
+            **{k: s[k] for k in keep if k in s},
+            "narration": s.get("narration", ""),
+            "changed": bool(s.get("changed")),
+            **({"instruction": s["instruction"]} if s.get("instruction") else {}),
+        }
+        for n, s in enumerate(scenes, start=1)
+    ]
+    composer = (
+        f" and {previous_composer} to remotion-composer/projects/<the new project id>"
+        if previous_composer is not None
+        else ""
+    )
+    return f"""
+THIS RUN EDITS A FINISHED VIDEO. Do not start from nothing.
+- Start from the previous project: copy {previous_project} to
+  projects/<the new project id>{composer}.
+  Replace the old project id {previous_project_id} with the new one in paths and code. Keep its
+  decisions, characters, look and code; do not redo the earlier stages.
+- The new scene list, in order, with each scene's new times:
+<scenes>
+{json.dumps(rows, indent=2, ensure_ascii=False)}
+</scenes>
+- Change only the scenes marked "changed": true, as their instruction and narration say. Keep
+  every other scene's code, camera path and look exactly as they are, only moved to their new
+  start time and length. Scenes not in the list are removed; follow the new order.
+- Write the new frameforge_scenes.json for the edited video, then render and review as before.
+"""
+
+
+# Render outputs and installed packages are not part of a recipe: they can be gigabytes and an
+# edit makes them again (D-106).
+_RECIPE_IGNORE = shutil.ignore_patterns(
+    "renders", "node_modules", "frames", "out", "*.mp4", "*.mov", "*.webm"
+)
+
+
+def save_agent_recipe(
+    repo_dir: Path, project_id: str, audio_path: Path | None, recipe_dir: Path
+) -> None:
+    """Keep the agent's project (and its Remotion composer folder) without renders, and the
+    voice, as the recipe a later edit starts from (D-106)."""
+    shutil.rmtree(recipe_dir, ignore_errors=True)
+    recipe_dir.mkdir(parents=True)
+    shutil.copytree(
+        repo_dir / "projects" / project_id, recipe_dir / "project", ignore=_RECIPE_IGNORE
+    )
+    composer = repo_dir / "remotion-composer" / "projects" / project_id
+    if composer.is_dir():
+        shutil.copytree(composer, recipe_dir / "composer", ignore=_RECIPE_IGNORE)
+    if audio_path is not None and audio_path.is_file():
+        shutil.copyfile(audio_path, recipe_dir / f"narration{audio_path.suffix or '.wav'}")
+
+
 def _remove_project(repo_dir: Path, project_id: str, run_as_user: str) -> None:
     """Delete the agent's project folders. Under a separate user they belong to that user, so the
     worker removes them through the two rm commands the image's sudoers allows."""
@@ -421,6 +509,8 @@ def make_video_with_agent(
     remotion_cache_max_gb: int = 2,
     cinematic_gl: str = "",
     progress: ProgressFn = no_progress,
+    recipe_dir: Path | None = None,
+    edit: AgentEdit | None = None,
 ) -> ClaudeAgentResult:
     """Run the agent and leave the finished video at output_path: with the Frameforge narration
     when there is one, else as the agent made it (the customer asked for no voice)."""
@@ -441,6 +531,23 @@ def make_video_with_agent(
             shared_audio = inbox / f"narration{audio_path.suffix or '.wav'}"
             shutil.copyfile(audio_path, shared_audio)
             shared_audio.chmod(0o644)
+        edit_section = ""
+        if edit is not None:
+            # The agent may run as another user: hand it readable copies of the kept project.
+            handed = inbox / "previous_project"
+            shutil.copytree(edit.previous_project, handed)
+            handed_composer: Path | None = None
+            if edit.previous_composer is not None and edit.previous_composer.is_dir():
+                handed_composer = inbox / "previous_composer"
+                shutil.copytree(edit.previous_composer, handed_composer)
+            for path in inbox.rglob("*"):
+                path.chmod(0o755 if path.is_dir() else 0o644)
+            edit_section = build_agent_edit_section(
+                previous_project=handed,
+                previous_composer=handed_composer,
+                previous_project_id=edit.previous_project_id,
+                scenes=edit.scenes,
+            )
         result = run_claude_agent(
             cli=claude_cli,
             model=model,
@@ -454,7 +561,8 @@ def make_video_with_agent(
                 seconds=seconds,
                 cinematic_gl=cinematic_gl,
                 time_limit_minutes=max(1, int(timeout_seconds // 60)),
-            ),
+            )
+            + edit_section,
             cwd=repo_dir,
             timeout_seconds=timeout_seconds,
             run_as_user=run_as_user,
@@ -472,6 +580,13 @@ def make_video_with_agent(
             finish_video(produced, audio_path, output_path, seconds)
         else:
             finish_silent_video(produced, output_path)
+        if recipe_dir is not None:
+            try:
+                save_agent_recipe(repo_dir, project_id, audio_path, recipe_dir)
+            except OSError as exc:
+                # The recipe is extra: the video is still delivered, only not editable (D-106).
+                log.warning("agent | could not keep the project for edits: %s", exc)
+                shutil.rmtree(recipe_dir, ignore_errors=True)
     finally:
         shutil.rmtree(inbox, ignore_errors=True)
         # Success or failure, the project folder goes: the log line holds the reason.

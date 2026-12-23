@@ -68,6 +68,7 @@ describe('YouTubePage', () => {
     vi.spyOn(api, 'createYouTubeJob').mockImplementation(async (body) => {
       const created: api.YouTubeJob = {
         id: 'yt-1',
+        editable: false,
         status: 'queued',
         tier: body.tier,
         pipeline: body.pipeline,
@@ -158,6 +159,7 @@ describe('YouTubePage', () => {
 
     resolveCreate({
       id: 'yt-2',
+      editable: false,
       status: 'queued',
       tier: 'standard',
       pipeline: 'animated-explainer',
@@ -198,6 +200,8 @@ describe('YouTubePage', () => {
       error: null,
       needs_review: false,
       archived_at: null,
+      editable: false,
+      edited_from_id: null,
       created_at: '2026-12-16T00:00:00Z',
       updated_at: '2026-12-16T00:00:00Z',
       ...over,
@@ -260,6 +264,24 @@ describe('YouTubePage', () => {
     expect(listSpy).toHaveBeenCalledWith(true)
   })
 
+  it('offers Edit only on editable videos and marks an edited copy (D-106)', async () => {
+    mockStats()
+    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async (archived = false) => ({
+      items: archived
+        ? []
+        : [
+            ytJob({ id: 'yt-edit', prompt: 'Solar roofs, take two', edited_from_id: 'yt-1' }),
+            ytJob({ id: 'yt-1', prompt: 'How solar panels convert light', editable: true }),
+            ytJob({ id: 'yt-old', prompt: 'An old video', editable: false }),
+          ],
+    }))
+    renderPage()
+
+    expect(await screen.findByText('Edit of: How solar panels convert light')).not.toBeNull()
+    expect(screen.getByText('Edited')).not.toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Edit' }).length).toBe(1)
+  })
+
   it('cancels a queued video after a confirm and shows it as Cancelled (D-105)', async () => {
     mockStats()
     let jobs: api.YouTubeJob[] = [
@@ -318,6 +340,7 @@ describe('YouTubePage', () => {
       items: [
         {
           id: 'yt-long',
+          editable: false,
           status: 'queued',
           tier: 'standard',
           pipeline: 'animated-explainer',
@@ -386,6 +409,7 @@ describe('YouTubePage', () => {
     const createSpy = vi.spyOn(api, 'createYouTubeJob').mockImplementation(async (body) => {
       const created: api.YouTubeJob = {
         id: 'yt-studio',
+        editable: false,
         status: 'queued',
         tier: body.tier ?? 'standard',
         pipeline: body.pipeline ?? 'animated-explainer',

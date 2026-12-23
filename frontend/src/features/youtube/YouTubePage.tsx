@@ -23,6 +23,7 @@ import { Card, ExpandableText, Tabs } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
 import { JobProgress } from './JobProgress'
+import { YouTubeEditPanel } from './YouTubeEditPanel'
 import styles from './YouTubePage.module.css'
 
 const ACTIVE_STATUSES = new Set(['queued', 'planning', 'assets_ready', 'rendering', 'uploading'])
@@ -188,6 +189,8 @@ export default function YouTubePage() {
       setActionError(errMsg(err))
     },
   })
+  // D-106: one edit panel open at a time, under its video.
+  const [editingId, setEditingId] = useState<string | null>(null)
   const busyWith = (id: string, action: JobAction) =>
     act.isPending && act.variables?.id === id && act.variables.action === action
 
@@ -240,6 +243,17 @@ export default function YouTubePage() {
     }
     if (FINISHED_STATUSES.has(job.status)) {
       return (
+        <>
+          {job.editable && (
+            <Button
+              variant="quiet"
+              disabled={act.isPending}
+              aria-expanded={editingId === job.id}
+              onClick={() => setEditingId((cur) => (cur === job.id ? null : job.id))}
+            >
+              Edit
+            </Button>
+          )}
         <Button
           variant="quiet"
           busy={busyWith(job.id, 'archive')}
@@ -252,12 +266,20 @@ export default function YouTubePage() {
         >
           Archive
         </Button>
+        </>
       )
     }
     return null
   }
 
+  function editOf(job: YouTubeJob): string | null {
+    if (!job.edited_from_id) return null
+    const original = [...current, ...archived].find((j) => j.id === job.edited_from_id)
+    return original ? `Edit of: ${original.prompt}` : null
+  }
+
   function renderJob(job: YouTubeJob) {
+    const editLine = editOf(job)
     return (
       <Card key={job.id} padding="md">
         <div className={styles.jobCard}>
@@ -266,10 +288,12 @@ export default function YouTubePage() {
               <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
               <p className={styles.jobSub}>
                 {modeLabel(cfg?.modes, job.mode)} · {job.language} · {job.target_duration_seconds}s ·{' '}
-                {job.credits_held} credits
+                {job.edited_from_id ? 'free edit' : `${job.credits_held} credits`}
               </p>
+              {editLine && <p className={styles.jobSub}>{editLine}</p>}
             </div>
             <div className={styles.jobHeaderActions}>
+              {job.edited_from_id && <Pill tone="info">Edited</Pill>}
               <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
               {jobActions(job)}
             </div>
@@ -295,6 +319,19 @@ export default function YouTubePage() {
                 Download MP4
               </a>
             </div>
+          )}
+
+          {editingId === job.id && (
+            <YouTubeEditPanel
+              job={job}
+              onClose={() => setEditingId(null)}
+              onQueued={() => {
+                setEditingId(null)
+                setListTab('current')
+                void queryClient.invalidateQueries({ queryKey: youtubeJobsKey })
+                void queryClient.invalidateQueries({ queryKey: youtubeQueueStatsKey })
+              }}
+            />
           )}
         </div>
       </Card>

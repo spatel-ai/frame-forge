@@ -39,6 +39,7 @@ from .db import (
     YouTubeJobConflict,
     YouTubeJobStore,
 )
+from .edits import is_editable, scenes_from_plan, validate_edit
 from .planner import build_youtube_plan
 from .renderer import (
     build_openmontage_atelier_payload,
@@ -52,12 +53,15 @@ from .renderer import (
 )
 from .schemas import (
     CreateYouTubeJobIn,
+    EditYouTubeJobIn,
     YouTubeConfigOut,
     YouTubeJobOut,
     YouTubeModeOut,
     YouTubePipelineOut,
     YouTubeProgressStepOut,
     YouTubeQueueStatsOut,
+    YouTubeSceneOut,
+    YouTubeScenesOut,
     YouTubeTierOut,
 )
 from .style_guide import check_report_problems
@@ -376,6 +380,49 @@ class YouTubeService:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
         return self.to_out(job)
 
+    def _editable_job(self, user_id: str, job_id: str) -> dict[str, Any]:
+        job = self.store.get_owned(job_id, user_id)
+        if job is None:
+            raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+        if not is_editable(job):
+            raise ApiError(
+                409,
+                "This video can't be edited. Only finished videos from the last 15 days can.",
+                "job_not_editable",
+            )
+        return job
+
+    def list_scenes(self, user_id: str, job_id: str) -> YouTubeScenesOut:
+        """The scenes of an editable video (D-106)."""
+        job = self._editable_job(user_id, job_id)
+        plan = job.get("plan_json") or {}
+        return YouTubeScenesOut(
+            scenes=[YouTubeSceneOut(**s) for s in scenes_from_plan(plan)],
+            has_narration=bool(str(plan.get("narration") or "").strip()),
+        )
+
+    def edit_job(self, user_id: str, job_id: str, payload: EditYouTubeJobIn) -> dict[str, Any]:
+        """Queue a free edit of a finished video (D-106). The original stays as it is."""
+        job = self._editable_job(user_id, job_id)
+        if self.settings.youtube_in_process_worker:
+            raise ApiError(
+                409,
+                "Editing videos isn't available on this server yet.",
+                "edit_unavailable",
+            )
+        plan = job.get("plan_json") or {}
+        edit_request = validate_edit(
+            scenes_from_plan(plan),
+            payload,
+            has_narration=bool(str(plan.get("narration") or "").strip()),
+        )
+        try:
+            return self.store.create_edit(
+                job_id=uuid.uuid4().hex, original=job, user_id=user_id, edit_request=edit_request
+            )
+        except YouTubeJobConflict as exc:
+            raise ApiError(409, str(exc), "edit_in_progress") from None
+
     def to_out(self, job: dict[str, Any], *, full_progress: bool = False) -> YouTubeJobOut:
         video_url: str | None = None
         if job["status"] == COMPLETED:
@@ -403,6 +450,8 @@ class YouTubeService:
             progress_started_at=steps[0].at if steps else None,
             progress=steps if full_progress else None,
             archived_at=job.get("archived_at"),
+            edited_from_id=job.get("edited_from_id"),
+            editable=is_editable(job),
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )
