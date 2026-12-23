@@ -197,15 +197,18 @@ def run_claude_print(
     user_prompt: str,
     timeout_seconds: float,
     extra_env: dict[str, str] | None = None,
+    drop_env: tuple[str, ...] = (),
     label: str = "claude",
 ) -> ClaudeCliResult:
     """Run `claude -p` once and return its text and usage. Blocking; call it from a thread.
 
-    Progress (start, characters written, heartbeat, finish, warnings, errors) is logged live.
+    `drop_env` names variables removed from the CLI's environment (the YouTube worker removes
+    every paid credential, D-104). Progress (start, characters written, heartbeat, finish,
+    warnings, errors) is logged live.
     """
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if k not in drop_env}
     if extra_env:
-        env.update({k: v for k, v in extra_env.items() if v})
+        env.update({k: v for k, v in extra_env.items() if v and k not in drop_env})
     log.info("%s | calling Claude (%s, prompt %d characters)", label, model, len(user_prompt))
     with tempfile.TemporaryDirectory(prefix="ff-claude-") as tmp:
         workdir = Path(tmp)

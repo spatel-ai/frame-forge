@@ -36,6 +36,10 @@ from openmontage_worker.claude_agent import (  # noqa: E402
     agent_env,
     build_agent_args,
 )
+from openmontage_worker.claude_auth import (  # noqa: E402
+    PAID_CLAUDE_ENV_KEYS,
+    claude_credential_note,
+)
 from openmontage_worker.claude_cli import ClaudeCliResult  # noqa: E402
 from openmontage_worker.config import WorkerSettings  # noqa: E402
 from openmontage_worker.worker import StandaloneWorker  # noqa: E402
@@ -99,10 +103,42 @@ def test_agent_gets_claude_credentials_only_never_worker_secrets():
         "CLAUDE_CONFIG_DIR": "/data/claude-cli",
     }
     separate = agent_env(source, separate_user=True)
-    assert separate == {"CLAUDE_CODE_OAUTH_TOKEN": "tok", "ANTHROPIC_API_KEY": "key"}
+    assert separate == {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
     same = agent_env(source, separate_user=False)
     assert not set(_SECRETS) & set(same)
     assert same["PATH"] == "/usr/bin" and same["HOME"] == "/worker"
+
+
+def test_agent_never_gets_a_paid_claude_credential():
+    """YouTube runs on the Claude subscription only (owner, 2026-12-23): an API key, a bearer
+    token, a gateway URL or a cloud-provider switch never reaches the agent, on the server or a
+    developer machine."""
+    source = {
+        "CLAUDE_CODE_OAUTH_TOKEN": "tok",
+        "ANTHROPIC_API_KEY": "key",
+        "ANTHROPIC_AUTH_TOKEN": "bearer",
+        "ANTHROPIC_BASE_URL": "https://gateway.example",
+        "CLAUDE_CODE_USE_BEDROCK": "1",
+        "CLAUDE_CODE_USE_VERTEX": "1",
+        "CLAUDE_CODE_USE_FOUNDRY": "1",
+    }
+    for separate_user in (True, False):
+        env = agent_env(source, separate_user=separate_user)
+        assert not set(PAID_CLAUDE_ENV_KEYS) & set(env)
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_worker_says_which_claude_login_it_uses_without_showing_it():
+    """The worker's start-up line names the credential YouTube will use and warns when an API key
+    is set (it is ignored); no value is ever printed."""
+    token_and_key = claude_credential_note(
+        {"CLAUDE_CODE_OAUTH_TOKEN": "tok-SECRET", "ANTHROPIC_API_KEY": "key-SECRET"}
+    )
+    assert "subscription token" in token_and_key
+    assert "ANTHROPIC_API_KEY" in token_and_key and "ignored" in token_and_key
+    assert "SECRET" not in token_and_key
+    assert "claude login" in claude_credential_note({})
+    assert set(PAID_CLAUDE_ENV_KEYS) >= {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
 
 
 def test_agent_command_runs_claude_with_tools_as_the_agent_user():

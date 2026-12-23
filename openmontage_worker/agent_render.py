@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from .claude_agent import ClaudeAgentResult, run_claude_agent
+from .claude_auth import PAID_CLAUDE_ENV_KEYS
 from .claude_cli import run_claude_print
 from .progress import ProgressFn, no_progress
 
@@ -113,6 +114,7 @@ def write_narration_sync(
             f"<customer_request>\n{prompt}\n</customer_request>\nReturn strict JSON only."
         ),
         timeout_seconds=timeout_seconds,
+        drop_env=PAID_CLAUDE_ENV_KEYS,
         label="claude narration",
     )
     parsed = _first_json_object(res.text)

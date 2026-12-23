@@ -47,8 +47,19 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from openmontage_worker import agent_render as worker_agent_render  # noqa: E402
 from openmontage_worker import atelier as worker_atelier  # noqa: E402
 from openmontage_worker.config import WorkerSettings  # noqa: E402
+
+# Every way Claude Code could bill an API account instead of the subscription.
+_PAID_ENV = {
+    "ANTHROPIC_API_KEY": "sk-test-key",
+    "ANTHROPIC_AUTH_TOKEN": "bearer-test",
+    "ANTHROPIC_BASE_URL": "https://gateway.example",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAUDE_CODE_USE_VERTEX": "1",
+    "CLAUDE_CODE_USE_FOUNDRY": "1",
+}
 
 _FAKE_CLAUDE = """#!{python}
 import json, os, sys, time
@@ -62,6 +73,8 @@ record = {{
     "cwd": os.getcwd(),
     "system": open(sys_file, encoding="utf-8").read(),
     "has_key": os.environ.get("ANTHROPIC_API_KEY") == "sk-test-key",
+    "has_token": bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")),
+    "paid_env": sorted(k for k in {paid_keys!r} if os.environ.get(k)),
 }}
 with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(record) + "\\n")
@@ -99,7 +112,9 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, An
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     exe = bin_dir / "claude"
-    exe.write_text(_FAKE_CLAUDE.format(python=sys.executable), encoding="utf-8")
+    exe.write_text(
+        _FAKE_CLAUDE.format(python=sys.executable, paid_keys=list(_PAID_ENV)), encoding="utf-8"
+    )
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     log_file = tmp_path / "calls.jsonl"
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log_file))
@@ -284,6 +299,35 @@ def test_worker_planner_uses_cli_and_never_falls_back_offline(fake_claude, monke
         worker_atelier.plan_scenes_sync(claude_cli=fake_claude["path"], **args)
     with pytest.raises(worker_atelier.WorkerAtelierError, match="Claude is off"):
         worker_atelier.plan_scenes_sync(claude_cli="", **args)
+
+
+def test_youtube_worker_claude_uses_the_subscription_never_an_api_key(fake_claude, monkeypatch):
+    """YouTube runs on the Claude subscription only (owner, 2026-12-23). Even with an API key or a
+    cloud-provider switch in the worker's environment, the Standard planner and the Studio and
+    Cinematic narration call Claude with the subscription token alone, so an API account is
+    never billed. The worker's own environment is left as it was."""
+    for key, value in _PAID_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription-token")
+    plan = {"title": "T", "narration": "N", "scenes": [{"duration_seconds": 5}]}
+    monkeypatch.setenv("FAKE_CLAUDE_REPLY", json.dumps(plan))
+
+    worker_atelier.plan_scenes_sync(
+        prompt="Explain black holes", language="English", pipeline="cinematic",
+        tier="standard", target_duration_seconds=30, claude_cli=fake_claude["path"],
+        model="claude-opus-5-5", timeout_seconds=30,
+    )  # fmt: skip
+    worker_agent_render.write_narration_sync(
+        prompt="Explain black holes", language="English", target_duration_seconds=30,
+        claude_cli=fake_claude["path"], model="claude-opus-5-5", timeout_seconds=30,
+    )  # fmt: skip
+
+    calls = fake_claude["calls"]()
+    assert len(calls) == 2
+    for call in calls:
+        assert call["paid_env"] == []
+        assert call["has_token"] is True
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-test-key"
 
 
 def test_worker_settings_claude_mode(fake_claude, monkeypatch) -> None:

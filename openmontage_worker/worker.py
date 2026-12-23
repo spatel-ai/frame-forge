@@ -23,6 +23,7 @@ from typing import Any
 
 from sqlalchemy import create_engine, text
 
+from .claude_auth import claude_credential_note
 from .config import WorkerSettings
 from .progress import JobProgress
 from .runner import render_youtube_job
@@ -432,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     worker = StandaloneWorker(settings)
+    log.info("%s", claude_credential_note(os.environ))
     signal.signal(signal.SIGTERM, lambda *_: worker.request_stop())
     signal.signal(signal.SIGINT, lambda *_: worker.request_stop())
     worker.run_forever()

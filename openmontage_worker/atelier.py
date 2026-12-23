@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from .claude_auth import PAID_CLAUDE_ENV_KEYS
 from .claude_cli import flatten_messages, run_claude_print
 from .mithi_voice import synthesize_narration
 from .style_guide import (
@@ -108,6 +109,7 @@ def call_claude_sync(
         system_prompt=system_text,
         user_prompt=flatten_messages(messages) if messages else user_message,
         timeout_seconds=timeout_seconds,
+        drop_env=PAID_CLAUDE_ENV_KEYS,
     )
     return res.text, res.cost_usd
 

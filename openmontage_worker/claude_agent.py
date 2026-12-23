@@ -37,10 +37,9 @@ you work, and nobody can answer questions or approve anything.
 
 # The only variables the agent's process receives. The worker's own environment holds database,
 # payment, storage and provider secrets; an agent that can run commands must never see them.
+# Its only Claude credential is the subscription token: no API key, bearer token or gateway
+# (claude_auth.PAID_CLAUDE_ENV_KEYS, D-104).
 _AGENT_ENV_KEYS = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "DISABLE_AUTOUPDATER",
     "CHROME_PATH",

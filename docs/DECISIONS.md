@@ -1589,3 +1589,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
 
 **Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.
+
+## D-104 — YouTube's Claude uses the subscription only, never an API account
+
+**Status:** Accepted — owner · 2026-12-23 · Area: YouTube, worker, cost
+
+**Choice:** Every Claude call the YouTube worker makes (the Standard page, the Studio and Cinematic narration, the Studio and Cinematic agent) gets an environment without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` (`openmontage_worker/claude_auth.py`). Claude can then use only `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) or a `claude login` on the machine. Without either the call fails ("Not logged in"), the job fails and its credits are returned; nothing falls back to an API account. The worker logs at start which credential it uses and names any paid variable it ignores, never a value. `run_claude_print` gains `drop_env` in both copies; talking-head scripts (`backend/app/scripts`) still use `ANTHROPIC_API_KEY` when it is set.
+
+**Alternatives:** Rely on leaving `ANTHROPIC_API_KEY` empty in the server's `.env` (one forgotten line bills the API for every video, and nothing shows it). Remove the variables from the worker process at start (would also strip them from code run in-process by the backend).
+
+**Why:** Owner (2026-12-23): Frameforge uses the Claude subscription; YouTube must never use an API key. Claude Code prefers an API key or a cloud-provider switch over the subscription token when both are set, so the guard has to be in the code, not only in the `.env`.
+
+**Trade-off:** When the subscription's usage limit is reached, YouTube jobs fail (credits returned) instead of continuing on an API account.
+
+**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (with every paid variable and a token set, the Standard planner and the narration reach a fake `claude` with the token and none of the paid variables; the worker's own environment is unchanged) and `backend/tests/test_youtube_agent_mode.py` (the agent's environment holds the token and no paid variable, for both users; the start-up line names the credential and ignored keys without values) — `MOCK-VERIFIED`. Not verified: a real worker run with a subscription token on the server.
