@@ -59,7 +59,7 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
    never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
    (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit). The OpenMontage worker's page-writing (Atelier) call has its own limit, `CLAUDE_ATELIER_TIMEOUT_SECONDS`, default 2400, because Opus can think for many minutes before writing an animation page (D-095).
 
-Every call uses **Claude Opus 5.5** (`claude-opus-5-5`), fixed in code (D-090); an answer from
+Every call uses **Claude Fable 5.2** (`claude-fable-5-2`), fixed in code (D-090, D-103); an answer from
 any other model is rejected.
 
 Check it from a shell: `echo "Say hi" | claude -p --output-format json` should print a JSON
@@ -91,10 +91,10 @@ to watch each job as it runs:
 
 ```text
 youtube <job> | [1/5] planning scenes: animated-explainer, standard, English, 15s
-claude | calling Claude (claude-opus-5-5, prompt 703 characters)
-claude | started: model=claude-opus-5-5, Claude Code 2.1.351
+claude | calling Claude (claude-fable-5-2, prompt 703 characters)
+claude | started: model=claude-fable-5-2, Claude Code 2.1.351
 claude | writing... 2400 characters so far
-claude | finished in 21.4s: model=claude-opus-5-5, 2443 output tokens, 6858 characters, $0.0669
+claude | finished in 21.4s: model=claude-fable-5-2, 2443 output tokens, 6858 characters, $0.0669
 youtube <job> | [3/5] rendering: 15.0s of audio
 youtube <job> | openmontage | still running (15s)
 youtube <job> | [5/5] completed in 31s, cost $0.0246

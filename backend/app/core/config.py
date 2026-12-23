@@ -31,8 +31,8 @@ def _load_dotenv_if_not_testing() -> None:
 _load_dotenv_if_not_testing()
 
 
-# The only Claude model Frameforge runs (owner, 2026-12-17, D-090): Claude Opus 5.5.
-CLAUDE_MODEL = "claude-opus-5-5"
+# The only Claude model Frameforge runs (owner, 2026-12-23, D-103): Claude Fable 5.2.
+CLAUDE_MODEL = "claude-fable-5-2"
 
 
 def _pinned_claude_model(env_name: str) -> str:

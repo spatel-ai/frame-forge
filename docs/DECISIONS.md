@@ -1487,3 +1487,18 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** A worker started with `YT_WORKER_MODE=openmontage` always makes a real voice now, even if the shell still says `AVATAR_PROVIDER=mock`; Mithi is free, so this costs nothing. `YT_VOICE_ENGINE=fal` with a key set is still a paid choice, made on purpose.
 
 **Validation:** `backend/tests/test_youtube_mithi_voice.py` (with `AVATAR_PROVIDER` set to mock, fal or nothing, the worker does not read it, speaks with Mithi and makes no network call even with a key present; Mithi without a fal key; the fal engine without a key) and `backend/tests/test_claude_cli_and_scheduler.py` (Claude on or off without the provider) — `MOCK-VERIFIED`. Not verified: a video made on the server after deploying this.
+
+
+## D-103 — Every Claude call uses Claude Fable 5.2 only (replaces Opus 5.5)
+
+**Status:** Accepted (owner, 2026-12-23) · 2026-12-23 · Area: backend, worker
+
+**Choice:** `CLAUDE_MODEL` in `backend/app/core/config.py` and `openmontage_worker/config.py` is now `claude-fable-5-2`. Everything else from D-090 stays: one fixed model for script draft, final and repair, the YouTube planner and the Atelier page; other values are refused; an answer from another model is rejected.
+
+**Alternatives:** Fable 5.2 for the OpenMontage worker only, Opus 5.5 for the backend script calls (breaks D-090's one-model rule and the "keep equal" constants).
+
+**Why:** Owner instruction: "Use Fable 5.2".
+
+**Trade-off:** Fable 5.2 has not yet been called through `claude -p` with the server's credential, so whether that login can use it is not verified; if it cannot, calls fail (script: 502; YouTube: offline plan and animated template) rather than falling back. D-095's 40-minute Atelier limit was measured on Opus 5.5.
+
+**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_one_model`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. Not verified: a live call answered by `claude-fable-5-2`.
