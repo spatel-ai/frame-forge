@@ -136,16 +136,26 @@ class RenderResult:
 
 
 def progress_steps(raw: Any) -> list[YouTubeProgressStepOut]:
-    """The worker's step messages as stored (D-101), keeping only well-formed ones."""
+    """The worker's step messages as stored (D-101): well-formed ones only, each step once at
+    the time it first started (older jobs stored every back-and-forth), at most 40, and always
+    the first, which is the job's start time."""
     if not isinstance(raw, list):
         return []
-    return [
-        YouTubeProgressStepOut(at=item["at"], text=item["text"][:120])
-        for item in raw[-40:]
-        if isinstance(item, dict)
-        and isinstance(item.get("at"), str)
-        and isinstance(item.get("text"), str)
-    ]
+    steps: list[YouTubeProgressStepOut] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("at"), str)
+            and isinstance(item.get("text"), str)
+        ):
+            continue
+        step_text = item["text"][:120]
+        if step_text in seen:
+            continue
+        seen.add(step_text)
+        steps.append(YouTubeProgressStepOut(at=item["at"], text=step_text))
+    return steps[:1] + steps[1:][-39:] if len(steps) > 40 else steps
 
 
 class YouTubeService:

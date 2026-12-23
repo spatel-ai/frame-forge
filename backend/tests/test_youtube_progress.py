@@ -108,11 +108,72 @@ def test_job_progress_saves_new_steps_dedupes_caps_and_only_for_its_worker(datab
     progress.close()
     texts = [e["text"] for e in stored()]
     assert len(texts) == MAX_EVENTS and texts[-1] == f"Scene {MAX_EVENTS + 4}"
+    # The first step is the job's start time on the card, so it is never dropped (D-101).
+    assert texts[0] == "Getting started"
 
     other = JobProgress(engine, job["id"], "w2", min_interval_seconds=60)
     other("Taken over")
     other.close()
     assert "Taken over" not in [e["text"] for e in stored()]
+
+
+def test_a_step_the_agent_comes_back_to_is_listed_once(database_url, tmp_path):
+    """D-101: an agent goes back and forth between a few steps ("Studying the style guides",
+    "Animating the scenes"); each step is listed once, when it first started, so the list stays
+    short and the newest line is the furthest step reached."""
+    engine = create_engine(database_url)
+    _seed_user(engine, "u-r", 500)
+    settings = Settings(database_url=database_url, data_dir=tmp_path)
+    service = YouTubeService(settings, engine, MockProvider(settings))
+    job = service.enqueue("u-r", CreateYouTubeJobIn(prompt="Explain how bees make honey"))
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE youtube_jobs SET worker_id = 'w1' WHERE id = :id"), {"id": job["id"]}
+        )
+    progress = JobProgress(engine, job["id"], "w1", min_interval_seconds=60)
+    for message in [
+        "Getting started",
+        "Studying the style guides",
+        "Animating the scenes",
+        "Studying the style guides",
+        "Animating the scenes",
+        "Rendering a preview frame",
+        "Animating the scenes",
+        "Rendering the video",
+    ]:
+        progress(message)
+    progress.close()
+    assert [e["text"] for e in service.store.get(job["id"])["progress"]] == [
+        "Getting started",
+        "Studying the style guides",
+        "Animating the scenes",
+        "Rendering a preview frame",
+        "Rendering the video",
+    ]
+
+
+def test_api_lists_each_stored_step_once_and_keeps_the_real_start():
+    """D-101: jobs saved before the worker listed steps once (2026-12-23) hold long back-and-forth
+    lists in which the first step had been pushed out. The API shows each step once, at its first
+    time, and the start time is the first stored step even when the list is long."""
+    stored = [{"at": "2026-12-23T10:00:00+00:00", "text": "Getting started"}]
+    for minute in range(1, 60):
+        name = "Studying the style guides" if minute % 2 else "Animating the scenes"
+        stored.append({"at": f"2026-12-23T10:{minute:02d}:00+00:00", "text": name})
+    stored.append({"at": "2026-12-23T11:00:00+00:00", "text": "Rendering the video"})
+    steps = progress_steps(stored)
+    assert [s.text for s in steps] == [
+        "Getting started",
+        "Studying the style guides",
+        "Animating the scenes",
+        "Rendering the video",
+    ]
+    assert steps[0].at == "2026-12-23T10:00:00+00:00"
+    assert steps[2].at == "2026-12-23T10:02:00+00:00"
+
+    many = [{"at": f"2026-12-23T10:00:{i:02d}+00:00", "text": f"Step {i}"} for i in range(50)]
+    kept = progress_steps(many)
+    assert len(kept) == 40 and kept[0].text == "Step 0" and kept[-1].text == "Step 49"
 
 
 def test_worker_saves_progress_and_a_restart_starts_the_list_again(database_url, tmp_path):

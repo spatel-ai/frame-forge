@@ -65,11 +65,14 @@ class JobProgress:
         if not message:
             return
         with self._lock:
-            if self._events and self._events[-1]["text"] == message:
+            # An agent goes back and forth between a few steps; each is listed once, when it
+            # first started, so the newest line is the furthest step reached.
+            if any(e["text"] == message for e in self._events):
                 return
             at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             self._events.append({"at": at, "text": message})
-            del self._events[:-MAX_EVENTS]
+            # The first step is the job's start time on the card; never drop it.
+            del self._events[1 : -(MAX_EVENTS - 1)]
             self._dirty = True
             if time.monotonic() - self._last_write >= self._interval:
                 self._write_locked()
