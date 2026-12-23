@@ -27,6 +27,8 @@ export interface YouTubeEditPanelProps {
 
 const NARRATION_MAX = 1000
 const INSTRUCTION_MAX = 500
+/** The voice speaks at most this many characters in all (backend VOICE_MAX_CHARS, D-106). */
+const VOICE_MAX = 800
 
 function clock(seconds: number): string {
   const whole = Math.round(seconds)
@@ -87,7 +89,15 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
   const tooLong = shown.some(
     (row) => squash(row.narration).length > NARRATION_MAX || squash(row.instruction).length > INSTRUCTION_MAX,
   )
-  const canSave = edits.length > 0 && !isUnchanged(edits, sceneCount) && !tooLong
+  const spokenLength = hasNarration
+    ? shown
+        .filter((row) => !row.removed)
+        .map((row) => squash(row.narration))
+        .filter(Boolean)
+        .join(' ').length
+    : 0
+  const tooMuchVoice = spokenLength > VOICE_MAX
+  const canSave = edits.length > 0 && !isUnchanged(edits, sceneCount) && !tooLong && !tooMuchVoice
 
   const save = useMutation({
     mutationFn: () => editYouTubeJob(job.id, { scenes: edits }),
@@ -181,6 +191,12 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
         <Banner tone="danger" title="Could not make the edit">
           {errMsg(save.error)}
         </Banner>
+      )}
+
+      {tooMuchVoice && (
+        <p className={styles.limit} role="alert">
+          The narration is too long for the voice: at most {VOICE_MAX} characters in all. Shorten some scenes’ words.
+        </p>
       )}
 
       <div className={styles.footer}>

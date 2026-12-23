@@ -46,25 +46,34 @@ def _drop(engine: Engine, youtube_dir: Path, job_id: str) -> None:
 
 def sweep_recipes(engine: Engine, youtube_dir: Path, *, max_bytes: int, now: datetime) -> int:
     """Delete recipes past their date, then the ones that expire first until all recipes fit in
-    `max_bytes`. Returns how many were deleted. Never raises: a leftover recipe is only disk."""
+    `max_bytes`. A recipe that a queued or running edit needs is never deleted; it goes on a
+    later sweep. Returns how many were deleted. Never raises: a leftover recipe is only disk."""
     removed = 0
     try:
         with engine.connect() as conn:
             rows = conn.execute(
                 text(
-                    "SELECT id, recipe_expires_at FROM youtube_jobs "
-                    "WHERE recipe_expires_at IS NOT NULL ORDER BY recipe_expires_at ASC, id ASC"
+                    "SELECT j.id, j.recipe_expires_at, EXISTS ("
+                    "  SELECT 1 FROM youtube_jobs e WHERE e.edited_from_id = j.id"
+                    "  AND e.status NOT IN ('completed', 'failed', 'cancelled')"
+                    ") AS in_use FROM youtube_jobs j "
+                    "WHERE j.recipe_expires_at IS NOT NULL "
+                    "ORDER BY j.recipe_expires_at ASC, j.id ASC"
                 )
             ).all()
         kept: list[tuple[str, int]] = []
-        for job_id, expires in rows:
-            if expires <= now:
+        busy_bytes = 0
+        for job_id, expires, in_use in rows:
+            if in_use:
+                folder = recipe_dir(youtube_dir, job_id)
+                busy_bytes += _folder_bytes(folder) if folder.is_dir() else 0
+            elif expires <= now:
                 _drop(engine, youtube_dir, job_id)
                 removed += 1
             else:
                 folder = recipe_dir(youtube_dir, job_id)
                 kept.append((job_id, _folder_bytes(folder) if folder.is_dir() else 0))
-        total = sum(size for _, size in kept)
+        total = busy_bytes + sum(size for _, size in kept)
         for job_id, size in kept:
             if total <= max_bytes:
                 break
@@ -152,7 +161,8 @@ def apply_edits(
     scenes: list[dict[str, Any]], edit_request: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """The edited video's scenes, in the requested order: each is the original scene with its
-    `source_index`, its new or old `narration`, an `instruction` (or None) and `changed`."""
+    `source_index`, its new or old `narration`, an `instruction` (or None), `changed` and
+    `words_changed` (its narration is different from before)."""
     out: list[dict[str, Any]] = []
     for item in edit_request:
         source = dict(scenes[int(item["source_index"]) - 1])
@@ -165,6 +175,8 @@ def apply_edits(
                 "narration": new_words if new_words is not None else source.get("narration", ""),
                 "instruction": instruction,
                 "changed": new_words is not None or instruction is not None,
+                "words_changed": new_words is not None
+                and _squash(new_words) != _squash(str(source.get("narration") or "")),
             }
         )
     return out
@@ -187,20 +199,25 @@ def _length(scene: dict[str, Any]) -> float:
     return float(scene.get("end_seconds") or 0.0) - float(scene.get("start_seconds") or 0.0)
 
 
+MIN_SCENE_SECONDS = 1.0
+
+
 def retime(edited: list[dict[str, Any]], audio_seconds: float) -> list[dict[str, Any]]:
-    """New start and end times. With a voice, each scene with words gets a share of the voice in
-    proportion to its letters, and a scene without words keeps its length; the whole scene,
-    picture and voice together, moves (user, 2026-12-23). Without a voice, scenes keep their
-    lengths, laid end to end."""
-    letters = [len(_squash(str(s.get("narration") or ""))) for s in edited]
-    total_letters = sum(letters)
-    silent = sum(_length(s) for s, n in zip(edited, letters, strict=True) if n == 0)
-    spoken = max(0.0, audio_seconds - silent)
+    """New start and end times (user, 2026-12-23; D-106). A scene whose words did not change keeps
+    its own length and only moves, picture and voice together. Scenes with new words share what
+    is left of the new voice, in proportion to their letters, each at least MIN_SCENE_SECONDS.
+    When no words changed (an animation change, a scene removed or moved), every scene keeps its
+    length, so an animation-only edit keeps every time exactly."""
+    new_words = [bool(s.get("words_changed")) for s in edited]
+    letters = [len(_squash(str(s.get("narration") or ""))) or 1 for s in edited]
+    kept = sum(_length(s) for s, changed in zip(edited, new_words, strict=True) if not changed)
+    changed_letters = sum(n for n, changed in zip(letters, new_words, strict=True) if changed)
+    share = max(0.0, audio_seconds - kept)
     out: list[dict[str, Any]] = []
     cursor = 0.0
-    for scene, count in zip(edited, letters, strict=True):
-        if total_letters and count:
-            length = spoken * count / total_letters
+    for scene, count, changed in zip(edited, letters, new_words, strict=True):
+        if changed:
+            length = max(MIN_SCENE_SECONDS, share * count / changed_letters)
         else:
             length = _length(scene)
         start, cursor = cursor, cursor + length

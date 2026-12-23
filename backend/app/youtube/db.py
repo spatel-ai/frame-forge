@@ -391,9 +391,12 @@ class YouTubeJobStore:
             ).all()
             for row in expired:
                 job = _to_dict(row)
-                paid_risk = job["tier"] == "premium" and job["status"] in (
-                    ASSETS_READY,
-                    RENDERING,
+                is_edit = job.get("edited_from_id") is not None
+                # An edit makes no paid call and holds no credits (D-104, D-106).
+                paid_risk = (
+                    not is_edit
+                    and job["tier"] == "premium"
+                    and job["status"] in (ASSETS_READY, RENDERING)
                 )
                 if paid_risk:
                     conn.execute(
@@ -434,7 +437,12 @@ class YouTubeJobStore:
                             status=FAILED,
                             worker_id=None,
                             lease_expires_at=None,
-                            error="Video worker timed out repeatedly. Credits were released.",
+                            error=(
+                                "The edit took too long and was stopped. Your original video "
+                                "is unchanged; you can try the edit again."
+                                if is_edit
+                                else "Video worker timed out repeatedly. Credits were released."
+                            ),
                             updated_at=now,
                         )
                     )

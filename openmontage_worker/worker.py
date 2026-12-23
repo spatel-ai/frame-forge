@@ -367,7 +367,8 @@ class StandaloneWorker:
                 str(exc)
                 if isinstance(exc, RecipeMissing)
                 else ("We could not render this video. Please try again."),
-                capture_charge=(job.get("tier") == "premium"),
+                # An edit is free and makes no paid call (D-104, D-106).
+                capture_charge=(job.get("tier") == "premium" and not job.get("edited_from_id")),
             )
             if owned:
                 _clean_work_dir(work_dir, keep=set())

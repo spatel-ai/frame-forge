@@ -451,7 +451,7 @@ def _standard_worker(database_url, tmp_path, monkeypatch, claude_replies: list[s
                 data_dir=tmp_path,
                 worker_mode="openmontage",
                 render_runtime="hyperframes",
-                provider="mock",
+                voice_engine="fal",  # no key: the silent voice, no Mithi model in tests
                 claude_mode_setting="cli",
                 claude_cli_path=sys.executable,
             )
@@ -583,7 +583,7 @@ def _agent_setup(database_url, tmp_path, monkeypatch, *, scenes: Any, calls: lis
                 data_dir=data,
                 openmontage_repo_dir=repo,
                 worker_mode="openmontage",
-                provider="mock",
+                voice_engine="fal",  # no key: the silent voice, no Mithi model in tests
                 claude_mode_setting="cli",
                 claude_cli_path=sys.executable,
             )  # fmt: skip
@@ -826,7 +826,7 @@ def test_edit_of_an_expired_original_fails_with_a_plain_message(
 def test_new_words_are_voiced_with_mithi_never_fal(database_url, tmp_path, monkeypatch):
     """D-106, D-104: when the words change, the whole narration is voiced again with Mithi and
     no fal key, whatever voice settings the worker has; the scene gets its new length."""
-    from openmontage_worker import edit_render
+    from openmontage_worker import atelier, edit_render
 
     from app.youtube.schemas import EditYouTubeJobIn
 
@@ -837,7 +837,12 @@ def test_new_words_are_voiced_with_mithi_never_fal(database_url, tmp_path, monke
         voiced.append(kwargs)
         return real_voice(**kwargs)
 
+    def fake_mithi(*, narration, out_path, **_kwargs):
+        # No Mithi model in tests: a silent 40 s voice.
+        return atelier.write_silent_wav(out_path, 40.0)
+
     monkeypatch.setattr(edit_render, "prepare_voiceover_sync", counting_voice)
+    monkeypatch.setattr(atelier, "synthesize_narration", fake_mithi)
     engine, service, make_worker, calls, original = _finished_standard_video(
         database_url, tmp_path, monkeypatch, [_page(2)]
     )
@@ -856,8 +861,11 @@ def test_new_words_are_voiced_with_mithi_never_fal(database_url, tmp_path, monke
     assert voiced[0]["voice_engine"] == "mithi" and voiced[0]["fal_key"] == ""
     assert voiced[0]["narration"] == "Pip finds the sun. The roof hums a long happy song."
     first, second = done["plan_json"]["scenes"]
+    before = original["plan_json"]["scenes"][0]
     assert second["narration"] == "The roof hums a long happy song."
-    assert second["end_seconds"] - second["start_seconds"] > first["end_seconds"]
+    # Scene 1's words did not change: it keeps its length. Scene 2 takes the rest of the voice.
+    assert first["end_seconds"] - first["start_seconds"] == before["end_seconds"]
+    assert second["start_seconds"] == first["end_seconds"] and second["end_seconds"] == 40.0
 
 
 # ---- Task 7: Studio and Cinematic edits -----------------------------------------------------
@@ -926,3 +934,174 @@ def test_agent_edit_hands_over_the_previous_project_and_saves_a_new_recipe(
     assert (data / "youtube" / edit["id"] / "recipe" / "project" / "src" / "Scene.tsx").is_file()
     assert not handed.exists()  # the inbox is cleaned up after the run
     assert _ledger_count(engine) == entries
+
+
+def test_untouched_scenes_keep_their_length_and_only_move():
+    """D-106 (user, 2026-12-23; final review): a scene whose words did not change keeps its own
+    length and only moves; only scenes with new words share the rest of the new voice. Original
+    lengths here are deliberately not in proportion to their letters."""
+    from openmontage_worker.recipe import apply_edits, retime
+
+    scenes = [
+        {"start_seconds": 0, "end_seconds": 10, "description": "a", "narration": "a" * 20},
+        {"start_seconds": 10, "end_seconds": 20, "description": "b", "narration": "b" * 70},
+        {"start_seconds": 20, "end_seconds": 30, "description": "c", "narration": "c" * 6},
+    ]
+    keep = {"narration": None, "instruction": None}
+    # Animation-only change: same voice, every scene keeps its exact times.
+    look = apply_edits(
+        scenes,
+        [{"source_index": 1, **keep}, {"source_index": 2, **keep},
+         {"source_index": 3, "narration": None, "instruction": "spin"}],
+    )  # fmt: skip
+    assert [(s["start_seconds"], s["end_seconds"]) for s in retime(look, 30.0)] == [
+        (0.0, 10.0),
+        (10.0, 20.0),
+        (20.0, 30.0),
+    ]
+    # Scene 2's new words make the voice 4 s longer: scene 2 grows to 14 s, scene 3 keeps 10 s.
+    longer = apply_edits(
+        scenes,
+        [{"source_index": 1, **keep},
+         {"source_index": 2, "narration": "b" * 98, "instruction": None},
+         {"source_index": 3, **keep}],
+    )  # fmt: skip
+    assert [(s["start_seconds"], s["end_seconds"]) for s in retime(longer, 34.0)] == [
+        (0.0, 10.0),
+        (10.0, 24.0),
+        (24.0, 34.0),
+    ]
+    # Removing and moving keep each scene's own length.
+    moved = apply_edits(scenes, [{"source_index": 3, **keep}, {"source_index": 1, **keep}])
+    assert [(s["start_seconds"], s["end_seconds"]) for s in retime(moved, 19.0)] == [
+        (0.0, 10.0),
+        (10.0, 20.0),
+    ]
+    # A voice shorter than the kept scenes still gives each new-words scene at least 1 s.
+    squeezed = retime(longer, 15.0)
+    assert squeezed[1]["end_seconds"] - squeezed[1]["start_seconds"] == 1.0
+
+
+def test_edit_narration_longer_than_the_voice_limit_is_refused(database_url, tmp_path):
+    """D-106 (final review): the voice speaks at most 800 characters, so an edit whose narration
+    would pass that is refused with a plain message, instead of a voice cut off mid-video."""
+    from app.youtube.edits import VOICE_MAX_CHARS
+    from app.youtube.schemas import EditYouTubeJobIn
+
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-long", 500)
+    job = _completed_original(engine, service, "u-long")
+    _make_editable(engine, job["id"], narration=True)
+    long_words = ("Bees sing. " * 90).strip()[:VOICE_MAX_CHARS]
+    payload = EditYouTubeJobIn.model_validate(
+        {"scenes": [{"source_index": 1, "narration": long_words},
+                    {"source_index": 2}, {"source_index": 3}]}
+    )  # fmt: skip
+    err = _api_error(service.edit_job, "u-long", job["id"], payload)
+    assert VOICE_MAX_CHARS == 800
+    assert err.status_code == 422
+    assert err.fields["scenes"] == (
+        "The narration is too long for the voice: at most 800 characters in all. "
+        "Shorten some scenes' words."
+    )
+    # Within the limit it is accepted.
+    payload = EditYouTubeJobIn.model_validate(
+        {"scenes": [{"source_index": 1, "narration": "Bees sing."},
+                    {"source_index": 2}, {"source_index": 3}]}
+    )  # fmt: skip
+    assert service.edit_job("u-long", job["id"], payload)["status"] == "queued"
+
+
+def test_a_premium_edit_is_never_treated_as_paid(database_url, tmp_path, monkeypatch):
+    """D-106 (final review): an edit makes no paid call (D-104) and holds no credits, even when the
+    original was premium. A worker crash mid-render requeues it instead of flagging a "paid step";
+    a final failure says nothing about credits; it is never marked charged or sent for review."""
+    import openmontage_worker.worker as worker_mod
+
+    engine, service, settings, worker_cls = _worker_bits(database_url, tmp_path, "u-p")
+    original = _completed_original(engine, service, "u-p")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE youtube_jobs SET tier = 'premium' WHERE id = :id"),
+                     {"id": original["id"]})  # fmt: skip
+    original = service.store.get(original["id"])
+    entries = _ledger_count(engine)
+    edit = service.store.create_edit(
+        job_id="edit-p", original=original, user_id="u-p", edit_request=[]
+    )
+    assert edit["tier"] == "premium"
+
+    def expire(attempts: int) -> None:
+        past = datetime.now(timezone.utc) - timedelta(minutes=5)
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE youtube_jobs SET status = 'rendering', render_attempts = :n, "
+                     "lease_expires_at = :past WHERE id = 'edit-p'"),
+                {"n": attempts, "past": past},
+            )  # fmt: skip
+
+    expire(0)
+    assert service.recover_expired_leases() == 1
+    assert service.store.get("edit-p")["status"] == "queued"
+
+    expire(5)
+    assert service.recover_expired_leases() == 1
+    failed = service.store.get("edit-p")
+    assert failed["status"] == "failed"
+    assert failed["error"] == (
+        "The edit took too long and was stopped. Your original video is unchanged; "
+        "you can try the edit again."
+    )
+    assert not failed["credits_captured"] and not failed["needs_review"]
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("render broke")
+
+    monkeypatch.setattr(worker_mod, "render_youtube_job", broken)
+    again = service.store.create_edit(
+        job_id="edit-p2", original=original, user_id="u-p", edit_request=[]
+    )
+    assert worker_cls(settings).run_once() is True
+    bad = service.store.get(again["id"])
+    assert bad["status"] == "failed"
+    assert not bad["credits_captured"] and not bad["needs_review"]
+    assert _ledger_count(engine) == entries
+
+
+def test_sweep_never_deletes_a_recipe_an_unfinished_edit_needs(database_url, tmp_path):
+    """D-106 (final review): an expired recipe, or the one first in line for the size cap, stays
+    while an edit of that video is queued or running; it goes on a sweep after the edit ends."""
+    from openmontage_worker.recipe import sweep_recipes
+
+    engine, service = _service(database_url, tmp_path)
+    _seed_user(engine, "u-s", 500)
+    now = datetime.now(timezone.utc)
+    ids = []
+    for days in (-1, 1, 2):  # the first is already past its date
+        job = _completed_original(engine, service, "u-s")
+        recipe = tmp_path / "youtube" / job["id"] / "recipe"
+        recipe.mkdir(parents=True)
+        (recipe / "page.html").write_bytes(b"x" * 1000)
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE youtube_jobs SET recipe_expires_at = :e WHERE id = :id"),
+                {"e": now + timedelta(days=days), "id": job["id"]},
+            )
+        ids.append(job["id"])
+    for n, source in enumerate(ids[:2]):
+        service.store.create_edit(
+            job_id=f"edit-s{n}", original=service.store.get(source), user_id="u-s",
+            edit_request=[],
+        )  # fmt: skip
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE youtube_jobs SET status = 'rendering' WHERE id = 'edit-s1'"))
+
+    # Over the cap and one expired, but both videos have an unfinished edit: only the third goes.
+    assert sweep_recipes(engine, tmp_path / "youtube", max_bytes=1500, now=now) == 1
+    kept = {i for i in ids if (tmp_path / "youtube" / i / "recipe").is_dir()}
+    assert kept == {ids[0], ids[1]}
+
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE youtube_jobs SET status = 'completed' WHERE id LIKE 'edit-s%'"))
+    assert sweep_recipes(engine, tmp_path / "youtube", max_bytes=1500, now=now) == 1
+    assert not (tmp_path / "youtube" / ids[0] / "recipe").exists()
+    assert (tmp_path / "youtube" / ids[1] / "recipe").is_dir()

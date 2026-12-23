@@ -57,6 +57,11 @@ def _refuse(message: str) -> ApiError:
     return ApiError(422, message, "validation_error", {"scenes": message})
 
 
+# The worker's voice speaks at most this many characters of narration (openmontage_worker
+# atelier.prepare_voiceover_sync); keep the two equal. An edit past it is refused (D-106).
+VOICE_MAX_CHARS = 800
+
+
 def validate_edit(
     scenes: list[dict[str, Any]], edit: EditYouTubeJobIn, *, has_narration: bool
 ) -> list[dict[str, Any]]:
@@ -91,4 +96,13 @@ def validate_edit(
         changed = True
     if not changed:
         raise _refuse("Nothing was changed. Change, move or remove a scene first.")
+    if has_narration:
+        spoken = " ".join(
+            (s["narration"] or scenes[s["source_index"] - 1]["narration"]).strip() for s in stored
+        ).strip()
+        if len(spoken) > VOICE_MAX_CHARS:
+            raise _refuse(
+                f"The narration is too long for the voice: at most {VOICE_MAX_CHARS} characters "
+                "in all. Shorten some scenes' words."
+            )
     return stored

@@ -125,7 +125,6 @@ def test_youtube_voice_step_uses_mithi_without_a_fal_key(
         language="English",
         work_dir=tmp_path,
         duration_seconds=10,
-        provider="fal",
         fal_key="",
         voice_preference="minimax",
         voice_engine="mithi",
@@ -136,22 +135,31 @@ def test_youtube_voice_step_uses_mithi_without_a_fal_key(
     assert fake_mithi.calls[0][1] == "en"
 
 
-def test_mock_mode_stays_silent_and_never_loads_mithi(
-    fake_mithi: _FakeMithi, tmp_path: Path
+def test_youtube_voice_speaks_whatever_avatar_provider_says(
+    fake_mithi: _FakeMithi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D-021/D-094: mock mode makes a silent WAV whatever the engine; no model is loaded."""
-    path, cost = atelier.prepare_voiceover_sync(
-        narration="Hello.",
-        language="English",
-        work_dir=tmp_path,
-        duration_seconds=2,
-        provider="mock",
-        fal_key="",
-        voice_preference="minimax",
-        voice_engine="mithi",
-        mithi_model_dir=tmp_path,
-    )
-    assert cost == 0.0 and path.is_file() and fake_mithi.calls == []
+    """D-102: AVATAR_PROVIDER belongs to the talking-head backend. With it at mock (the server's
+    safe setting) or fal, the YouTube worker still speaks with Mithi, never calls fal.ai, and does
+    not even read the setting."""
+    monkeypatch.setattr(atelier.httpx, "Client", _no_network)
+    monkeypatch.delenv("YT_VOICE_ENGINE", raising=False)
+    for value in ("mock", "fal", ""):
+        monkeypatch.setenv("AVATAR_PROVIDER", value)
+        settings = WorkerSettings()
+        assert not hasattr(settings, "provider")
+        path, cost = atelier.prepare_voiceover_sync(
+            narration="A small blue robot found a glowing seed.",
+            language="English",
+            work_dir=tmp_path / (value or "unset"),
+            duration_seconds=10,
+            fal_key="a-key-that-must-not-be-used",
+            voice_preference=settings.voice,
+            voice_engine=settings.voice_engine,
+            mithi_model_dir=tmp_path,
+            mithi_threads=1,
+        )
+        assert cost == 0.0 and path.is_file()
+    assert len(fake_mithi.calls) == 3
 
 
 def test_fal_engine_keeps_the_old_youtube_voice_path(
@@ -163,7 +171,6 @@ def test_fal_engine_keeps_the_old_youtube_voice_path(
         language="English",
         work_dir=tmp_path,
         duration_seconds=2,
-        provider="fal",
         fal_key="",
         voice_preference="minimax",
         voice_engine="fal",

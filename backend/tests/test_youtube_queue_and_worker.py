@@ -374,7 +374,7 @@ def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_templa
         async def complete(self, **kwargs):
             self.calls.append(kwargs["messages"])
             return LlmCallResult(
-                raw_text=self.pages[len(self.calls) - 1], model="claude-opus-5-5",
+                raw_text=self.pages[len(self.calls) - 1], model="claude-fable-5-2",
                 input_tokens=2000, output_tokens=1500, cost_usd=0.05,
             )  # fmt: skip
 
@@ -495,7 +495,8 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
                 data_dir=tmp_path,
                 worker_mode="openmontage",
                 render_runtime="hyperframes",
-                provider="mock",
+                # No Mithi model in tests: the fal engine without a key gives the silent WAV.
+                voice_engine="fal",
                 claude_mode_setting=mode,
                 claude_cli_path=sys.executable,
                 claude_cli_timeout_seconds=600,
@@ -607,7 +608,7 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     def fake_cli(**kwargs):
         prompts.append(kwargs["user_prompt"])
         text = _json.dumps(plan) if len(prompts) == 1 else page
-        return ClaudeCliResult(text, "claude-opus-5-5", 10, 20, 0, 0, 0.1)
+        return ClaudeCliResult(text, "claude-fable-5-2", 10, 20, 0, 0, 0.1)
 
     claude = ClaudeCliScriptClient("claude", runner=fake_cli)
     service = YouTubeService(settings, engine, MockProvider(settings), script_client=claude)

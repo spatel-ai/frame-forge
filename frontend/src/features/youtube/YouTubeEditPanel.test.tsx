@@ -108,6 +108,24 @@ describe('YouTubeEditPanel', () => {
     ).not.toBeNull()
   })
 
+  it('stops narration longer than the voice can speak, before any request (D-106)', async () => {
+    vi.spyOn(api, 'getYouTubeScenes').mockResolvedValue(scenes)
+    const editSpy = vi.spyOn(api, 'editYouTubeJob')
+    const user = userEvent.setup()
+    renderPanel()
+
+    const narration = await screen.findByLabelText('Scene 1 narration')
+    await user.clear(narration)
+    await user.click(narration)
+    await user.paste('a'.repeat(790))
+    const save = screen.getByRole('button', { name: 'Save and make the edited video' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(
+      screen.getByText('The narration is too long for the voice: at most 800 characters in all. Shorten some scenes’ words.'),
+    ).not.toBeNull()
+    expect(editSpy).not.toHaveBeenCalled()
+  })
+
   it('has no narration fields for a video without a voice', async () => {
     vi.spyOn(api, 'getYouTubeScenes').mockResolvedValue({ ...scenes, has_narration: false })
     renderPanel()

@@ -81,7 +81,6 @@ def _voice(
         language=str(job.get("language") or "English"),
         work_dir=work_dir,
         duration_seconds=sum(float(s.get("duration_seconds") or 0.0) for s in edited) or 30.0,
-        provider=settings.provider,
         fal_key="",
         voice_preference=settings.voice,
         voice_engine="mithi",

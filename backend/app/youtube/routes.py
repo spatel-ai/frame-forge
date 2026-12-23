@@ -87,7 +87,7 @@ def create_youtube_job(
     return service.to_out(job)
 
 
-@router.get("/jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401]})
+@router.get("/jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401], 422: _ERR[422]})
 def list_youtube_jobs(request: Request, user: User, archived: bool = False) -> YouTubeJobListOut:
     """The newest 50 jobs; `archived=true` gives the archived ones instead (D-105)."""
     service = _service(request)
