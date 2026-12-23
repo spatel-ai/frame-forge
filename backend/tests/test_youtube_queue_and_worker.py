@@ -525,7 +525,8 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
                 data_dir=tmp_path,
                 worker_mode="openmontage",
                 render_runtime="hyperframes",
-                provider="mock",
+                # No Mithi model in tests: the fal engine without a key gives the silent WAV.
+                voice_engine="fal",
                 claude_mode_setting=mode,
                 claude_cli_path=sys.executable,
                 claude_cli_timeout_seconds=600,

@@ -199,20 +199,20 @@ def prepare_voiceover_sync(
     language: str,
     work_dir: Path,
     duration_seconds: float,
-    provider: str,
     fal_key: str,
     voice_preference: str,
-    voice_engine: str = "fal",
+    voice_engine: str = "mithi",
     mithi_model_dir: Path | None = None,
     mithi_threads: int = 4,
 ) -> tuple[Path, float]:
-    """Generate the voiceover: Mithi on this CPU (free, D-094) or fal.ai; silent WAV in mock mode.
+    """Generate the voiceover: Mithi on this CPU (free, D-094), or fal.ai only when
+    YT_VOICE_ENGINE=fal and a key is set.
 
-    Mock mode stays silent and free whatever the engine, so tests never load the model.
+    AVATAR_PROVIDER (the talking-head videos' provider) plays no part (D-102): the server keeps it
+    at mock so no talking-head call is paid by mistake, and the YouTube voice still speaks.
+    A worker in YT_WORKER_MODE=mock never gets here: it renders a test video with no voice.
     """
     work_dir.mkdir(parents=True, exist_ok=True)
-    if provider == "mock":
-        return write_silent_wav(work_dir / "voiceover.wav", duration_seconds), 0.0
     if voice_engine == "mithi":
         if mithi_model_dir is None:
             raise RuntimeError("the Mithi voice is on but no model folder is set")

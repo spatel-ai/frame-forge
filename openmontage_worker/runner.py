@@ -366,7 +366,6 @@ def render_youtube_job(
         language=str(job.get("language") or "English"),
         work_dir=work_dir,
         duration_seconds=target_duration,
-        provider=settings.provider,
         fal_key=settings.fal_key,
         voice_preference=settings.voice,
         voice_engine=settings.voice_engine,

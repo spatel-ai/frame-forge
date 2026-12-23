@@ -69,9 +69,8 @@ class WorkerSettings:
     cache_max_gb: int = field(
         default_factory=lambda: _int_env("OPENMONTAGE_CACHE_MAX_GB", 20, minimum=1)
     )
-    provider: str = field(
-        default_factory=lambda: os.getenv("AVATAR_PROVIDER", "mock").strip().lower()
-    )
+    # AVATAR_PROVIDER is not read here (D-102): it belongs to the talking-head backend, and the
+    # YouTube voice depends only on YT_VOICE_ENGINE.
     fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
     voice: str = field(default_factory=lambda: os.getenv("AVATAR_VOICE", "minimax").strip().lower())
     # YouTube narration voice (D-094): "mithi" (free, on this CPU) or "fal" (the fal.ai voices
@@ -85,7 +84,7 @@ class WorkerSettings:
     )
     mithi_threads: int = field(default_factory=lambda: _int_env("YT_MITHI_THREADS", 4, minimum=1))
     # Claude runs through Claude Code's CLI (`claude -p`, D-089). AVATAR_CLAUDE_MODE: "cli" or
-    # "mock"; empty follows AVATAR_PROVIDER (mock -> no Claude calls). The CLI reads its own
+    # "mock"; empty means on when the CLI is found (D-092). The CLI reads its own
     # credential from the environment (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, Bedrock, ...).
     claude_mode_setting: str = field(
         default_factory=lambda: os.getenv("AVATAR_CLAUDE_MODE", "").strip().lower()

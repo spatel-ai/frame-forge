@@ -80,8 +80,10 @@ to refresh it, download the sheet as CSV over that file and copy it to
 Apache-2.0), run free on the worker's CPU and baked into the worker image; the customer picks
 only the language (English, Hindi, Punjabi), each with one fixed voice set in
 `openmontage_worker/mithi_voice.py`. `YT_VOICE_ENGINE=fal` switches YouTube back to the fal.ai
-voices. Talking-head videos are not affected and keep their fal.ai voice. Mock mode
-(`AVATAR_PROVIDER=mock`) still makes a silent voiceover. Running the worker outside Docker with
+voices. Talking-head videos are not affected and keep their fal.ai voice. The worker does not
+read `AVATAR_PROVIDER` (D-102): the server can keep it at `mock` for the talking heads and the
+YouTube voice still speaks; only `YT_WORKER_MODE=mock` makes a test video with no voice. Running
+the worker outside Docker with
 the Mithi voice needs the libraries and model folder listed in the worker Dockerfile.
 
 **Live terminal output.** Run the backend (or `python -m openmontage_worker.worker`) in a terminal
