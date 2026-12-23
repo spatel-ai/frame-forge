@@ -121,14 +121,14 @@ def test_run_claude_print_sends_prompt_on_stdin_with_isolated_flags(fake_claude)
     """D-089: prompt on stdin, system prompt via file, no tools, one turn, clean empty cwd."""
     res = run_claude_print(
         cli=fake_claude["path"],
-        model="claude-opus-5-5",
+        model="claude-fable-5-2",
         system_prompt="SYSTEM: multi\nline ✓ prompt",
         user_prompt="Customer idea: héllo\nsecond line",
         timeout_seconds=30,
         extra_env={"ANTHROPIC_API_KEY": "sk-test-key"},
     )
     assert res.text == "hello from fake claude"
-    assert res.model == "claude-opus-5-5"
+    assert res.model == "claude-fable-5-2"
     assert (res.input_tokens, res.output_tokens) == (11, 22)
     assert (res.cache_creation_input_tokens, res.cache_read_input_tokens) == (3, 4)
     assert res.cost_usd == pytest.approx(0.0042)
@@ -139,7 +139,7 @@ def test_run_claude_print_sends_prompt_on_stdin_with_isolated_flags(fake_claude)
     assert args[args.index("--output-format") + 1] == "stream-json"
     assert "--verbose" in args and "--include-partial-messages" in args
     assert args[args.index("--permission-prompts") + 1] == "none"  # never waits for approval
-    assert args[args.index("--model") + 1] == "claude-opus-5-5"
+    assert args[args.index("--model") + 1] == "claude-fable-5-2"
     assert args[args.index("--tools") + 1] == ""
     assert args[args.index("--max-turns") + 1] == "1"
     assert args[args.index("--setting-sources") + 1] == ""
@@ -187,27 +187,27 @@ def test_run_claude_print_timeout_and_missing_binary(fake_claude, monkeypatch, t
 
 
 def test_answer_from_another_model_is_rejected(fake_claude, monkeypatch) -> None:
-    """D-090: Opus 5.5 only. Live on 2026-12-17 the CLI answered `--model claude-opus-4-1`
-    with claude-opus-5-5; any such substitution is now an error, never a silent result."""
+    """D-090/D-103: one model only. Live on 2026-12-17 the CLI answered `--model claude-opus-4-1`
+    with claude-fable-5-2; any such substitution is now an error, never a silent result."""
     monkeypatch.setenv("FAKE_CLAUDE_ANSWER_MODEL", "claude-sonnet-5-5")
-    with pytest.raises(ClaudeCliError, match="instead of the required claude-opus-5-5"):
+    with pytest.raises(ClaudeCliError, match="instead of the required claude-fable-5-2"):
         run_claude_print(
             cli=fake_claude["path"], model=CLAUDE_MODEL, system_prompt="s",
             user_prompt="u", timeout_seconds=30,
         )  # fmt: skip
 
 
-def test_every_claude_call_is_pinned_to_opus_5_5(fake_claude, monkeypatch, tmp_path) -> None:
+def test_every_claude_call_is_pinned_to_one_model(fake_claude, monkeypatch, tmp_path) -> None:
     """D-090: old model variables are ignored; other models cannot be configured."""
-    assert CLAUDE_MODEL == "claude-opus-5-5"
+    assert CLAUDE_MODEL == "claude-fable-5-2"
     monkeypatch.setenv("AVATAR_SCRIPT_DRAFT_MODEL", "claude-sonnet-4-5")
     monkeypatch.setenv("AVATAR_SCRIPT_FINAL_MODEL", "claude-opus-4-1")
     settings = Settings(data_dir=tmp_path / "d")
     assert settings.script_draft_model == settings.script_final_model == CLAUDE_MODEL
-    with pytest.raises(ValueError, match="claude-opus-5-5"):
+    with pytest.raises(ValueError, match="claude-fable-5-2"):
         Settings(data_dir=tmp_path / "d", script_final_model="claude-sonnet-4-5")
     assert WorkerSettings().claude_model == CLAUDE_MODEL
-    with pytest.raises(ValueError, match="claude-opus-5-5"):
+    with pytest.raises(ValueError, match="claude-fable-5-2"):
         WorkerSettings(claude_model="claude-sonnet-4-5")
 
 
@@ -242,7 +242,7 @@ async def test_cli_client_runs_real_subprocess_and_maps_failure_to_502(
 ) -> None:
     client = ClaudeCliScriptClient(fake_claude["path"], timeout=30)
     res = await client.complete(
-        model="claude-opus-5-5",
+        model="claude-fable-5-2",
         system_blocks=[{"type": "text", "text": "SYS", "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": "Customer idea: x"}],
     )
@@ -265,14 +265,14 @@ def test_worker_planner_uses_cli_and_never_falls_back_offline(fake_claude, monke
     parsed, cost = worker_atelier.plan_scenes_sync(
         prompt="Explain black holes", language="English", pipeline="cinematic",
         tier="standard", target_duration_seconds=30, claude_cli=fake_claude["path"],
-        model="claude-opus-5-5", timeout_seconds=30,
+        model="claude-fable-5-2", timeout_seconds=30,
     )  # fmt: skip
     assert parsed["title"] == "T" and cost == pytest.approx(0.0042)
     assert "Topic: Explain black holes" in fake_claude["calls"]()[-1]["stdin"]
 
     args = {
         "prompt": "Explain black holes", "language": "English", "pipeline": "cinematic",
-        "tier": "standard", "target_duration_seconds": 30, "model": "claude-opus-5-5",
+        "tier": "standard", "target_duration_seconds": 30, "model": "claude-fable-5-2",
         "timeout_seconds": 30,
     }  # fmt: skip
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "not_logged_in")
@@ -518,7 +518,7 @@ def test_claude_progress_is_logged_live_without_prompt_or_answer_text(
     msgs = [r.getMessage() for r in caplog.records]
     joined = "\n".join(msgs)
     assert any("youtube j1 | planner | calling Claude" in m for m in msgs)
-    assert any("| started: model=claude-opus-5-5" in m for m in msgs)
+    assert any("| started: model=claude-fable-5-2" in m for m in msgs)
     assert any("| thinking... " in m for m in msgs)  # silent thinking phase is visible
     assert any("| writing... " in m and "characters so far" in m for m in msgs)
     assert any(

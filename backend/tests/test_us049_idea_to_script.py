@@ -296,7 +296,7 @@ async def test_token_counts_logged_for_every_call_and_sonnet_draft_to_opus_final
         "Morning routine for remote engineers", "English", use_sonnet_draft=True
     )
 
-    # D-090: draft, final and repair all run on Claude Opus 5.5.
+    # D-090/D-103: draft, final and repair all run on the one pinned model.
     assert calls_seen == [CLAUDE_MODEL, CLAUDE_MODEL, CLAUDE_MODEL]
     assert out.draft_model == CLAUDE_MODEL
     assert out.model == CLAUDE_MODEL

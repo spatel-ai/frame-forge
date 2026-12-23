@@ -409,7 +409,7 @@ def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_templa
         async def complete(self, **kwargs):
             self.calls.append(kwargs["messages"])
             return LlmCallResult(
-                raw_text=self.pages[len(self.calls) - 1], model="claude-opus-5-5",
+                raw_text=self.pages[len(self.calls) - 1], model="claude-fable-5-2",
                 input_tokens=2000, output_tokens=1500, cost_usd=0.05,
             )  # fmt: skip
 
@@ -634,7 +634,7 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     def fake_cli(**kwargs):
         prompts.append(kwargs["user_prompt"])
         text = _json.dumps(plan) if len(prompts) == 1 else page
-        return ClaudeCliResult(text, "claude-opus-5-5", 10, 20, 0, 0, 0.1)
+        return ClaudeCliResult(text, "claude-fable-5-2", 10, 20, 0, 0, 0.1)
 
     claude = ClaudeCliScriptClient("claude", runner=fake_cli)
     service = YouTubeService(settings, engine, MockProvider(settings), script_client=claude)

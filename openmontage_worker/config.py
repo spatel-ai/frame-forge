@@ -8,8 +8,8 @@ from pathlib import Path
 
 from .claude_cli import resolve_claude_cli
 
-# The only Claude model the worker runs (D-090). Keep equal to backend app/core/config.py.
-CLAUDE_MODEL = "claude-opus-5-5"
+# The only Claude model the worker runs (D-090, D-103: Claude Fable 5.2). Keep equal to backend app/core/config.py.
+CLAUDE_MODEL = "claude-fable-5-2"
 
 
 def _int_env(name: str, default: int, *, minimum: int = 0) -> int:
@@ -101,7 +101,7 @@ class WorkerSettings:
     claude_atelier_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "2400"))
     )
-    # Fixed to Claude Opus 5.5 (owner, 2026-12-17, D-090); not read from the environment.
+    # Fixed to Claude Fable 5.2 (owner, 2026-12-23, D-103); not read from the environment.
     claude_model: str = CLAUDE_MODEL
 
     def __post_init__(self) -> None:
@@ -113,7 +113,7 @@ class WorkerSettings:
                 f"got {self.render_runtime!r}"
             )
         if self.claude_model != CLAUDE_MODEL:
-            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-090).")
+            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-090, D-103).")
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
