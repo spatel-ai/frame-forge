@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .agent_render import make_video_with_agent, write_narration_sync
 from .atelier import (
     build_atelier_workspace_sync,
     media_duration_seconds,
@@ -26,6 +27,7 @@ from .atelier import (
 )
 from .config import WorkerSettings
 from .live_process import run_live
+from .progress import ProgressFn, no_progress
 from .style_guide import check_report_problems
 
 log = logging.getLogger("openmontage_worker")
@@ -310,18 +312,26 @@ def _invoke_openmontage_compose(
 
 
 def render_youtube_job(
-    job: dict[str, Any], work_dir: Path, settings: WorkerSettings
+    job: dict[str, Any],
+    work_dir: Path,
+    settings: WorkerSettings,
+    progress: ProgressFn = no_progress,
 ) -> RenderOutcome:
-    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline."""
+    """Render a queued YouTube job using mock FFmpeg output or OpenMontage's full pipeline.
+    `progress` gets the customer's step messages (D-101)."""
     work_dir.mkdir(parents=True, exist_ok=True)
     output_path = work_dir / "final.mp4"
     existing_plan = job.get("plan_json")
     target_duration = float(job.get("target_duration_seconds") or 30.0)
     paid_step = job.get("tier") == "premium"
     tag = f"youtube {job.get('id')}"
+    # How the customer chose to make it (D-098): studio = agent mode (D-093), standard = the
+    # single-call page (D-092). Rows from before the mode column count as standard.
+    mode = str(job.get("mode") or "standard")
     log.info(
-        "%s | [1/5] planning scenes: %s, %s, %s, %ss (worker mode %s)",
+        "%s | [1/5] starting: %s mode, %s, %s, %s, %ss (worker mode %s)",
         tag,
+        mode,
         job.get("pipeline"),
         job.get("tier"),
         job.get("language"),
@@ -330,6 +340,7 @@ def render_youtube_job(
     )
 
     if settings.worker_mode == "mock":
+        progress("Rendering the video")
         _render_mock_video(output_path, target_duration)
         return RenderOutcome(
             output_path=output_path,
@@ -339,6 +350,24 @@ def render_youtube_job(
             plan_json=existing_plan,
         )
 
+    if mode == "studio":
+        return _render_with_agent(
+            job, work_dir, settings, output_path, target_duration, tag, progress=progress
+        )
+    if mode == "cinematic":
+        if not settings.render_gl:
+            # The shader scene needs a GPU: never fall back to the CPU (about 400 s a frame) or
+            # to another mode (D-099, D-100).
+            raise RuntimeError("Cinematic needs a GPU, and YT_RENDER_GL is not set on this worker")
+        return _render_with_agent(
+            job, work_dir, settings, output_path, target_duration, tag,
+            cinematic_gl=settings.render_gl, progress=progress,
+        )  # fmt: skip
+    if mode != "standard":
+        raise RuntimeError(f"video mode {mode!r} is not available on this worker")
+
+    if not (existing_plan and existing_plan.get("scenes")):
+        progress("Writing the script")
     plan, plan_cost = (
         (existing_plan, 0.0)
         if existing_plan and existing_plan.get("scenes")
@@ -361,6 +390,7 @@ def render_youtube_job(
         "Claude" if plan_cost > 0 else "saved plan",
     )
     narration = str(plan.get("narration") or job.get("prompt") or "").strip()
+    progress(f"Recording the voice for {len(plan.get('scenes') or [])} scenes")
     audio_path, tts_cost = prepare_voiceover_sync(
         narration=narration,
         language=str(job.get("language") or "English"),
@@ -391,6 +421,7 @@ def render_youtube_job(
                 tag,
                 "writing" if repair is None else "fixing",
             )
+            progress("Animating the scenes" if repair is None else "Improving the animation")
             atelier = build_atelier_workspace_sync(
                 job=job,
                 plan=plan,
@@ -417,6 +448,7 @@ def render_youtube_job(
                 "metadata": {"proposal_render_runtime": "hyperframes"},
             }
             manifest = {"version": "1.0", "assets": atelier.assets}
+            progress("Rendering the video")
             try:
                 spent = _invoke_openmontage_compose(
                     repo_dir=settings.openmontage_repo_dir,
@@ -455,6 +487,7 @@ def render_youtube_job(
         work_dir=work_dir,
         audio_path=audio_path,
     )
+    progress("Rendering the video")
     spent = _invoke_openmontage_compose(
         repo_dir=settings.openmontage_repo_dir,
         work_dir=work_dir,
@@ -470,5 +503,112 @@ def render_youtube_job(
         actual_cost_usd=round(plan_cost + tts_cost + spent, 4),
         render_runtime=settings.render_runtime,
         paid_step_attempted=paid_step,
+        plan_json=plan,
+    )
+
+
+def lock_data_dir(data_dir: Path) -> None:
+    """Make /data private to the worker before an agent runs as another user (D-093).
+
+    /data is shared with the backend (same uid) and holds every customer's files. Fails closed:
+    if it cannot be made private, the agent does not start.
+    """
+    try:
+        os.chmod(data_dir, 0o700)
+        mode = data_dir.stat().st_mode & 0o777
+    except OSError as exc:
+        raise RuntimeError(f"cannot make {data_dir} private, so the agent was not started") from exc
+    if mode & 0o077:
+        raise RuntimeError(f"{data_dir} is still readable by others, so the agent was not started")
+
+
+def _render_with_agent(
+    job: dict[str, Any],
+    work_dir: Path,
+    settings: WorkerSettings,
+    output_path: Path,
+    target_duration: float,
+    tag: str,
+    *,
+    cinematic_gl: str = "",
+    progress: ProgressFn = no_progress,
+) -> RenderOutcome:
+    """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline.
+    Studio, or Cinematic when cinematic_gl names the GPU renderer: a GLSL scene filmed with a
+    three.js camera (D-099, D-100)."""
+    if settings.agent_user:
+        lock_data_dir(settings.data_dir)
+    existing_plan = job.get("plan_json")
+    if (
+        isinstance(existing_plan, dict)
+        and existing_plan.get("author_mode") == "agent"
+        and isinstance(existing_plan.get("narration"), str)
+    ):
+        plan, narration_cost = existing_plan, 0.0
+    else:
+        progress("Writing the story")
+        plan, narration_cost = write_narration_sync(
+            prompt=str(job.get("prompt") or ""),
+            language=str(job.get("language") or "English"),
+            target_duration_seconds=int(target_duration),
+            claude_cli=settings.claude_cli,
+            model=settings.claude_model,
+            timeout_seconds=settings.claude_cli_timeout_seconds,
+        )
+    narration = str(plan.get("narration") or "").strip()
+    audio_path: Path | None = None
+    tts_cost = 0.0
+    if narration:
+        log.info("%s | [2/5] voiceover: Frameforge voice for the narration", tag)
+        progress("Recording the voice")
+        audio_path, tts_cost = prepare_voiceover_sync(
+            narration=narration,
+            language=str(job.get("language") or "English"),
+            work_dir=work_dir,
+            duration_seconds=target_duration,
+            fal_key=settings.fal_key,
+            voice_preference=settings.voice,
+            voice_engine=settings.voice_engine,
+            mithi_model_dir=settings.mithi_model_dir,
+            mithi_threads=settings.mithi_threads,
+        )
+        seconds = media_duration_seconds(audio_path)
+        if seconds <= 0:
+            raise RuntimeError("the voiceover has no length")
+    else:
+        # The customer asked for a story told without a voice (D-093).
+        log.info("%s | [2/5] voiceover: none, the request asks for no narration", tag)
+        seconds = target_duration
+    log.info(
+        "%s | [3/5] Claude agent is making the video with OpenMontage (%.1fs%s%s)",
+        tag,
+        seconds,
+        " of narration" if narration else ", no narration",
+        f", cinematic 3D (shader scene, three.js camera) on the GPU, --gl={cinematic_gl}"
+        if cinematic_gl
+        else "",
+    )
+    agent = make_video_with_agent(
+        job=job,
+        repo_dir=settings.openmontage_repo_dir,
+        claude_cli=settings.claude_cli,
+        model=settings.claude_model,
+        timeout_seconds=(
+            settings.cinematic_timeout_seconds if cinematic_gl else settings.agent_timeout_seconds
+        ),
+        run_as_user=settings.agent_user,
+        narration=narration,
+        audio_path=audio_path,
+        seconds=seconds,
+        output_path=output_path,
+        remotion_cache_max_gb=settings.remotion_cache_max_gb,
+        cinematic_gl=cinematic_gl,
+        progress=progress,
+    )
+    return RenderOutcome(
+        output_path=output_path,
+        actual_cost_usd=round(narration_cost + tts_cost + agent.cost_usd, 4),
+        render_runtime="remotion",
+        paid_step_attempted=job.get("tier") == "premium",
         plan_json=plan,
     )

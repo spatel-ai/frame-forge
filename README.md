@@ -55,8 +55,8 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
    for a Pro/Max subscription token; best for servers), an interactive `claude auth login`,
    or Bedrock / Vertex (`CLAUDE_CODE_USE_BEDROCK=1` / `CLAUDE_CODE_USE_VERTEX=1`). For Docker,
    put the variable in `backend/.env`.
-3. Turn it on: `AVATAR_CLAUDE_MODE=cli` (left empty it follows `AVATAR_PROVIDER`, so mock mode
-   never calls Claude). If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
+3. Claude is on by default (`AVATAR_CLAUDE_MODE` empty or `cli`, D-092); `AVATAR_CLAUDE_MODE=mock`
+   turns it off, and then YouTube videos in OpenMontage mode are refused. If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
    (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit). The OpenMontage worker's page-writing (Atelier) call has its own limit, `CLAUDE_ATELIER_TIMEOUT_SECONDS`, default 2400, because Opus can think for many minutes before writing an animation page (D-095).
 
 Every call uses **Claude Fable 5.2** (`claude-fable-5-2`), fixed in code (D-090, D-103); an answer from
@@ -75,6 +75,31 @@ the 3 closest entries of the Cartoon Shorts Reference Library
 (`backend/app/youtube/reference/reference_library.csv`, a snapshot of the owner's Google Sheet;
 to refresh it, download the sheet as CSV over that file and copy it to
 `openmontage_worker/reference/`). References are technique only; their characters are never copied.
+
+**Three ways to make a video (D-098).** The customer picks one on the YouTube page: **Standard**
+(the single-call page below), **Studio** (agent mode, next paragraph) or **Cinematic** (D-099,
+D-100: Studio's agent run with a true-3D brief: the world and characters are one GLSL
+distance-field scene like the local Moon video, filmed by a three.js camera, rendered on a GPU;
+three.js must be installed in OpenMontage's `remotion-composer`, which the worker image does, and
+locally: `npm install --no-save three@0.180.0 @react-three/fiber@8.18.0 @remotion/three@4.0.484`). Cinematic is off unless `YT_CINEMATIC_ENABLED=true` (backend) and the
+worker has `YT_RENDER_GL` set (`angle`, `angle-egl`, `egl` or `vulkan`); until then the page shows
+it as "Coming soon" and the API refuses it. The choice is saved on the job
+and the schedule as `mode`; the price is the same for Standard and Studio for now. Studio is
+offered only where the OpenMontage worker makes videos (`YT_IN_PROCESS_WORKER=false`) or in mock
+mode.
+
+**Agent mode: OpenMontage's full pipeline (D-093, the Studio option).** The OpenMontage worker
+makes a video the way a local OpenMontage run does: Claude writes the narration, Frameforge makes
+the voice, then Claude Code runs as an agent inside the OpenMontage repository and follows its
+`AGENT_GUIDE.md` and skills through the `character-animation` pipeline (Remotion, atelier, all
+approval gates pre-authorized), and the worker lays the Frameforge voice onto the agent's video.
+A prompt that asks for no narration gets a video with no voice, told visually. No house cast or style rules are sent in this mode. One video can take tens of minutes and uses
+several times more Claude usage than a single call. Settings: `YT_AGENT_TIMEOUT_SECONDS` (default 3600) and
+`YT_AGENT_USER` (the worker image sets `agent`: a separate user with no access to `/data` and no
+secrets in its environment; leave it empty on a developer machine). To run agent mode locally,
+run the worker (`YT_IN_PROCESS_WORKER=false`, then `python -m openmontage_worker.worker`); the
+backend's in-process worker still uses the single-call page. Each agent step is logged as
+`youtube <job> agent |  120s  step 14: Write scene_plan.json`.
 
 **Narration voice (D-094).** YouTube narration is spoken by Mithi v2 Flash (Oomni AI,
 Apache-2.0), run free on the worker's CPU and baked into the worker image; the customer picks

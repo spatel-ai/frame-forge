@@ -28,10 +28,11 @@ class YouTubeJob(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued','planning','assets_ready',"
-            "'rendering','uploading','completed','failed')",
+            "'rendering','uploading','completed','failed','cancelled')",
             name="ck_youtube_jobs_status",
         ),
         CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_jobs_tier"),
+        CheckConstraint("mode IN ('standard','studio','cinematic')", name="ck_youtube_jobs_mode"),
         CheckConstraint(
             "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
             name="ck_youtube_jobs_pipeline",
@@ -53,6 +54,7 @@ class YouTubeJob(Base):
     status: Mapped[str] = mapped_column(Text, server_default="queued")
     tier: Mapped[str] = mapped_column(Text, server_default="standard")
     pipeline: Mapped[str] = mapped_column(Text, server_default="animated-explainer")
+    mode: Mapped[str] = mapped_column(Text, server_default="standard")
     language: Mapped[str] = mapped_column(Text)
     prompt: Mapped[str] = mapped_column(Text)
     target_duration_seconds: Mapped[int] = mapped_column(Integer, server_default="30")
@@ -66,6 +68,10 @@ class YouTubeJob(Base):
     actual_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     needs_review: Mapped[bool] = mapped_column(Boolean, server_default=false())
     plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # The worker's short, fixed step messages for the customer, newest last (D-101).
+    progress: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    # Hidden from the main list, never deleted (D-105).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
@@ -89,6 +95,9 @@ class YouTubeSchedule(Base):
         ),
         CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_schedules_tier"),
         CheckConstraint(
+            "mode IN ('standard','studio','cinematic')", name="ck_youtube_schedules_mode"
+        ),
+        CheckConstraint(
             "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
             name="ck_youtube_schedules_pipeline",
         ),
@@ -107,6 +116,7 @@ class YouTubeSchedule(Base):
     language: Mapped[str] = mapped_column(Text)
     pipeline: Mapped[str] = mapped_column(Text)
     tier: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(Text, server_default="standard")
     target_duration_seconds: Mapped[int] = mapped_column(Integer)
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     repeat_every_minutes: Mapped[int | None] = mapped_column(Integer)

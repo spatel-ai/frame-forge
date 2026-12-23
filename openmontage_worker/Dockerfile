@@ -1,14 +1,15 @@
 FROM python:3.12-slim
 
-# Node 22 + FFmpeg + Chromium runtime for HyperFrames / OpenMontage video_compose.
+# Node 22 + FFmpeg + Chromium runtime for Remotion / HyperFrames / OpenMontage video_compose;
+# sudo lets the worker start the Claude agent as the separate `agent` user (D-093).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        curl ca-certificates gnupg git ffmpeg chromium \
+        curl ca-certificates gnupg git ffmpeg chromium sudo \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# Claude Code CLI for the scene planner and Atelier HTML (`claude -p`, D-089).
+# Claude Code CLI: narration and the OpenMontage agent (`claude -p`, D-089, D-093).
 ARG INSTALL_CLAUDE_CLI=true
 RUN if [ "$INSTALL_CLAUDE_CLI" = "true" ]; then \
         curl -fsSL https://claude.ai/install.sh | bash \
@@ -23,7 +24,8 @@ ENV PYTHONUNBUFFERED=1 \
     AVATAR_DATA_DIR=/data \
     OPENMONTAGE_CACHE_MAX_GB=20 \
     CHROME_PATH=/usr/bin/chromium \
-    OPENMONTAGE_REPO_DIR=/openmontage
+    OPENMONTAGE_REPO_DIR=/openmontage \
+    YT_AGENT_USER=agent
 
 # OpenMontage lives inside the image, pinned to the commit tested with this worker, so a server
 # needs no separate clone. Change OPENMONTAGE_REF to move to another OpenMontage version.
@@ -57,15 +59,47 @@ ENV YT_MITHI_MODEL_DIR=/opt/mithi \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1
 
-COPY openmontage_worker /worker/openmontage_worker
-
+# Two users (D-093):
+# - worker (uid 10001, as the backend) claims jobs and owns /data, which holds every customer's
+#   files. /data is 700 and the worker re-checks that before each agent run.
+# - agent (uid 10002) runs Claude Code with tools inside /openmontage. It cannot read /data and
+#   gets no database, payment, storage or provider secrets (claude_cli.agent_env).
+# sudo lets the worker do exactly four things as agent: start claude, remove an agent project
+# folder (two paths) after a job, and clear Remotion's build cache before a job (D-097).
 RUN useradd --system --uid 10001 --home-dir /worker worker \
+    && useradd --system --uid 10002 --create-home --home-dir /home/agent --shell /bin/bash agent \
+    && usermod -aG agent worker \
     && mkdir -p /data/youtube /data/om-cache \
-    && chown -R worker:worker /data /worker /openmontage
-USER worker
-# Fetch the HyperFrames CLI into the worker's npx cache now, so the first video does not wait on
-# a download. 0.10.46 is the version the local test render used.
+    && chown -R worker:worker /data /worker \
+    && chmod 700 /data \
+    && chown -R agent:agent /openmontage \
+    && chmod -R g+rwX /openmontage \
+    && printf '%s\n' \
+        'Defaults:worker !requiretty' \
+        'worker ALL=(agent) NOPASSWD:SETENV: /usr/local/bin/claude' \
+        'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/projects/ff-*' \
+        'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/remotion-composer/projects/ff-*' \
+        'worker ALL=(agent) NOPASSWD: /usr/bin/rm -rf -- /openmontage/remotion-composer/node_modules/.cache' \
+        > /etc/sudoers.d/ff-agent \
+    && chmod 440 /etc/sudoers.d/ff-agent \
+    && visudo -cf /etc/sudoers.d/ff-agent
+
+# Remotion, the renderer the local OpenMontage runs used, and its headless browser; plus the
+# HyperFrames CLI. Installed as agent, the user that renders. three.js for Cinematic (D-100),
+# pinned, added next to OpenMontage's own packages without changing its package files.
+USER agent
+RUN cd /openmontage/remotion-composer \
+    && npm ci --no-audit --no-fund \
+    && npm install --no-save --no-audit --no-fund \
+        three@0.180.0 @react-three/fiber@8.18.0 @remotion/three@4.0.484 \
+    && npx remotion browser ensure
 RUN npx --yes hyperframes@0.10.46 --version
+
+# The worker's own HyperFrames cache, for Standard videos (the single-call page, D-098).
+USER worker
+RUN npx --yes hyperframes@0.10.46 --version
+# The worker code last, so a code change rebuilds only this layer.
+COPY --chown=worker:worker openmontage_worker /worker/openmontage_worker
 # Prove the Mithi voice loads and speaks as the worker user (fails the build if it cannot).
 RUN python -c "from pathlib import Path; from openmontage_worker.mithi_voice import synthesize_narration as s; s(narration='Hello from Frameforge.', language='English', out_path=Path('/tmp/mithi-check.wav'), model_dir=Path('/opt/mithi'), threads=2)" \
     && rm -f /tmp/mithi-check.wav

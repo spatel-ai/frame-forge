@@ -54,7 +54,9 @@ from .schemas import (
     CreateYouTubeJobIn,
     YouTubeConfigOut,
     YouTubeJobOut,
+    YouTubeModeOut,
     YouTubePipelineOut,
+    YouTubeProgressStepOut,
     YouTubeQueueStatsOut,
     YouTubeTierOut,
 )
@@ -100,6 +102,13 @@ _TIERS: tuple[tuple[str, str, str], ...] = (
     ),
 )
 
+# The three ways to make a video (D-098). Labels and descriptions are what the customer reads.
+_MODES: tuple[tuple[str, str, str], ...] = (
+    ("standard", "Standard", "A quick animated video from one creative pass."),
+    ("studio", "Studio", "Full creative process for richer animation."),
+    ("cinematic", "Cinematic", "Film-like 3D video."),
+)
+
 _PIPELINES: tuple[tuple[str, str, str], ...] = (
     (
         "animated-explainer",
@@ -124,6 +133,29 @@ class RenderResult:
     output_path: Path
     actual_cost_usd: float
     paid_step_attempted: bool = False
+
+
+def progress_steps(raw: Any) -> list[YouTubeProgressStepOut]:
+    """The worker's step messages as stored (D-101): well-formed ones only, each step once at
+    the time it first started (older jobs stored every back-and-forth), at most 40, and always
+    the first, which is the job's start time."""
+    if not isinstance(raw, list):
+        return []
+    steps: list[YouTubeProgressStepOut] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("at"), str)
+            and isinstance(item.get("text"), str)
+        ):
+            continue
+        step_text = item["text"][:120]
+        if step_text in seen:
+            continue
+        seen.add(step_text)
+        steps.append(YouTubeProgressStepOut(at=item["at"], text=step_text))
+    return steps[:1] + steps[1:][-39:] if len(steps) > 40 else steps
 
 
 class YouTubeService:
@@ -154,6 +186,15 @@ class YouTubeService:
         return YouTubeConfigOut(
             enabled=self.settings.youtube_enabled,
             languages=list(self.settings.languages),
+            modes=[
+                YouTubeModeOut(
+                    id=mid,  # type: ignore[arg-type]
+                    label=label,
+                    description=desc if self.mode_available(mid) else f"{desc} Coming soon.",
+                    available=self.mode_available(mid),
+                )
+                for mid, label, desc in _MODES
+            ],
             tiers=[
                 YouTubeTierOut(
                     id=tid,  # type: ignore[arg-type]
@@ -177,6 +218,32 @@ class YouTubeService:
             min_workers=self.settings.youtube_min_workers,
             max_workers=self.settings.youtube_max_workers,
         )
+
+    def mode_available(self, mode: str) -> bool:
+        """Standard always. Studio and Cinematic only where the OpenMontage worker makes the
+        video (the in-process worker has no agent mode), or in mock mode. Cinematic also needs
+        YT_CINEMATIC_ENABLED, set once a worker has a GPU (D-099)."""
+        if mode == "standard":
+            return True
+        on_worker = (
+            not self.settings.youtube_in_process_worker
+            or self.settings.youtube_worker_mode == "mock"
+        )
+        if mode == "studio":
+            return on_worker
+        if mode == "cinematic":
+            return on_worker and self.settings.youtube_cinematic_enabled
+        return False
+
+    def check_mode(self, mode: str) -> None:
+        """Refuse a mode that cannot be made here, before any credits are held."""
+        if not self.mode_available(mode):
+            raise ApiError(
+                422,
+                "This video option is not available yet. Choose Standard or Studio.",
+                "validation_error",
+                {"mode": "This option is not available yet."},
+            )
 
     def credit_price(self, tier: str, target_duration_seconds: int) -> int:
         units = max(1, math.ceil(target_duration_seconds / 30))
@@ -235,6 +302,7 @@ class YouTubeService:
                 {"language": "Unsupported language."},
             )
         self.check_prompt(payload.prompt)
+        self.check_mode(payload.mode)
 
         credits_held = self.credit_price(payload.tier, payload.target_duration_seconds)
         estimated_cost_usd = 2.00 if payload.tier == "premium" else 0.15
@@ -245,6 +313,7 @@ class YouTubeService:
                 user_id=user_id,
                 tier=payload.tier,
                 pipeline=payload.pipeline,
+                mode=payload.mode,
                 language=payload.language,
                 prompt=payload.prompt,
                 target_duration_seconds=payload.target_duration_seconds,
@@ -276,36 +345,51 @@ class YouTubeService:
                 {"prompt": str(exc)},
             ) from None
 
-    def delete_job(self, user_id: str, job_id: str) -> None:
+    def archive_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Hide a finished video from the main list; nothing is deleted (D-105)."""
+        return self._set_archived(user_id, job_id, True)
+
+    def restore_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Bring an archived video back to the main list (D-105)."""
+        return self._set_archived(user_id, job_id, False)
+
+    def _set_archived(self, user_id: str, job_id: str, archived: bool) -> YouTubeJobOut:
         try:
-            deleted = self.store.delete_owned(
+            job = self.store.set_archived(job_id, user_id, archived)
+        except YouTubeJobConflict as exc:
+            raise ApiError(409, str(exc), "job_not_finished") from None
+        if job is None:
+            raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+        return self.to_out(job)
+
+    def cancel_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Cancel a video that has not started and return its held credits (D-105)."""
+        try:
+            job = self.store.cancel_owned(
                 job_id,
                 user_id,
                 release_step=lambda conn: ledger.youtube_release(conn, user_id, job_id, attempt=1),
             )
         except YouTubeJobConflict as exc:
-            raise ApiError(409, str(exc), "job_active") from None
-        if deleted is None:
+            raise ApiError(409, str(exc), "job_not_queued") from None
+        if job is None:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
-        if deleted.get("output_key") and self.storage is not None:
-            try:
-                self.storage.delete(deleted["output_key"])
-            except Exception:
-                log.warning("Could not remove YouTube S3 object %s", deleted["output_key"])
-        shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+        return self.to_out(job)
 
-    def to_out(self, job: dict[str, Any]) -> YouTubeJobOut:
+    def to_out(self, job: dict[str, Any], *, full_progress: bool = False) -> YouTubeJobOut:
         video_url: str | None = None
         if job["status"] == COMPLETED:
             if job.get("output_key") and self.storage is not None:
                 video_url = self.storage.url(job["output_key"])
             elif job.get("output_file"):
                 video_url = f"/api/v1/youtube/jobs/{job['id']}/video"
+        steps = progress_steps(job.get("progress"))
         return YouTubeJobOut(
             id=job["id"],
             status=job["status"],
             tier=job["tier"],
             pipeline=job["pipeline"],
+            mode=job.get("mode") or "standard",
             language=job["language"],
             prompt=job["prompt"],
             target_duration_seconds=job["target_duration_seconds"],
@@ -315,6 +399,10 @@ class YouTubeService:
             video_url=video_url,
             error=job.get("error"),
             needs_review=bool(job.get("needs_review", False)),
+            progress_latest=steps[-1] if steps else None,
+            progress_started_at=steps[0].at if steps else None,
+            progress=steps if full_progress else None,
+            archived_at=job.get("archived_at"),
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )

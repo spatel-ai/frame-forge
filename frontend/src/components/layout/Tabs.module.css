@@ -1,0 +1,64 @@
+/* A boxed switch: the tabs sit side by side in one box and the selected one is raised. */
+.tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--space-1);
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-1);
+  background: var(--color-page);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-control);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  color: var(--color-ink-soft);
+  border: none;
+  border-radius: var(--radius-control);
+  font-family: inherit;
+  font-size: var(--text-body-size);
+  font-weight: var(--text-title-weight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+@media (hover: hover) {
+  .tab:hover:not(.active) {
+    color: var(--color-ink);
+  }
+}
+
+.tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.active {
+  background: var(--color-surface);
+  color: var(--color-primary-strong);
+  box-shadow: 0 0 0 var(--line-width) var(--color-line);
+}
+
+.count {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-line);
+  color: var(--color-ink-soft);
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-body-weight);
+}
+
+.active .count {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}

@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 YouTubeTier = Literal["standard", "premium"]
 YouTubePipeline = Literal["animated-explainer", "documentary-montage", "cinematic"]
+# How the video is made (D-098): standard = one Claude call writes the animated page; studio =
+# Claude Code runs OpenMontage's full pipeline (agent mode, D-093); cinematic = 3D film-like video,
+# not built yet (needs a GPU). Separate from `tier` (premium is charged on failure) and from
+# `pipeline` (the requested style).
+YouTubeMode = Literal["standard", "studio", "cinematic"]
 YouTubeStatus = Literal[
     "queued",
     "planning",
@@ -15,6 +20,7 @@ YouTubeStatus = Literal[
     "uploading",
     "completed",
     "failed",
+    "cancelled",
 ]
 
 
@@ -31,9 +37,17 @@ class YouTubePipelineOut(BaseModel):
     description: str
 
 
+class YouTubeModeOut(BaseModel):
+    id: YouTubeMode
+    label: str
+    description: str
+    available: bool
+
+
 class YouTubeConfigOut(BaseModel):
     enabled: bool
     languages: list[str]
+    modes: list[YouTubeModeOut]
     tiers: list[YouTubeTierOut]
     pipelines: list[YouTubePipelineOut]
     min_duration_seconds: int
@@ -46,10 +60,11 @@ class YouTubeConfigOut(BaseModel):
 class CreateYouTubeJobIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str = Field(min_length=10, max_length=1000)
+    prompt: str = Field(min_length=10, max_length=4000)
     language: str = Field(default="English", min_length=1, max_length=32)
     pipeline: YouTubePipeline = "animated-explainer"
     tier: YouTubeTier = "standard"
+    mode: YouTubeMode = "standard"
     target_duration_seconds: int = Field(default=30, ge=15, le=180)
 
     @field_validator("prompt")
@@ -71,11 +86,19 @@ class CreateYouTubeJobIn(BaseModel):
         return cleaned
 
 
+class YouTubeProgressStepOut(BaseModel):
+    """One step message for the customer (D-101): a fixed text, never a log line."""
+
+    at: str
+    text: str
+
+
 class YouTubeJobOut(BaseModel):
     id: str
     status: YouTubeStatus
     tier: YouTubeTier
     pipeline: YouTubePipeline
+    mode: YouTubeMode
     language: str
     prompt: str
     target_duration_seconds: int
@@ -85,6 +108,14 @@ class YouTubeJobOut(BaseModel):
     video_url: str | None = None
     error: str | None = None
     needs_review: bool = False
+    # The newest step message, in every job (D-101).
+    progress_latest: YouTubeProgressStepOut | None = None
+    # When the worker started on the job, to show how long it has been working.
+    progress_started_at: str | None = None
+    # Every step, only in the single-job answer (GET /youtube/jobs/{id}).
+    progress: list[YouTubeProgressStepOut] | None = None
+    # When the customer archived the video; archived videos are never deleted (D-105).
+    archived_at: str | None = None
     created_at: str
     updated_at: str
 
@@ -132,6 +163,7 @@ class YouTubeScheduleOut(BaseModel):
     language: str
     pipeline: YouTubePipeline
     tier: YouTubeTier
+    mode: YouTubeMode
     target_duration_seconds: int
     next_run_at: str
     repeat_every_minutes: int | None = None

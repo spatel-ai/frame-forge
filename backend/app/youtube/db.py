@@ -13,7 +13,6 @@ from sqlalchemy import (
     Row,
     Table,
     and_,
-    delete,
     func,
     insert,
     or_,
@@ -31,8 +30,11 @@ RENDERING = "rendering"
 UPLOADING = "uploading"
 COMPLETED = "completed"
 FAILED = "failed"
+CANCELLED = "cancelled"
 
 ACTIVE_STATUSES = (PLANNING, ASSETS_READY, RENDERING, UPLOADING)
+# Statuses a video can be archived in (D-105).
+FINISHED_STATUSES = (COMPLETED, FAILED, CANCELLED)
 
 _jobs: Table = YouTubeJob.__table__  # type: ignore[assignment]
 _TIMESTAMPS = frozenset(c.name for c in _jobs.c if c.name.endswith("_at"))
@@ -40,7 +42,8 @@ LedgerStep = Callable[[Connection], object]
 
 
 class YouTubeJobConflict(Exception):
-    """Raised when attempting to delete an actively rendering YouTube job."""
+    """The job is in the wrong state for the action (archive an unfinished job, cancel one that
+    has started). The message is safe to show the customer."""
 
 
 def _now() -> datetime:
@@ -74,6 +77,7 @@ class YouTubeJobStore:
         prompt: str,
         target_duration_seconds: int,
         credits_held: int,
+        mode: str = "standard",
         estimated_cost_usd: float,
         plan_json: dict[str, Any] | None,
         hold_step: LedgerStep,
@@ -90,6 +94,7 @@ class YouTubeJobStore:
                         status=QUEUED,
                         tier=tier,
                         pipeline=pipeline,
+                        mode=mode,
                         language=language,
                         prompt=prompt,
                         target_duration_seconds=target_duration_seconds,
@@ -135,14 +140,10 @@ class YouTubeJobStore:
             ).first()
         return _to_dict(row) if row else None
 
-    def delete_owned(
-        self,
-        job_id: str,
-        user_id: str,
-        *,
-        release_step: LedgerStep | None = None,
-    ) -> dict[str, Any] | None:
-        """Delete an owned non-active YouTube job, releasing held credits if still `queued`."""
+    def set_archived(self, job_id: str, user_id: str, archived: bool) -> dict[str, Any] | None:
+        """Archive or restore an owned finished job (D-105); None when it is not found.
+
+        Archiving keeps the first archive time; nothing is ever deleted."""
         with self.engine.begin() as conn:
             row = conn.execute(
                 select(_jobs)
@@ -152,20 +153,63 @@ class YouTubeJobStore:
             if row is None:
                 return None
             job = _to_dict(row)
-            if job["status"] in ACTIVE_STATUSES:
-                raise YouTubeJobConflict(
-                    "This video is currently rendering. Wait for it to finish before deleting."
-                )
-            if job["status"] == QUEUED and release_step is not None:
-                release_step(conn)
-            conn.execute(delete(_jobs).where(_jobs.c.id == job_id, _jobs.c.user_id == user_id))
-            return job
+            if job["status"] not in FINISHED_STATUSES:
+                raise YouTubeJobConflict("Only a finished video can be archived.")
+            if archived == (job["archived_at"] is not None):
+                return job
+            updated = conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .values(archived_at=_now() if archived else None)
+                .returning(_jobs)
+            ).one()
+        return _to_dict(updated)
 
-    def list_for_user(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def cancel_owned(
+        self, job_id: str, user_id: str, *, release_step: LedgerStep
+    ) -> dict[str, Any] | None:
+        """Cancel an owned `queued` job and return its held credits in the same transaction
+        (D-105); None when it is not found. A cancelled job is returned as it is."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .with_for_update()
+            ).first()
+            if row is None:
+                return None
+            job = _to_dict(row)
+            if job["status"] == CANCELLED:
+                return job
+            if job["status"] != QUEUED:
+                raise YouTubeJobConflict(
+                    "This video has already started, so it can no longer be cancelled."
+                )
+            updated = conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.status == QUEUED)
+                .values(status=CANCELLED, error=None, updated_at=_now())
+                .returning(_jobs)
+            ).first()
+            if updated is None:
+                raise YouTubeJobConflict(
+                    "This video has already started, so it can no longer be cancelled."
+                )
+            release_step(conn)
+        return _to_dict(updated)
+
+    def list_for_user(
+        self, user_id: str, *, archived: bool = False, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """The newest `limit` jobs of a user: the main list, or the archived ones (D-105). Two
+        lists, so archived videos never push others out of reach, nor are pushed out."""
+        archived_filter = (
+            _jobs.c.archived_at.is_not(None) if archived else _jobs.c.archived_at.is_(None)
+        )
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.user_id == user_id)
+                .where(_jobs.c.user_id == user_id, archived_filter)
                 .order_by(_jobs.c.created_at.desc(), _jobs.c.id.desc())
                 .limit(limit)
             ).all()

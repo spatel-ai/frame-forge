@@ -85,10 +85,11 @@ def create_youtube_job(
     return service.to_out(job)
 
 
-@router.get("/jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401]})
-def list_youtube_jobs(request: Request, user: User) -> YouTubeJobListOut:
+@router.get("/jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401], 422: _ERR[422]})
+def list_youtube_jobs(request: Request, user: User, archived: bool = False) -> YouTubeJobListOut:
+    """The newest 50 jobs; `archived=true` gives the archived ones instead (D-105)."""
     service = _service(request)
-    rows = service.store.list_for_user(user.id)
+    rows = service.store.list_for_user(user.id, archived=archived)
     return YouTubeJobListOut(items=[service.to_out(r) for r in rows])
 
 
@@ -98,7 +99,7 @@ def get_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
     job = service.store.get_owned(job_id, user.id)
     if job is None:
         raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
-    return service.to_out(job)
+    return service.to_out(job, full_progress=True)
 
 
 @router.get("/jobs/{job_id}/video", response_class=FileResponse, responses=_ERR)
@@ -113,14 +114,33 @@ def download_youtube_video(request: Request, user: User, job_id: str) -> FileRes
     return FileResponse(path, media_type="video/mp4", filename=f"youtube-{job_id}.mp4")
 
 
-@router.delete(
-    "/jobs/{job_id}",
-    status_code=204,
+# D-105: a video is never deleted. A finished one is archived (and can be restored); one that
+# has not started is cancelled, which returns its credits.
+@router.post(
+    "/jobs/{job_id}/archive",
+    response_model=YouTubeJobOut,
     responses={**_ERR, 409: {"model": ErrorOut}},
 )
-def delete_youtube_job(request: Request, user: User, job_id: str) -> Response:
-    _service(request).delete_job(user.id, job_id)
-    return Response(status_code=204)
+def archive_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
+    return _service(request).archive_job(user.id, job_id)
+
+
+@router.post(
+    "/jobs/{job_id}/restore",
+    response_model=YouTubeJobOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def restore_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
+    return _service(request).restore_job(user.id, job_id)
+
+
+@router.post(
+    "/jobs/{job_id}/cancel",
+    response_model=YouTubeJobOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def cancel_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
+    return _service(request).cancel_job(user.id, job_id)
 
 
 # ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------

@@ -228,6 +228,11 @@ class Settings:
             == "true"
         )
     )
+    # The Cinematic option (D-099): film-like 3D made on a GPU. Off until a worker with a GPU
+    # (YT_RENDER_GL) exists; the page then shows it as "Coming soon".
+    youtube_cinematic_enabled: bool = field(
+        default_factory=lambda: os.getenv("YT_CINEMATIC_ENABLED", "false").strip().lower() == "true"
+    )
     # Scheduled YouTube prompts (D-089): a backend loop enqueues due schedules.
     youtube_scheduler_enabled: bool = field(
         default_factory=lambda: os.getenv("YT_SCHEDULER_ENABLED", "true").strip().lower() != "false"

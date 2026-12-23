@@ -8,8 +8,14 @@ from pathlib import Path
 
 from .claude_cli import resolve_claude_cli
 
-# The only Claude model the worker runs (D-090, D-103: Claude Fable 5.2). Keep equal to backend app/core/config.py.
+# The only Claude model the worker runs (D-090, D-103: Claude Fable 5.2). Keep equal to
+# backend app/core/config.py.
 CLAUDE_MODEL = "claude-fable-5-2"
+
+
+# Remotion's WebGL renderers that use a GPU (Remotion 4.0.484; checked in the installed package,
+# 2026-12-22). swangle and swiftshader render on the CPU and are not allowed for Cinematic.
+GPU_GL_RENDERERS = ("angle", "angle-egl", "egl", "vulkan")
 
 
 def _int_env(name: str, default: int, *, minimum: int = 0) -> int:
@@ -69,6 +75,10 @@ class WorkerSettings:
     cache_max_gb: int = field(
         default_factory=lambda: _int_env("OPENMONTAGE_CACHE_MAX_GB", 20, minimum=1)
     )
+    # Remotion's build cache in agent mode (D-097): cleared before a job once it passes this size.
+    remotion_cache_max_gb: int = field(
+        default_factory=lambda: _int_env("YT_REMOTION_CACHE_MAX_GB", 2, minimum=1)
+    )
     # AVATAR_PROVIDER is not read here (D-102): it belongs to the talking-head backend, and the
     # YouTube voice depends only on YT_VOICE_ENGINE.
     fal_key: str = field(default_factory=lambda: os.getenv("FAL_KEY", "").strip(), repr=False)
@@ -103,6 +113,21 @@ class WorkerSettings:
     )
     # Fixed to Claude Fable 5.2 (owner, 2026-12-23, D-103); not read from the environment.
     claude_model: str = CLAUDE_MODEL
+    # Cinematic (D-099, D-100): the WebGL renderer Remotion uses on this worker's GPU. Empty
+    # means no GPU, and a Cinematic job fails at once instead of rendering on the CPU (about 400 s
+    # a frame).
+    render_gl: str = field(default_factory=lambda: os.getenv("YT_RENDER_GL", "").strip().lower())
+    # A Cinematic run also builds and renders 3D, so it gets its own, longer limit.
+    cinematic_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("YT_CINEMATIC_TIMEOUT_SECONDS", "7200"))
+    )
+    # One agent run may take long: it plans, designs, builds, renders, reviews and fixes.
+    agent_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("YT_AGENT_TIMEOUT_SECONDS", "3600"))
+    )
+    # The user the agent runs as (through sudo). The worker image sets "agent", a user with no
+    # access to /data; empty runs the agent as the worker's own user (a developer machine).
+    agent_user: str = field(default_factory=lambda: os.getenv("YT_AGENT_USER", "").strip())
 
     def __post_init__(self) -> None:
         if self.min_workers > self.max_workers:
@@ -117,6 +142,16 @@ class WorkerSettings:
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
+            )
+        if self.agent_timeout_seconds <= 0:
+            raise ValueError("YT_AGENT_TIMEOUT_SECONDS must be greater than 0.")
+        if self.cinematic_timeout_seconds <= 0:
+            raise ValueError("YT_CINEMATIC_TIMEOUT_SECONDS must be greater than 0.")
+        if self.render_gl not in GPU_GL_RENDERERS and self.render_gl != "":
+            raise ValueError(
+                "YT_RENDER_GL must be empty or a GPU renderer ("
+                + ", ".join(GPU_GL_RENDERERS)
+                + f"), got {self.render_gl!r}"
             )
         if self.claude_cli_timeout_seconds <= 0 or self.claude_atelier_timeout_seconds <= 0:
             raise ValueError(

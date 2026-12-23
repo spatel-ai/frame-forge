@@ -1444,6 +1444,38 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Owner report 2026-12-17 (two failed jobs):** with Claude off, a long prompt made the fallback template's full-width text card grow over the scene badge; `hyperframes check` failed with `text_occluded` and the job failed. Fixed in both template copies: card `max-width: 1400px` (clear of the badge), on-screen narration shortened to 220 characters (the voiceover keeps all of it), headline 2 lines and narration 4 lines at most, headline line-height 1.2 (1.12 failed `clipped_text` by 3 px). The rebuilt page of the failed job passes `hyperframes check` (all six sections). The job error shown in the app was OpenMontage's raw output; it is now a plain message, and the reason stays in the `FAILED` log line (customer-protection rule 3).
 
+## D-092 — Claude is on by default; no offline planner or template fallback for YouTube videos
+
+**Status:** Confirmed (owner report, 2026-12-17) · 2026-12-17 · Area: backend, openmontage_worker
+
+**Choice:** `AVATAR_CLAUDE_MODE` empty means `cli` (Claude on) whatever `AVATAR_PROVIDER` is; only `AVATAR_CLAUDE_MODE=mock` turns it off. In OpenMontage mode a YouTube video is made by Claude or not at all: the offline planner and the text template are removed. The Atelier page must have an `ff-char` character in every scene (checked by `character_page_problems`); a rejected page goes back to Claude once, and a `hyperframes check` failure goes back once with the findings. With Claude off, `POST /youtube/jobs` returns 503 `youtube_unavailable` (in-process worker) and a queued job fails with a plain message. A failed render shows the customer "We could not render this video…"; the reason stays in the `FAILED` log line.
+
+**Alternatives:** Keep the template as a fallback (the owner saw text-only videos marked Ready and rejected that); retry Claude without limit.
+
+**Why:** Owner report: Claude was not running and the video used the old text template. A silent fallback hid the failure and marked a wrong video as Ready.
+
+**Trade-off:** When Claude is unavailable, videos fail instead of producing something; the customer retries.
+
+**Validation:** `test_claude_is_on_by_default_and_off_only_when_set`, `test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_template`, `test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_off`, `test_failed_render_shows_customer_a_plain_message_not_raw_output` — `MOCK-VERIFIED`. A live job on 2026-12-17 (owner's machine) authored the animation in 567.7 s ($1.4067, 69,294 output tokens) and passed the character check; its final render result was not reported.
+
+## D-093 — The worker runs OpenMontage's own pipeline through a Claude Code agent (agent mode)
+
+**Status:** Confirmed (owner, 2026-12-18: "make it work like the local OpenMontage run, same quality; keep the Claude CLI") · 2026-12-18 · Area: openmontage_worker
+
+**Choice:** `YT_AUTHOR_MODE=agent` (the default) replaces the single-call Atelier page in the worker. (1) Claude writes only the narration words (one `claude -p` call, no style rules). (2) Frameforge makes the voice, unchanged. (3) Claude Code runs as an agent in the OpenMontage repository (`--dangerously-skip-permissions`, `--permission-prompts none`, `--setting-sources project`, no tool or turn limit, `YT_AGENT_TIMEOUT_SECONDS` default 3600) and follows `AGENT_GUIDE.md` with the choices every good local run made (checked in the local projects' decision logs, 2026-12-18): `character-animation` pipeline, Remotion runtime, atelier composition, no music, and `approval_policy: full_run_preauth`, which is OpenMontage's own way to pre-authorize its approval gates. (4) The worker lays the Frameforge narration onto the agent's `projects/<id>/renders/final.mp4` (holding the last frame if the video is shorter) and removes the project folder. A request for a video without narration ("tell the story visually without narration or text", owner's first live test, 2026-12-18) is valid: Claude returns an empty narration, no voice is made, the agent is told the target length and to tell the story visually, and its video is kept as made. The house cast, palette and scene rules of D-091 are not sent in agent mode. `YT_AUTHOR_MODE=atelier` keeps the D-092 path. The worker image now holds Remotion (`npm ci` in `remotion-composer` and `npx remotion browser ensure`) and `sudo`.
+
+**Security:** The agent runs commands, so: it runs as a separate user `agent` (uid 10002) through a sudoers rule that allows only `claude` and removing `ff-*` project folders; the worker makes `/data` (every customer's files, shared with the backend) mode 700 before each run and does not start the agent if it cannot; the agent's environment holds only Claude credentials and a few harmless settings, never the database URL or payment, storage or provider keys; the customer's text is fenced as content. The container still has internet access (the Claude API and Remotion need it), which Claude Code's own help advises against for skip-permissions mode: a prompt-injected agent could reach the internet, though it holds no customer data or secrets other than its own Claude credential.
+
+**Alternatives:** Keep the single-call page (lower quality, the reason for this change); pass the D-091 style rules to the agent (owner: no strict prompt); let OpenMontage make its own voice (voice sources must not change); run the agent as the worker user (it could read all customers' files and the worker's secrets).
+
+**Why:** The owner compared the deployed videos with the local OpenMontage runs. The local runs were Claude Code working through OpenMontage's 11-stage character-animation pipeline with its skills, rendering with Remotion and reviewing its own frames; the worker sent one prompt with no tools and used only OpenMontage's render step.
+
+**Trade-off:** Each video takes much longer (local runs: not measured; limit 60 min) and uses several times more Claude usage than one call; on a subscription token the usage limit runs out sooner. The local videos had no narration, so timing a story to a fixed voice track is new for this pipeline. A failed agent run keeps its project folder in the container for diagnosis until the container restarts.
+
+**Owner's first live test (2026-12-18):** the job failed at the narration step, before the agent ran, because the prompt asked for no narration and the code then required one; fixed as above.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` (agent environment, sudo command, prompt, data lock, narration muxing, worker end to end with a fake agent, failure paths, a no-narration video) — `MOCK-VERIFIED`. Not verified: a real agent run on the worker image (time, Claude usage, quality, that Remotion renders inside the container, that the agent follows the pre-authorization without stopping). Requires one owner-approved real run.
+
 ## D-094 — YouTube narration uses the free Mithi v2 Flash voice on the worker's CPU; talking heads keep fal.ai
 
 **Status:** Accepted (owner approval relayed 2026-12-18) · 2026-12-18 · Area: worker
@@ -1458,7 +1490,7 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Trade-off:** The worker image grows by about 1.5 GB and the voice step uses the CPU for roughly the length of the narration. The model card says intonation is "flatter" than human speech and there is no published listening study; some names, numbers and dates may be mispronounced; Hinglish is not stated as supported. Voice rights: Oomni says "siddhant" was made from another model's voice and cannot confirm its consent; the origin of the other voices is not stated on the card. The project is young (about 2,400 downloads a month), so updates may stop; the pinned copy keeps working. The 800-character narration limit of the fal.ai path is kept for Mithi too, pending the owner's decision on lifting it. Narration and picture are matched on total length, not per word.
 
-**Validation:** `backend/tests/test_youtube_mithi_voice.py` (fixed voice per language, no "siddhant", peak limiting, unsupported language and empty or silent audio fail clearly, missing model fails clearly, voice step uses Mithi with no fal.ai call and no key, mock stays silent, `fal` engine keeps the old path, settings, nothing in `backend/app` uses Mithi) — `MOCK-VERIFIED`. The module was also run with the real model outside the image (2026-12-18, 8-core laptop, 4 threads): model loaded in 1.6 s; English 4.0 s of speech in 6.0 s, Hindi 4.6 s in 4.2 s, Punjabi 4.5 s in 3.8 s; 24 kHz mono, peak -1.0 dB. Earlier samples in 4 voices and 3 languages were heard and accepted by the owner. The image build speaks one line as the worker user and fails if it cannot. Not verified: a full YouTube video with the Mithi voice, the image build itself, speed and memory on the server.
+**Validation:** `backend/tests/test_youtube_mithi_voice.py` (fixed voice per language, no "siddhant", peak limiting, unsupported language and empty or silent audio fail clearly, missing model fails clearly, voice step uses Mithi with no fal.ai call and no key, mock stays silent, `fal` engine keeps the old path, settings, nothing in `backend/app` uses Mithi) and `test_agent_mode_speaks_the_narration_with_mithi_not_fal` in `backend/tests/test_youtube_agent_mode.py` (agent mode, D-093, uses Mithi too) — `MOCK-VERIFIED`. The module was also run with the real model outside the image (2026-12-18, 8-core laptop, 4 threads): model loaded in 1.6 s; English 4.0 s of speech in 6.0 s, Hindi 4.6 s in 4.2 s, Punjabi 4.5 s in 3.8 s; 24 kHz mono, peak -1.0 dB. Earlier samples in 4 voices and 3 languages were heard and accepted by the owner. The image build speaks one line as the worker user and fails if it cannot. Not verified: a full YouTube video with the Mithi voice, the image build itself, speed and memory on the server.
 
 ## D-095 — The YouTube worker's page-writing Claude call gets its own 40-minute limit
 
@@ -1473,6 +1505,90 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** A video can now take up to about 40 minutes in the page step, and up to twice that if the page fails the quality check and is rewritten once. A Claude call that is truly stuck holds the worker for up to 40 minutes before the job fails and the credits are returned. Long page calls use more of the Claude subscription's usage. This does not make videos faster.
 
 **Validation:** `backend/tests/test_youtube_queue_and_worker.py` — the planner call gets 600 s and both page calls 2400 s; defaults, override and the above-0 check — `MOCK-VERIFIED`. Not verified: a real page call that needs more than 1200 s finishing under the new limit.
+
+## D-096 — The YouTube worker keeps only the finished video on disk
+
+**Status:** Accepted (agreed with the owner, 2026-12-18; built 2026-12-22) · 2026-12-22 · Area: worker
+
+**Choice:** After the standalone worker completes a job, it deletes every working file in `data/youtube/<job>/` (voice file, `compose_inputs.json`, `hyperframes/`, scene images) and keeps only `final.mp4`, which the backend serves from disk. When S3 is on, the local `final.mp4` is deleted too, but only after the upload succeeded and the job was marked completed by this worker. A failed job's folder is deleted. Agent mode (D-093) now also deletes its OpenMontage project folder (`projects/ff-<job>`) when the run fails, not only when it succeeds. A worker whose lease was taken over by another worker does not delete anything, since that worker may be making the same video in the same folder. A cleanup error is logged and never fails a job.
+
+**Alternatives:** Keep everything (disk fills with files nobody uses); keep the failed job's files for debugging (the FAILED log line already holds the reason; agreed that logs are enough); a separate scheduled cleanup job (more moving parts for the same result).
+
+**Why:** Owner request: working files take disk space and no one reads them after the video is made. With S3 on, the job record has no local file name, so the backend never serves the local copy.
+
+**Trade-off:** A failed job can no longer be inspected from its files; only the log line remains. The backend's own in-process render path (`backend/app/youtube/service.py`, used when the backend renders jobs itself) is not changed.
+
+**Validation:** `backend/tests/test_youtube_queue_and_worker.py::test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3` (only `final.mp4` kept without S3; folder deleted after a successful upload, and the file was present at upload time; failed render and failed upload leave no folder; a taken-over job is left alone), plus the Atelier and agent-mode end-to-end tests (only `final.mp4` left; agent project folder removed after a FAILED reply) — `MOCK-VERIFIED`. Turning the cleanup off makes these three tests fail. Not verified: a real S3 upload followed by deletion on the deployed worker.
+
+## D-097 — Remotion's build cache in agent mode is capped at 2 GB
+
+**Status:** Accepted (agreed with the owner, 2026-12-18; built 2026-12-22) · 2026-12-22 · Area: worker
+
+**Choice:** Before each agent-mode job (D-093), the worker measures Remotion's webpack build cache, `/openmontage/remotion-composer/node_modules/.cache`, and deletes it when it is over `YT_REMOTION_CACHE_MAX_GB` (default 2, at least 1). The agent creates those files as user `agent`, so the worker deletes them through one new sudoers rule naming that exact path, with no wildcard. `node_modules/.remotion` (the headless browser) is never touched. A failure to clear is logged and never stops the job.
+
+**Alternatives:** Clear it after every job (every video would rebuild the bundle from scratch); clear it on a timer (could hit a render in progress); never clear it (it only grows; 281 MB locally after a few videos, growth on the server not measured); turn Remotion's cache off (every render slower).
+
+**Why:** Owner request: keep the worker's disk from filling. The cache only speeds up the next bundle, so deleting it never changes a video. Each worker container has its own OpenMontage copy inside the image (not a shared volume) and runs one job at a time, so clearing before a job cannot disturb another render.
+
+**Trade-off:** The first job after a clear rebuilds the bundle and is slower; by how much is not measured. Measuring the folder adds a short walk of its files before each agent job.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` — kept under the limit, cleared over it with the browser folder kept, the exact sudo command as the agent user, a failure not raised, and the Dockerfile's sudo rule matching the deleted path — `MOCK-VERIFIED`. The sudoers rules were checked with `visudo -c` (parsed OK). Not verified: a clear inside the built worker image, and the slowdown of the next render.
+
+## D-098 — The customer chooses how a YouTube video is made: Standard, Studio or Cinematic
+
+**Status:** Accepted (owner request, 2026-12-22) · 2026-12-22 · Area: YouTube, worker, frontend
+
+**Choice:** A new per-job field `mode` (`standard`, `studio`, `cinematic`) on `youtube_jobs` and `youtube_schedules` (migration 0023; existing rows become `standard`; a check constraint refuses other values). The YouTube page shows the three as cards from `GET /youtube/config` (`modes`: id, label, description, available). **Standard** is the single-call page (D-092). **Studio** ("Full creative process for richer animation") is agent mode (D-093). **Cinematic** ("Film-like 3D video. Coming soon.") is not available: the card is disabled and the API refuses it with 422 before any credits are held, because it needs a GPU (owner: a business decision for the client). Studio is available only where the OpenMontage worker makes videos (`YT_IN_PROCESS_WORKER=false`), or in mock mode, since the backend's in-process worker has no agent mode. The worker picks the path from the job's `mode`; a `cinematic` job that reaches it fails instead of being made another way. The worker setting `YT_AUTHOR_MODE` (D-093) is removed. Standard and Studio cost the same credits for now (owner: price is not a question yet). The website now uses the generated contract types for the YouTube routes, which were hand-written before.
+
+**Alternatives:** Reuse `tier` (`premium` is charged when it fails, by the money rule for paid calls, so a failed Studio video would charge the customer); reuse `pipeline` (that is the requested style, sent to Claude as a hint, and its `cinematic` means a story style, not the 3D option); keep the worker-wide `YT_AUTHOR_MODE` (every customer would get the same path); store the choice in `plan_json` (the worker writes that field, and it is not validated).
+
+**Why:** Owner (sir, 2026-12-22): offer agent mode as a second option beside the current one, without saying it takes longer, and a third, Cinematic, for film-like videos once a GPU is decided.
+
+**Trade-off:** One more migration; a teammate adding another migration on a parallel branch must re-point one of the two at merge. Labels and descriptions live in the backend (`_MODES` in `backend/app/youtube/service.py`) so the page has no hard-coded list.
+
+**Validation:** `backend/tests/test_youtube_queue_and_worker.py` (migration: old rows become standard, unknown mode refused, downgrade; config lists the three, Cinematic not available, a job keeps its mode, Cinematic refused with no credits held, Studio not offered by the in-process worker; the worker sends Studio to the agent and Standard and old rows to the single call, and refuses Cinematic), `backend/tests/test_claude_cli_and_scheduler.py` (a Studio schedule makes Studio jobs; a Cinematic schedule is refused), the agent-mode tests now use Studio jobs, and `frontend/src/features/youtube/YouTubePage.test.tsx` (three cards, Cinematic disabled, the chosen mode is sent and shown in the list) — `MOCK-VERIFIED`. Not verified: a real Studio and a real Standard video from the website on the deployed worker.
+
+## D-099 — Cinematic is Studio's agent run with a true-3D brief, rendered on a GPU, behind a switch
+
+**Status:** Accepted (owner, 2026-12-22) · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** The Cinematic option (D-098) makes a video the way the local "Moon" video was made (`cartoon-moon-catcher`, 2026-12-15): the same agent run as Studio (OpenMontage's `character-animation` pipeline, Remotion), plus a brief asking for one distance-field (ray-marched) scene in GLSL traced per pixel in Remotion, film lighting, soft shadows, depth of field, bloom and several camera setups, with no downloaded models or stock components and only original characters. The agent must pass the worker's GPU renderer to every Remotion command (`--gl=<YT_RENDER_GL>`) and never use `swangle` or `swiftshader`, and it is told the run's time limit so it times one still early. It is off by default: the backend offers it only with `YT_CINEMATIC_ENABLED=true` (and only where the OpenMontage worker makes videos, or in mock mode); otherwise the page shows "Coming soon" and the API refuses it. The worker accepts `YT_RENDER_GL` only as `angle`, `angle-egl`, `egl` or `vulkan` (Remotion 4.0.484's GPU renderers, checked in the installed package); with it empty, a Cinematic job fails at once. Cinematic runs use `YT_CINEMATIC_TIMEOUT_SECONDS` (default 7200) instead of the Studio limit. Price: the same as Standard and Studio for now.
+
+**Alternatives:** OpenMontage's own `cinematic` pipeline with its 3D-world skill (three.js or Blender): built for supplied footage, its 3D assets can come from paid services (fal, Meshy), Blender is not installed, and it is untested here. Rendering on the CPU (`--gl=swangle`): measured at 417.7 s for one 1080p frame of the Moon video, so about 100 hours for 30 seconds. Waiting for the GPU before building anything (nothing to show the client meanwhile).
+
+**Why:** Owner request (2026-12-22): add the third option now. The Moon video is the look the owner wants, it was made at $0 outside cost, and it reuses the Studio run, so improvements to one help the other. The GPU is a business decision for the client; the switch lets the option be tested on a machine with a GPU and turned on later without a code change.
+
+**Trade-off:** Slow even on a GPU: one 1080p frame of the Moon video took about 5.2 s on the laptop's Intel Iris Xe (`--gl=angle`), so a 30-second video's frames alone take about 78 minutes there; a server GPU's speed is not measured. More Claude usage than Studio (longer run). GPU access inside the worker's Docker container (device passthrough, the `agent` user's access to it) is not set up or verified.
+
+**Validation:** `backend/tests/test_youtube_queue_and_worker.py` (off by default with "Coming soon" and refused; on: offered and queued as cinematic; never offered by the in-process worker; a Cinematic job on a worker without `YT_RENDER_GL` fails at once) and `backend/tests/test_youtube_agent_mode.py` (only GPU renderers accepted; the Cinematic prompt asks for the GLSL 3D scene, `--gl=angle`, never the CPU renderers, within the time limit, while Studio's sets no style; end to end, a Cinematic job runs the agent with `--gl=angle` and the Cinematic time limit) — `MOCK-VERIFIED`. Not verified: a real Cinematic video from the worker, on the laptop GPU or a server GPU.
+
+## D-100 — Cinematic: the shader draws the world, a three.js camera films it
+
+**Status:** Confirmed (owner, 2026-12-23: chosen over the shader-only camera of D-107 after comparing sample videos) · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** Cinematic (D-099) keeps the GLSL distance-field world and characters, and moves the camera with three.js. The agent draws the shader scene on one full-screen quad (a `ShaderMaterial` with `toneMapped={false}`, inside `@remotion/three`'s `ThreeCanvas` with `flat` and `linear`, so colours are not corrected twice) and moves a three.js `PerspectiveCamera` like a film camera: eased paths (`CatmullRomCurve3`), `lookAt` targets that follow the characters, dolly-ins, orbits, tracking and crane moves across several shots. Every frame the camera's position, `matrixWorld` and `projectionMatrixInverse` go to the shader as uniforms and each ray is built from them. All motion is driven from the frame number. three.js is installed in the worker image next to OpenMontage's own packages (`three@0.180.0`, `@react-three/fiber@8.18.0`, `@remotion/three@4.0.484`, all MIT, `npm install --no-save`), and the worker checks they are present before a Cinematic run. The GPU rule of D-099 stays: without `YT_RENDER_GL` a Cinematic job fails at once.
+
+**Alternatives:** D-099 as is (camera written in GLSL by hand). Pure three.js with six free CC0 models by Quaternius (tried: job `a2bfc295…`, 18 min 22 s on the laptop, Claude estimate $5.82, runs on the CPU too); kept in `git stash` as "pure three.js Cinematic with CC0 library (D-100 v1)". The owner's review (2026-12-22): the camera movement and motion of the three.js video were better; everything else (the characters, the light, the look) was better in the shader video (job `bb9ec0d6…`, 36 min after a restart, Claude estimate $7.35).
+
+**Why:** Owner request (2026-12-22): combine the two, taking only the camera from three.js. A local test scene (a shader panda and trees, a three.js camera on an eased path around it) rendered 5 s at 1080p in 17 s on the laptop GPU (`--gl=angle`), so the camera layer adds little cost.
+
+**Trade-off:** Still needs a GPU, like D-099. Adds three packages to the image. The agent has not yet made a hybrid video, so whether it writes better camera work this way is not shown.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief asks for the GLSL world on a full-screen quad, a three.js `PerspectiveCamera` with eased paths, its matrices passed to the shader each frame, frame-driven motion, no downloads, `--gl=angle` and the time limit, while Studio's sets no style; a clear failure when three.js is missing; end to end, a Cinematic job runs the agent with this brief and the Cinematic time limit) and `backend/tests/test_youtube_queue_and_worker.py` (a Cinematic job without a GPU setting fails at once) — `MOCK-VERIFIED`. Not verified: a hybrid video made by the agent, the image build with three.js.
+
+## D-101 — The customer sees what the YouTube worker is doing, in short fixed messages
+
+**Status:** Accepted · 2026-12-22 · Area: YouTube, worker, frontend
+
+**Choice:** The worker saves short step messages on the job row, in a new nullable JSON column `youtube_jobs.progress` (migration 0024): the newest 40, each `{at, text}`. The texts come from a fixed list ("Getting started", "Writing the story", "Recording the voice", "Animating the scenes", "Rendering a preview frame", "Reviewing the frames", "Rendering the video", "Adding the voice to the video", "Saving the video", "Restarted after an interruption", and a few more). For Studio and Cinematic each agent tool call is mapped to one of them in `openmontage_worker/progress.py`; the tool's input (command, file name) is read only to choose the message and is never stored. Repeats are dropped; the row is written at most every 3 s by a background thread, only by the worker that holds the job, and a database error never fails the video. `GET /youtube/jobs` returns the newest step and the start time for each job; `GET /youtube/jobs/{id}` also returns every step. The job card shows the newest step and how long the work has taken while the video is being made, and a Details button that opens the full list (fetched only while open, refreshed every 3 s while the job is active). One feature serves Standard, Studio and Cinematic.
+
+**Alternatives:** Showing the worker's log (refused: it holds prompts, scripts, paths and provider errors, against the customer-protection rules). A live stream over WebSocket or server-sent events (needs a channel from the separate worker process to the backend, such as Redis; the page already refreshes jobs every 3 s, so it would gain about 3 s). A separate events table (useful for history and analysis later; not needed now).
+
+**Why:** Owner request (2026-12-22): the customer should see what is happening during a video that takes 20 to 60 minutes. No extra Claude call: the agent's own event stream, which the worker already reads, is the source.
+
+**Trade-off:** Agent runs have no percentage, because the number of steps is not known ahead; the messages are a best guess from tool names. Since 2026-12-23 each step is listed once, at the time it first started (the agent goes back and forth between a few steps, which filled the list with repeats and pushed out the first step, so the card's elapsed time came out too short); the first step is always kept, and the API applies the same rule to jobs saved earlier. The newest line is therefore the furthest step reached, not always what the agent is doing at that second. The backend's in-process worker (development, `YT_IN_PROCESS_WORKER=true`) does not report progress; the customer sees the status only, as before.
+
+**Validation:** `backend/tests/test_youtube_progress.py` (fixed messages without the tool input, the agent stream driving them, dedupe, the 40 cap, throttled saving and the final flush, only the holding worker writing, the worker saving steps end to end and marking a restart, the list and detail answers, dropping malformed items, migration 0024 up and down) and `frontend/src/features/youtube/JobProgress.test.tsx` (newest step while active, all steps on Details, Details only for a finished job, nothing without progress, a plain message when the steps cannot be loaded, elapsed-time format) — `MOCK-VERIFIED`. Not verified: a real Studio or Cinematic run showing its steps in the browser.
 
 ## D-102 — The YouTube worker's voice no longer depends on AVATAR_PROVIDER
 
@@ -1502,3 +1618,45 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** Fable 5.2 has not yet been called through `claude -p` with the server's credential, so whether that login can use it is not verified; if it cannot, calls fail (script: 502; YouTube: offline plan and animated template) rather than falling back. D-095's 40-minute Atelier limit was measured on Opus 5.5.
 
 **Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_one_model`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. Not verified: a live call answered by `claude-fable-5-2`.
+
+## D-104 — YouTube's Claude uses the subscription only, never an API account
+
+**Status:** Confirmed (owner) · 2026-12-23 · Area: YouTube, worker, cost
+
+**Choice:** Every Claude call the YouTube worker makes (the Standard page, the Studio and Cinematic narration, the Studio and Cinematic agent) gets an environment without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` (`openmontage_worker/claude_auth.py`). Claude can then use only `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) or a `claude login` on the machine. Without either the call fails ("Not logged in"), the job fails and its credits are returned; nothing falls back to an API account. The worker logs at start which credential it uses and names any paid variable it ignores, never a value. `run_claude_print` gains `drop_env` in both copies; talking-head scripts (`backend/app/scripts`) still use `ANTHROPIC_API_KEY` when it is set.
+
+**Alternatives:** Rely on leaving `ANTHROPIC_API_KEY` empty in the server's `.env` (one forgotten line bills the API for every video, and nothing shows it). Remove the variables from the worker process at start (would also strip them from code run in-process by the backend).
+
+**Why:** Owner (2026-12-23): Frameforge uses the Claude subscription; YouTube must never use an API key. Claude Code prefers an API key or a cloud-provider switch over the subscription token when both are set, so the guard has to be in the code, not only in the `.env`.
+
+**Trade-off:** When the subscription's usage limit is reached, YouTube jobs fail (credits returned) instead of continuing on an API account.
+
+**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (with every paid variable and a token set, the Standard planner and the narration reach a fake `claude` with the token and none of the paid variables; the worker's own environment is unchanged) and `backend/tests/test_youtube_agent_mode.py` (the agent's environment holds the token and no paid variable, for both users; the start-up line names the credential and ignored keys without values) — `MOCK-VERIFIED`. Not verified: a real worker run with a subscription token on the server.
+
+## D-105 — YouTube videos are archived or cancelled, never deleted
+
+**Status:** Confirmed (owner) · 2026-12-23 · Area: YouTube, backend, frontend
+
+**Choice:** The customer can no longer delete a YouTube video. `DELETE /youtube/jobs/{id}` and the code behind it are removed; the store has no delete. A finished video (completed, failed or cancelled) gets **Archive**: `POST /youtube/jobs/{id}/archive` sets the new `youtube_jobs.archived_at` (migration 0025); `POST …/restore` clears it. Both are idempotent and keep the row, the stored video and its play link. A queued video gets **Cancel video** with a confirm step: `POST …/cancel` changes `queued` to the new status `cancelled` (compare-and-set, row locked) and returns the held credits through `ledger.youtube_release` in the same transaction; a second cancel returns the cancelled job and moves nothing; a job the worker already claimed answers 409 `job_not_queued`. Archive of an unfinished job answers 409 `job_not_finished`. The job list leaves archived jobs out; `GET /youtube/jobs?archived=true` returns them (newest 50 each), so an archived video never pushes others out of reach or is pushed out itself. Above the list, two boxed tabs switch between "Videos (N)" and "Archived (N)" (owner, 2026-12-23; shared `Tabs` component); archived cards have Restore.
+
+**Alternatives:** A soft delete that hides the video for good (the owner wants it recoverable). A separate archived list endpoint (one list is enough at today's sizes). Keeping Delete for failed videos only (the owner: no delete at all).
+
+**Why:** Owner (2026-12-23): sir asked for archive instead of delete; a customer must not lose a paid video by one click, and support may need the video later. Delete also served as "cancel a queued video and get the credits back", which stays as its own action.
+
+**Trade-off:** Nothing is removed any more, so the S3 bucket and the database only grow; a retention rule (for example moving old archived videos to a cheaper S3 storage class) is the owner's later decision. Each list shows the newest 50; a customer with more needs paging later.
+
+**Validation:** `backend/tests/test_youtube_archive.py` (migration 0025 up and down, cancelled becomes failed on downgrade; archive and restore idempotent and keeping everything; archive refused for unfinished statuses; cancel twice releases once; cancel after the worker's claim refused with no credit movement; the store has no delete; the service answers with `archived_at`, keeps the file and link, returns credits on cancel, and gives 404 for another user's job), `backend/tests/test_access_matrix.py` (archive, restore and cancel per actor; the API has no DELETE for a job) and `frontend/src/features/youtube/YouTubePage.test.tsx` (Archive instead of Delete, the Videos and Archived tabs and Restore, Cancel with confirm and Keep it, no action while rendering, a plain error banner) — `MOCK-VERIFIED`. Seen in a browser on the mock e2e backend at 320, 768 and 1440 px (2026-12-23): Archive, Show archived, Restore, Cancel video with Keep it, and later the two tabs at 320 and 1440 px; no sideways scroll, every button 44 px.
+
+## D-107 — Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js
+
+**Status:** Superseded by D-100 (owner, 2026-12-23: the three.js camera was kept after comparing samples; this brief was removed) · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.
+
+**Alternatives:** D-099 as it was (one line: "several camera setups rather than one locked view"; the camera mostly stood still between cuts). The three.js hybrid (a three.js camera for the same shader scene, proposed on branch `feat/cinematic-threejs`).
+
+**Why:** Owner (2026-12-22): if the camera movement of the three.js video can be had from the prompt alone, three.js is over-engineering. The D-099 brief said almost nothing about the camera while the hybrid's brief described it in detail, so a comparison of the two measured the instructions, not three.js. With this change both briefs ask for the same camera; only the tool differs.
+
+**Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.

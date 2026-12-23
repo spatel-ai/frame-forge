@@ -1,0 +1,10 @@
+.wrap { min-width: 0; }
+.text { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.toggle {
+  display: inline-flex; align-items: center;
+  min-height: var(--target-min); padding: 0;
+  font: inherit; font-size: var(--text-caption-size); font-weight: var(--text-title-weight);
+  color: var(--color-primary); background: none; border: 0; cursor: pointer;
+}
+@media (hover: hover) { .toggle:hover { color: var(--color-primary-strong); text-decoration: underline; } }
+.toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }

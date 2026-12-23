@@ -79,6 +79,7 @@ class YouTubeScheduleStore:
             "language": payload.language,
             "pipeline": payload.pipeline,
             "tier": payload.tier,
+            "mode": payload.mode,
             "target_duration_seconds": payload.target_duration_seconds,
             "next_run_at": payload.run_at.astimezone(timezone.utc),
             "repeat_every_minutes": payload.repeat_every_minutes,
@@ -200,6 +201,7 @@ class YouTubeScheduler:
             )
         # Same content check as an immediate job, so a bad prompt fails now, not at 3 a.m.
         self.youtube.check_prompt(payload.prompt)
+        self.youtube.check_mode(payload.mode)
         return self.store.create(user_id, payload)
 
     def to_out(self, row: dict[str, Any]) -> YouTubeScheduleOut:
@@ -210,6 +212,7 @@ class YouTubeScheduler:
             language=row["language"],
             pipeline=row["pipeline"],
             tier=row["tier"],
+            mode=row["mode"],
             target_duration_seconds=row["target_duration_seconds"],
             next_run_at=_iso(row["next_run_at"]) or "",
             repeat_every_minutes=row["repeat_every_minutes"],
@@ -240,6 +243,7 @@ class YouTubeScheduler:
                         language=schedule["language"],
                         pipeline=schedule["pipeline"],
                         tier=schedule["tier"],
+                        mode=schedule["mode"],
                         target_duration_seconds=schedule["target_duration_seconds"],
                     ),
                     idempotency_key=key,
