@@ -19,7 +19,7 @@ import {
 } from '../../api/client'
 import { Banner, EmptyState, Pill, Skeleton } from '../../components/feedback'
 import { Button, Select, SelectableCard, SelectableCardGroup, TextArea, countChars } from '../../components/form'
-import { Card, ExpandableText } from '../../components/layout'
+import { Card, ExpandableText, Tabs } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
 import { JobProgress } from './JobProgress'
@@ -125,7 +125,7 @@ export default function YouTubePage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null)
-  const [showArchived, setShowArchived] = useState(false)
+  const [listTab, setListTab] = useState<'current' | 'archived'>('current')
   const [submitting, setSubmitting] = useState(false)
   const sentRef = useRef(false)
   const idempotencyKeyRef = useRef(makeIdempotencyKey())
@@ -448,30 +448,39 @@ export default function YouTubePage() {
           </Banner>
         )}
 
-        {jobsQuery.isPending ? (
-          <Skeleton height={120} />
-        ) : current.length === 0 ? (
-          <EmptyState title="No YouTube videos yet">
-            Submit a topic above to queue your first OpenMontage YouTube render.
-          </EmptyState>
-        ) : (
-          <div className={styles.jobs}>{current.map(renderJob)}</div>
-        )}
+        {/* Two tabs: the videos, and the archived ones (owner, 2026-12-23; D-105). */}
+        <Tabs
+          label="Which videos"
+          idPrefix="yt-list"
+          items={[
+            { id: 'current', label: 'Videos', count: current.length },
+            { id: 'archived', label: 'Archived', count: archived.length },
+          ]}
+          value={listTab}
+          onChange={(id) => setListTab(id === 'archived' ? 'archived' : 'current')}
+        />
 
-        {archived.length > 0 && (
-          <div className={styles.archived}>
-            <div>
-              <Button
-                variant="quiet"
-                aria-expanded={showArchived}
-                onClick={() => setShowArchived((v) => !v)}
-              >
-                {showArchived ? 'Hide archived' : `Show archived (${archived.length})`}
-              </Button>
-            </div>
-            {showArchived && <div className={styles.jobs}>{archived.map(renderJob)}</div>}
-          </div>
-        )}
+        <div role="tabpanel" id={`yt-list-panel-${listTab}`} aria-labelledby={`yt-list-tab-${listTab}`}>
+          {listTab === 'current' ? (
+            jobsQuery.isPending ? (
+              <Skeleton height={120} />
+            ) : current.length === 0 ? (
+              <EmptyState title="No YouTube videos yet">
+                Submit a topic above to queue your first OpenMontage YouTube render.
+              </EmptyState>
+            ) : (
+              <div className={styles.jobs}>{current.map(renderJob)}</div>
+            )
+          ) : archivedQuery.isPending ? (
+            <Skeleton height={120} />
+          ) : archived.length === 0 ? (
+            <EmptyState title="No archived videos">
+              Videos you archive appear here. You can restore them at any time.
+            </EmptyState>
+          ) : (
+            <div className={styles.jobs}>{archived.map(renderJob)}</div>
+          )}
+        </div>
       </section>
     </div>
   )

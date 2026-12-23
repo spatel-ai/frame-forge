@@ -238,20 +238,25 @@ describe('YouTubePage', () => {
 
     expect(await screen.findByText('How solar panels convert light')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    // Two tabs above the list: the videos and the archived ones (owner, 2026-12-23).
+    expect(screen.getByRole('tab', { name: 'Videos 1' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('tab', { name: 'Archived 0' })).not.toBeNull()
     await user.click(screen.getByRole('button', { name: 'Archive' }))
     await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith('yt-1'))
 
-    const show = await screen.findByRole('button', { name: 'Show archived (1)' })
+    const archivedTab = await screen.findByRole('tab', { name: 'Archived 1' })
+    expect(await screen.findByRole('tab', { name: 'Videos 0' })).not.toBeNull()
     expect(screen.queryByText('How solar panels convert light')).toBeNull()
-    expect(await screen.findByText('No YouTube videos yet')).not.toBeNull()
-    await user.click(show)
+    expect(screen.getByText('No YouTube videos yet')).not.toBeNull()
+    await user.click(archivedTab)
+    expect(archivedTab.getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('How solar panels convert light')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Hide archived' })).not.toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Restore' }))
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith('yt-1'))
+    expect(await screen.findByText('No archived videos')).not.toBeNull()
+    await user.click(await screen.findByRole('tab', { name: 'Videos 1' }))
     expect(await screen.findByRole('button', { name: 'Archive' })).not.toBeNull()
-    expect(screen.queryByRole('button', { name: /Show archived|Hide archived/ })).toBeNull()
     expect(listSpy).toHaveBeenCalledWith(true)
   })
 
