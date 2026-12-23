@@ -1564,7 +1564,7 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 ## D-100 — Cinematic: the shader draws the world, a three.js camera films it
 
-**Status:** Confirmed (owner, 2026-12-23: chosen over the shader-only camera of D-103 after comparing sample videos) · 2026-12-22 · Area: YouTube, worker
+**Status:** Confirmed (owner, 2026-12-23: chosen over the shader-only camera of D-107 after comparing sample videos) · 2026-12-22 · Area: YouTube, worker
 
 **Choice:** Cinematic (D-099) keeps the GLSL distance-field world and characters, and moves the camera with three.js. The agent draws the shader scene on one full-screen quad (a `ShaderMaterial` with `toneMapped={false}`, inside `@remotion/three`'s `ThreeCanvas` with `flat` and `linear`, so colours are not corrected twice) and moves a three.js `PerspectiveCamera` like a film camera: eased paths (`CatmullRomCurve3`), `lookAt` targets that follow the characters, dolly-ins, orbits, tracking and crane moves across several shots. Every frame the camera's position, `matrixWorld` and `projectionMatrixInverse` go to the shader as uniforms and each ray is built from them. All motion is driven from the frame number. three.js is installed in the worker image next to OpenMontage's own packages (`three@0.180.0`, `@react-three/fiber@8.18.0`, `@remotion/three@4.0.484`, all MIT, `npm install --no-save`), and the worker checks they are present before a Cinematic run. The GPU rule of D-099 stays: without `YT_RENDER_GL` a Cinematic job fails at once.
 
@@ -1590,19 +1590,34 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 
 **Validation:** `backend/tests/test_youtube_progress.py` (fixed messages without the tool input, the agent stream driving them, dedupe, the 40 cap, throttled saving and the final flush, only the holding worker writing, the worker saving steps end to end and marking a restart, the list and detail answers, dropping malformed items, migration 0024 up and down) and `frontend/src/features/youtube/JobProgress.test.tsx` (newest step while active, all steps on Details, Details only for a finished job, nothing without progress, a plain message when the steps cannot be loaded, elapsed-time format) — `MOCK-VERIFIED`. Not verified: a real Studio or Cinematic run showing its steps in the browser.
 
-## D-103 — Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js
+## D-102 — The YouTube worker's voice no longer depends on AVATAR_PROVIDER
 
-**Status:** Superseded by D-100 (owner, 2026-12-23: the three.js camera was kept after comparing samples; this brief was removed) · 2026-12-22 · Area: YouTube, worker
+**Status:** Accepted · 2026-12-22 · Area: YouTube, worker
 
-**Choice:** The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.
+**Choice:** The OpenMontage worker no longer reads `AVATAR_PROVIDER`. The YouTube voiceover depends only on `YT_VOICE_ENGINE`: `mithi` (the default) speaks with Mithi on the worker's CPU, free, with no fal.ai call; `fal` uses the fal.ai voices, paid, and only when `FAL_KEY` is set. A test video without a voice comes only from `YT_WORKER_MODE=mock`, which never reaches the voice step. On the server: `AVATAR_PROVIDER=mock` and `YT_VOICE_ENGINE=mithi`.
 
-**Alternatives:** D-099 as it was (one line: "several camera setups rather than one locked view"; the camera mostly stood still between cuts). The three.js hybrid (a three.js camera for the same shader scene, proposed on branch `feat/cinematic-threejs`).
+**Alternatives:** Setting `AVATAR_PROVIDER=fal` (or any value other than `mock`) for the worker only, in `docker-compose.server.yml`: works without a code change, but keeps a talking-head setting deciding the YouTube voice, the cause of the bug below.
 
-**Why:** Owner (2026-12-22): if the camera movement of the three.js video can be had from the prompt alone, three.js is over-engineering. The D-099 brief said almost nothing about the camera while the hybrid's brief described it in detail, so a comparison of the two measured the instructions, not three.js. With this change both briefs ask for the same camera; only the tool differs.
+**Why:** On the server, YouTube videos were made with a silent voiceover (owner report, 2026-12-22). The worker treated `AVATAR_PROVIDER` as unset, which defaults to `mock`, and in mock it wrote a silent WAV before Mithi was ever tried; rebuilding the image could not change that. The owner wants `AVATAR_PROVIDER` kept at `mock` on the server so no talking-head call is paid by mistake, and the YouTube voice must not depend on it.
 
-**Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
+**Trade-off:** A worker started with `YT_WORKER_MODE=openmontage` always makes a real voice now, even if the shell still says `AVATAR_PROVIDER=mock`; Mithi is free, so this costs nothing. `YT_VOICE_ENGINE=fal` with a key set is still a paid choice, made on purpose.
 
-**Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.
+**Validation:** `backend/tests/test_youtube_mithi_voice.py` (with `AVATAR_PROVIDER` set to mock, fal or nothing, the worker does not read it, speaks with Mithi and makes no network call even with a key present; Mithi without a fal key; the fal engine without a key) and `backend/tests/test_claude_cli_and_scheduler.py` (Claude on or off without the provider) — `MOCK-VERIFIED`. Not verified: a video made on the server after deploying this.
+
+
+## D-103 — Every Claude call uses Claude Fable 5.2 only (replaces Opus 5.5)
+
+**Status:** Accepted (owner, 2026-12-23) · 2026-12-23 · Area: backend, worker
+
+**Choice:** `CLAUDE_MODEL` in `backend/app/core/config.py` and `openmontage_worker/config.py` is now `claude-fable-5-2`. Everything else from D-090 stays: one fixed model for script draft, final and repair, the YouTube planner and the Atelier page; other values are refused; an answer from another model is rejected.
+
+**Alternatives:** Fable 5.2 for the OpenMontage worker only, Opus 5.5 for the backend script calls (breaks D-090's one-model rule and the "keep equal" constants).
+
+**Why:** Owner instruction: "Use Fable 5.2".
+
+**Trade-off:** Fable 5.2 has not yet been called through `claude -p` with the server's credential, so whether that login can use it is not verified; if it cannot, calls fail (script: 502; YouTube: offline plan and animated template) rather than falling back. D-095's 40-minute Atelier limit was measured on Opus 5.5.
+
+**Validation:** `backend/tests/test_claude_cli_and_scheduler.py` (`test_every_claude_call_is_pinned_to_one_model`, `test_answer_from_another_model_is_rejected`) and `test_us049_idea_to_script.py` — `MOCK-VERIFIED`. Not verified: a live call answered by `claude-fable-5-2`.
 
 ## D-104 — YouTube's Claude uses the subscription only, never an API account
 
@@ -1631,3 +1646,17 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** Nothing is removed any more, so the S3 bucket and the database only grow; a retention rule (for example moving old archived videos to a cheaper S3 storage class) is the owner's later decision. Each list shows the newest 50; a customer with more needs paging later.
 
 **Validation:** `backend/tests/test_youtube_archive.py` (migration 0025 up and down, cancelled becomes failed on downgrade; archive and restore idempotent and keeping everything; archive refused for unfinished statuses; cancel twice releases once; cancel after the worker's claim refused with no credit movement; the store has no delete; the service answers with `archived_at`, keeps the file and link, returns credits on cancel, and gives 404 for another user's job), `backend/tests/test_access_matrix.py` (archive, restore and cancel per actor; the API has no DELETE for a job) and `frontend/src/features/youtube/YouTubePage.test.tsx` (Archive instead of Delete, the Videos and Archived tabs and Restore, Cancel with confirm and Keep it, no action while rendering, a plain error banner) — `MOCK-VERIFIED`. Seen in a browser on the mock e2e backend at 320, 768 and 1440 px (2026-12-23): Archive, Show archived, Restore, Cancel video with Keep it, and later the two tabs at 320 and 1440 px; no sideways scroll, every button 44 px.
+
+## D-107 — Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js
+
+**Status:** Superseded by D-100 (owner, 2026-12-23: the three.js camera was kept after comparing samples; this brief was removed) · 2026-12-22 · Area: YouTube, worker
+
+**Choice:** The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.
+
+**Alternatives:** D-099 as it was (one line: "several camera setups rather than one locked view"; the camera mostly stood still between cuts). The three.js hybrid (a three.js camera for the same shader scene, proposed on branch `feat/cinematic-threejs`).
+
+**Why:** Owner (2026-12-22): if the camera movement of the three.js video can be had from the prompt alone, three.js is over-engineering. The D-099 brief said almost nothing about the camera while the hybrid's brief described it in detail, so a comparison of the two measured the instructions, not three.js. With this change both briefs ask for the same camera; only the tool differs.
+
+**Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
+
+**Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.
