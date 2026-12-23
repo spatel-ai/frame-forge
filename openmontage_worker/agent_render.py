@@ -136,6 +136,25 @@ def write_narration_sync(
     return plan, res.cost_usd
 
 
+# Cinematic (D-100): the shader draws the world, three.js moves the camera; both run in Remotion.
+THREE_PACKAGES = ("three", "@react-three/fiber", "@remotion/three")
+
+
+def check_three_installed(repo_dir: Path) -> None:
+    """Cinematic needs three.js in OpenMontage's Remotion; stop with a clear reason if it is not."""
+    composer = repo_dir / "remotion-composer"
+    missing = [
+        pkg
+        for pkg in THREE_PACKAGES
+        if not (composer / "node_modules" / pkg / "package.json").is_file()
+    ]
+    if missing:
+        raise AgentRenderError(
+            "Cinematic needs three.js in OpenMontage's remotion-composer; missing: "
+            + ", ".join(missing)
+        )
+
+
 def build_agent_prompt(
     *,
     project_id: str,
@@ -152,31 +171,26 @@ def build_agent_prompt(
 
     The choices are the ones the local runs made (character-animation, Remotion, atelier, no
     music, full-run pre-authorization). Studio sets no visual style. Cinematic (cinematic_gl set,
-    D-099) adds the true-3D look of the local Moon video, a moving film camera made with
-    Remotion's own tools (D-103), and renders WebGL on the GPU.
+    D-099, D-100): the true-3D look of the local Moon video, drawn by a GLSL shader, with the camera
+    moved by three.js, rendered on the GPU.
     """
     length = f"{seconds:.1f}"
-    cinematic = ""
+    look = ""
     if cinematic_gl:
-        cinematic = f"""
-8. look: cinematic true 3D. Write the world as one distance-field (ray-marched) scene in GLSL,
-   traced per pixel inside Remotion: tactile forms lit like a feature film (a warm key light, a
-   rim light, soft fill, real soft shadows and occlusion), depth of field and gentle bloom.
-   No downloaded models, textures or stock components.
-   Characters are original; never a known character, brand or franchise.
-   Camera: move it like a film camera, in every shot; never a locked view.
-   - Every frame, work out the camera's position and the point it looks at in TypeScript from
-     useCurrentFrame(), and pass both to the shader as uniforms; the shader builds each ray from
-     them. Keep the camera math in TypeScript with Remotion's interpolate and Easing (smooth
-     starts and stops, no jumps); do not add a 3D library.
-   - The look-at point follows the character the shot is about, so the camera keeps them framed.
-   - Pick a move for each shot from these five, using at least three different ones in the
-     video: dolly-in (slowly closer, for feelings and close-ups), orbit (around a character,
-     for reveals and rooms), tracking (alongside a moving character, for chases), crane-up
-     (rising from low to high, for wide views) and slow push (a gentle drift forward, for calm
-     scenes and talk).
-   - Keep moves slow enough to watch, never through the ground or an object, and the main
-     character inside the frame; check this in your preview stills.
+        look = f"""
+8. look: cinematic true 3D, made of two parts.
+   - The world and the characters: one distance-field (ray-marched) scene in GLSL, traced per
+     pixel: tactile forms lit like a feature film (a warm key light, a rim light, soft fill, real
+     soft shadows and occlusion), depth of field and gentle bloom. No downloaded models, textures
+     or stock components. Characters are original; never a known character, brand or franchise.
+   - The camera: three.js (three, @react-three/fiber and @remotion/three are installed in
+     remotion-composer). Draw the GLSL scene on one full-screen quad (a ShaderMaterial with
+     toneMapped={{false}}) inside @remotion/three's ThreeCanvas with flat and linear set, so the
+     colours are not corrected twice. Move a three.js PerspectiveCamera like a film camera: smooth
+     eased paths (for example THREE.CatmullRomCurve3), lookAt targets that follow the
+     characters, dolly-ins, orbits, tracking and crane moves, across several shots. Every frame,
+     pass the camera's position, matrixWorld and projectionMatrixInverse to the shader as uniforms
+     and build each ray from them, so the shader draws exactly what the three.js camera sees.
    - Drive every motion and camera move from the frame number, never from the clock.
 9. GPU rendering: this machine renders WebGL on its GPU. Pass --gl={cinematic_gl} to every
    Remotion still and render command. Never use swangle or swiftshader: they render on the CPU,
@@ -195,7 +209,7 @@ def build_agent_prompt(
         deliverable_sound = "with no narration"
     review_and_look = (
         "7. Do not open the Backlot board or a browser for review; review renders and frames"
-        " yourself." + cinematic
+        " yourself." + look
     )
     return f"""Make one finished video with OpenMontage, in this repository, from start to finish.
 
@@ -416,6 +430,8 @@ def make_video_with_agent(
     # A job retried after a worker crash starts clean.
     _remove_project(repo_dir, project_id, run_as_user)
     trim_remotion_cache(repo_dir, run_as_user, remotion_cache_max_gb)
+    if cinematic_gl:
+        check_three_installed(repo_dir)
     inbox = Path(tempfile.mkdtemp(prefix="ff-agent-"))
     try:
         # The agent may run as another user, which cannot read /data: hand it a readable copy.

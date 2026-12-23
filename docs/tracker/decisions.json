@@ -1078,6 +1078,17 @@
     "date": "2026-12-22"
   },
   {
+    "id": "D-100",
+    "decision": "Cinematic: the shader draws the world, a three.js camera films it",
+    "status": "Confirmed",
+    "waiting_on": "",
+    "area": "Youtube, worker",
+    "choice": "Cinematic (D-099) keeps the GLSL distance-field world and characters, and moves the camera with three.js. The agent draws the shader scene on one full-screen quad (a `ShaderMaterial` with `toneMapped={false}`, inside `@remotion/three`'s `ThreeCanvas` with `flat` and `linear`, so colours are not corrected twice) and moves a three.js `PerspectiveCamera` like a film camera: eased paths (`CatmullRomCurve3`), `lookAt` targets that follow the characters, dolly-ins, orbits, tracking and crane moves across several shots. Every frame the camera's position, `matrixWorld` and `projectionMatrixInverse` go to the shader as uniforms and each ray is built from them. All motion is driven from the frame number. three.js is installed in the worker image next to OpenMontage's own packages (`three@0.180.0`, `@react-three/fiber@8.18.0`, `@remotion/three@4.0.484`, all MIT, `npm install --no-save`), and the worker checks they are present before a Cinematic run. The GPU rule of D-099 stays: without `YT_RENDER_GL` a Cinematic job fails at once.",
+    "trade_off": "Still needs a GPU, like D-099. Adds three packages to the image. The agent has not yet made a hybrid video, so whether it writes better camera work this way is not shown.",
+    "validation": "`backend/tests/test_youtube_agent_mode.py` (the brief asks for the GLSL world on a full-screen quad, a three.js `PerspectiveCamera` with eased paths, its matrices passed to the shader each frame, frame-driven motion, no downloads, `--gl=angle` and the time limit, while Studio's sets no style; a clear failure when three.js is missing; end to end, a Cinematic job runs the agent with this brief and the Cinematic time limit) and `backend/tests/test_youtube_queue_and_worker.py` (a Cinematic job without a GPU setting fails at once) — `MOCK-VERIFIED`. Not verified: a hybrid video made by the agent, the image build with three.js.",
+    "date": "2026-12-22"
+  },
+  {
     "id": "D-101",
     "decision": "The customer sees what the YouTube worker is doing, in short fixed messages",
     "status": "Accepted",
@@ -1091,7 +1102,7 @@
   {
     "id": "D-103",
     "decision": "Shader Cinematic moves its camera with Remotion's own tools, for a fair test against three.js",
-    "status": "Proposed — for the owner's comparison of 5 prompts against the three.js hybrid",
+    "status": "Superseded",
     "waiting_on": "",
     "area": "Youtube, worker",
     "choice": "The shader Cinematic brief (D-099) gets a camera section. Every frame the agent works out the camera's position and look-at point in TypeScript from `useCurrentFrame()` with Remotion's `interpolate` and `Easing`, and passes them to the GLSL scene as uniforms; the look-at point follows the character of the shot. Each shot uses one of five named moves (dolly-in, orbit, tracking, crane-up, slow push), at least three different ones per video, slow, never through the ground or an object, with the main character in frame, checked in preview stills. No 3D library is added.",
@@ -1102,7 +1113,7 @@
   {
     "id": "D-104",
     "decision": "YouTube's Claude uses the subscription only, never an API account",
-    "status": "Accepted — owner",
+    "status": "Confirmed",
     "waiting_on": "",
     "area": "Youtube, worker, cost",
     "choice": "Every Claude call the YouTube worker makes (the Standard page, the Studio and Cinematic narration, the Studio and Cinematic agent) gets an environment without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` (`openmontage_worker/claude_auth.py`). Claude can then use only `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) or a `claude login` on the machine. Without either the call fails (\"Not logged in\"), the job fails and its credits are returned; nothing falls back to an API account. The worker logs at start which credential it uses and names any paid variable it ignores, never a value. `run_claude_print` gains `drop_env` in both copies; talking-head scripts (`backend/app/scripts`) still use `ANTHROPIC_API_KEY` when it is set.",
@@ -1113,7 +1124,7 @@
   {
     "id": "D-105",
     "decision": "YouTube videos are archived or cancelled, never deleted",
-    "status": "Accepted — owner",
+    "status": "Confirmed",
     "waiting_on": "",
     "area": "Youtube, backend, frontend",
     "choice": "The customer can no longer delete a YouTube video. `DELETE /youtube/jobs/{id}` and the code behind it are removed; the store has no delete. A finished video (completed, failed or cancelled) gets **Archive**: `POST /youtube/jobs/{id}/archive` sets the new `youtube_jobs.archived_at` (migration 0025); `POST …/restore` clears it. Both are idempotent and keep the row, the stored video and its play link. A queued video gets **Cancel video** with a confirm step: `POST …/cancel` changes `queued` to the new status `cancelled` (compare-and-set, row locked) and returns the held credits through `ledger.youtube_release` in the same transaction; a second cancel returns the cancelled job and moves nothing; a job the worker already claimed answers 409 `job_not_queued`. Archive of an unfinished job answers 409 `job_not_finished`. The job list leaves archived jobs out; `GET /youtube/jobs?archived=true` returns them (newest 50 each), so an archived video never pushes others out of reach or is pushed out itself. Above the list, two boxed tabs switch between \"Videos (N)\" and \"Archived (N)\" (owner, 2026-12-23; shared `Tabs` component); archived cards have Restore.",

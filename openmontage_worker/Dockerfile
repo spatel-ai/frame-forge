@@ -85,10 +85,13 @@ RUN useradd --system --uid 10001 --home-dir /worker worker \
     && visudo -cf /etc/sudoers.d/ff-agent
 
 # Remotion, the renderer the local OpenMontage runs used, and its headless browser; plus the
-# HyperFrames CLI. Installed as agent, the user that renders.
+# HyperFrames CLI. Installed as agent, the user that renders. three.js for Cinematic (D-100),
+# pinned, added next to OpenMontage's own packages without changing its package files.
 USER agent
 RUN cd /openmontage/remotion-composer \
     && npm ci --no-audit --no-fund \
+    && npm install --no-save --no-audit --no-fund \
+        three@0.180.0 @react-three/fiber@8.18.0 @remotion/three@4.0.484 \
     && npx remotion browser ensure
 RUN npx --yes hyperframes@0.10.46 --version
 

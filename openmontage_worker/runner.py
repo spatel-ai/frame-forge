@@ -356,7 +356,8 @@ def render_youtube_job(
         )
     if mode == "cinematic":
         if not settings.render_gl:
-            # Never fall back to the CPU (about 400 s a frame) or to another mode (D-099).
+            # The shader scene needs a GPU: never fall back to the CPU (about 400 s a frame) or
+            # to another mode (D-099, D-100).
             raise RuntimeError("Cinematic needs a GPU, and YT_RENDER_GL is not set on this worker")
         return _render_with_agent(
             job, work_dir, settings, output_path, target_duration, tag,
@@ -534,7 +535,8 @@ def _render_with_agent(
     progress: ProgressFn = no_progress,
 ) -> RenderOutcome:
     """Agent mode (D-093): narration, Frameforge voice, then OpenMontage's own pipeline.
-    Studio, or Cinematic when cinematic_gl names the GPU renderer (D-099)."""
+    Studio, or Cinematic when cinematic_gl names the GPU renderer: a GLSL scene filmed with a
+    three.js camera (D-099, D-100)."""
     if settings.agent_user:
         lock_data_dir(settings.data_dir)
     existing_plan = job.get("plan_json")
@@ -584,7 +586,9 @@ def _render_with_agent(
         tag,
         seconds,
         " of narration" if narration else ", no narration",
-        f", cinematic 3D on the GPU, --gl={cinematic_gl}" if cinematic_gl else "",
+        f", cinematic 3D (shader scene, three.js camera) on the GPU, --gl={cinematic_gl}"
+        if cinematic_gl
+        else "",
     )
     agent = make_video_with_agent(
         job=job,
