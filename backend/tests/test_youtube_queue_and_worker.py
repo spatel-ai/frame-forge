@@ -252,53 +252,6 @@ def test_idempotency_key_deduplicates_without_double_hold(database_url, tmp_path
     assert wallet.reserved_credits == 25
 
 
-def test_delete_job_queued_refunds_completed_cleans_dir_and_active_conflicts(
-    database_url, tmp_path
-):
-    import asyncio
-
-    import pytest
-
-    from app.core.errors import ApiError
-
-    engine = create_engine(database_url)
-    _seed_user(engine, "u-del", 200)
-    settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
-    service = YouTubeService(settings, engine, MockProvider(settings))
-
-    queued_job = service.enqueue(
-        "u-del",
-        CreateYouTubeJobIn(prompt="Queued job to cancel and refund", target_duration_seconds=30),
-    )
-    assert ledger.get_wallet(engine, "u-del").reserved_credits == 25
-    service.delete_job("u-del", queued_job["id"])
-    assert ledger.get_wallet(engine, "u-del").reserved_credits == 0
-    assert service.store.get(queued_job["id"]) is None
-
-    done_job = service.enqueue(
-        "u-del", CreateYouTubeJobIn(prompt="Explain heat pumps clearly", target_duration_seconds=15)
-    )
-    assert asyncio.run(service.process_one_queued()) is True
-    job_folder = service.job_dir(done_job["id"])
-    assert (job_folder / "final.mp4").is_file()
-    assert (job_folder / "scene_1.png").is_file()
-
-    service.delete_job("u-del", done_job["id"])
-    assert service.store.get(done_job["id"]) is None
-    assert not job_folder.exists()
-
-    active_job = service.enqueue(
-        "u-del",
-        CreateYouTubeJobIn(prompt="Active job cannot be deleted", target_duration_seconds=30),
-    )
-    claimed = service.store.claim_next_queued("w1", 60)
-    assert claimed is not None and claimed["id"] == active_job["id"]
-    with pytest.raises(ApiError) as exc_info:
-        service.delete_job("u-del", active_job["id"])
-    assert exc_info.value.status_code == 409
-    assert exc_info.value.code == "job_active"
-
-
 def test_mock_youtube_render_builds_scene_cards_and_non_beep_silent_audio(database_url, tmp_path):
     import asyncio
     import wave

@@ -20,6 +20,7 @@ YouTubeStatus = Literal[
     "uploading",
     "completed",
     "failed",
+    "cancelled",
 ]
 
 
@@ -113,6 +114,8 @@ class YouTubeJobOut(BaseModel):
     progress_started_at: str | None = None
     # Every step, only in the single-job answer (GET /youtube/jobs/{id}).
     progress: list[YouTubeProgressStepOut] | None = None
+    # When the customer archived the video; archived videos are never deleted (D-105).
+    archived_at: str | None = None
     created_at: str
     updated_at: str
 

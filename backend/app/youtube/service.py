@@ -345,23 +345,36 @@ class YouTubeService:
                 {"prompt": str(exc)},
             ) from None
 
-    def delete_job(self, user_id: str, job_id: str) -> None:
+    def archive_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Hide a finished video from the main list; nothing is deleted (D-105)."""
+        return self._set_archived(user_id, job_id, True)
+
+    def restore_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Bring an archived video back to the main list (D-105)."""
+        return self._set_archived(user_id, job_id, False)
+
+    def _set_archived(self, user_id: str, job_id: str, archived: bool) -> YouTubeJobOut:
         try:
-            deleted = self.store.delete_owned(
+            job = self.store.set_archived(job_id, user_id, archived)
+        except YouTubeJobConflict as exc:
+            raise ApiError(409, str(exc), "job_not_finished") from None
+        if job is None:
+            raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+        return self.to_out(job)
+
+    def cancel_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Cancel a video that has not started and return its held credits (D-105)."""
+        try:
+            job = self.store.cancel_owned(
                 job_id,
                 user_id,
                 release_step=lambda conn: ledger.youtube_release(conn, user_id, job_id, attempt=1),
             )
         except YouTubeJobConflict as exc:
-            raise ApiError(409, str(exc), "job_active") from None
-        if deleted is None:
+            raise ApiError(409, str(exc), "job_not_queued") from None
+        if job is None:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
-        if deleted.get("output_key") and self.storage is not None:
-            try:
-                self.storage.delete(deleted["output_key"])
-            except Exception:
-                log.warning("Could not remove YouTube S3 object %s", deleted["output_key"])
-        shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+        return self.to_out(job)
 
     def to_out(self, job: dict[str, Any], *, full_progress: bool = False) -> YouTubeJobOut:
         video_url: str | None = None
@@ -389,6 +402,7 @@ class YouTubeService:
             progress_latest=steps[-1] if steps else None,
             progress_started_at=steps[0].at if steps else None,
             progress=steps if full_progress else None,
+            archived_at=job.get("archived_at"),
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )

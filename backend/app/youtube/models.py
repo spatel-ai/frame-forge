@@ -28,7 +28,7 @@ class YouTubeJob(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued','planning','assets_ready',"
-            "'rendering','uploading','completed','failed')",
+            "'rendering','uploading','completed','failed','cancelled')",
             name="ck_youtube_jobs_status",
         ),
         CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_jobs_tier"),
@@ -70,6 +70,8 @@ class YouTubeJob(Base):
     plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # The worker's short, fixed step messages for the customer, newest last (D-101).
     progress: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    # Hidden from the main list, never deleted (D-105).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)

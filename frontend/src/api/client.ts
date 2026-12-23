@@ -355,6 +355,11 @@ export const createYouTubeJob = (body: CreateYouTubeJobBody, idempotencyKey?: st
     },
     body: JSON.stringify(body),
   })
-export const deleteYouTubeJob = (id: string) =>
-  request<void>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
+// D-105: a video is never deleted. A finished one is archived or restored; a queued one is
+// cancelled, which returns its credits.
+const youtubeJobAction = (id: string, action: 'archive' | 'restore' | 'cancel') =>
+  request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/${action}`, { method: 'POST' })
+export const archiveYouTubeJob = (id: string) => youtubeJobAction(id, 'archive')
+export const restoreYouTubeJob = (id: string) => youtubeJobAction(id, 'restore')
+export const cancelYouTubeJob = (id: string) => youtubeJobAction(id, 'cancel')
 

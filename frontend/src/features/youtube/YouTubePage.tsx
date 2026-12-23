@@ -3,11 +3,13 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
   ApiError,
+  archiveYouTubeJob,
+  cancelYouTubeJob,
   createYouTubeJob,
-  deleteYouTubeJob,
   getYouTubeConfig,
   getYouTubeQueueStats,
   listYouTubeJobs,
+  restoreYouTubeJob,
   youtubeConfigKey,
   youtubeJobsKey,
   youtubeQueueStatsKey,
@@ -32,6 +34,7 @@ const STATUS_TONE: Record<YouTubeJob['status'], 'neutral' | 'info' | 'success' |
   uploading: 'info',
   completed: 'success',
   failed: 'danger',
+  cancelled: 'neutral',
 }
 
 function statusLabel(job: YouTubeJob): string {
@@ -43,6 +46,7 @@ function statusLabel(job: YouTubeJob): string {
   if (job.status === 'rendering') return 'Rendering video'
   if (job.status === 'uploading') return 'Saving video'
   if (job.status === 'completed') return 'Ready'
+  if (job.status === 'cancelled') return 'Cancelled'
   return 'Failed'
 }
 
@@ -78,12 +82,15 @@ function makeIdempotencyKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-const RENDERING_STATUSES = new Set<YouTubeJob['status']>([
-  'planning',
-  'assets_ready',
-  'rendering',
-  'uploading',
-])
+// Statuses a video can be archived in (D-105).
+const FINISHED_STATUSES = new Set<YouTubeJob['status']>(['completed', 'failed', 'cancelled'])
+
+type JobAction = 'archive' | 'restore' | 'cancel'
+function runJobAction(id: string, action: JobAction): Promise<YouTubeJob> {
+  if (action === 'archive') return archiveYouTubeJob(id)
+  if (action === 'restore') return restoreYouTubeJob(id)
+  return cancelYouTubeJob(id)
+}
 
 export default function YouTubePage() {
   const queryClient = useQueryClient()
@@ -110,8 +117,9 @@ export default function YouTubePage() {
   const [modeError, setModeError] = useState<string | undefined>()
   const [fieldError, setFieldError] = useState<string | undefined>()
   const [formError, setFormError] = useState<string | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null)
+  const [showArchived, setShowArchived] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const sentRef = useRef(false)
   const idempotencyKeyRef = useRef(makeIdempotencyKey())
@@ -160,21 +168,133 @@ export default function YouTubePage() {
     },
   })
 
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteYouTubeJob(id),
-    onSuccess: (_data, id) => {
-      setConfirmDeleteId((cur) => (cur === id ? null : cur))
-      setDeleteError(null)
-      void invalidateWallet(queryClient)
+  // D-105: videos are archived, restored or cancelled, never deleted.
+  const act = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: JobAction }) => runJobAction(id, action),
+    onSuccess: (_data, { id, action }) => {
+      setConfirmCancelId((cur) => (cur === id ? null : cur))
+      setActionError(null)
+      if (action === 'cancel') void invalidateWallet(queryClient)
       void queryClient.invalidateQueries({ queryKey: youtubeJobsKey })
       void queryClient.invalidateQueries({ queryKey: youtubeQueueStatsKey })
     },
     onError: (err) => {
-      setDeleteError(errMsg(err))
+      setActionError(errMsg(err))
     },
   })
+  const busyWith = (id: string, action: JobAction) =>
+    act.isPending && act.variables?.id === id && act.variables.action === action
 
   const isBusy = submitting || create.isPending
+
+  const items = jobsQuery.data?.items ?? []
+  const current = items.filter((j) => !j.archived_at)
+  const archived = items.filter((j) => j.archived_at)
+
+  function jobActions(job: YouTubeJob) {
+    if (job.archived_at) {
+      return (
+        <Button
+          variant="quiet"
+          busy={busyWith(job.id, 'restore')}
+          busyLabel="Restoring…"
+          disabled={act.isPending}
+          onClick={() => act.mutate({ id: job.id, action: 'restore' })}
+        >
+          Restore
+        </Button>
+      )
+    }
+    if (job.status === 'queued') {
+      return confirmCancelId === job.id ? (
+        <>
+          <Button
+            variant="danger"
+            busy={busyWith(job.id, 'cancel')}
+            busyLabel="Cancelling…"
+            onClick={() => act.mutate({ id: job.id, action: 'cancel' })}
+          >
+            Confirm cancel
+          </Button>
+          <Button variant="quiet" disabled={act.isPending} onClick={() => setConfirmCancelId(null)}>
+            Keep it
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="quiet"
+          disabled={act.isPending}
+          onClick={() => {
+            setActionError(null)
+            setConfirmCancelId(job.id)
+          }}
+        >
+          Cancel video
+        </Button>
+      )
+    }
+    if (FINISHED_STATUSES.has(job.status)) {
+      return (
+        <Button
+          variant="quiet"
+          busy={busyWith(job.id, 'archive')}
+          busyLabel="Archiving…"
+          disabled={act.isPending}
+          onClick={() => {
+            setActionError(null)
+            act.mutate({ id: job.id, action: 'archive' })
+          }}
+        >
+          Archive
+        </Button>
+      )
+    }
+    return null
+  }
+
+  function renderJob(job: YouTubeJob) {
+    return (
+      <Card key={job.id} padding="md">
+        <div className={styles.jobCard}>
+          <div className={styles.jobHead}>
+            <div className={styles.jobMeta}>
+              <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
+              <p className={styles.jobSub}>
+                {modeLabel(cfg?.modes, job.mode)} · {job.language} · {job.target_duration_seconds}s ·{' '}
+                {job.credits_held} credits
+              </p>
+            </div>
+            <div className={styles.jobHeaderActions}>
+              <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
+              {jobActions(job)}
+            </div>
+          </div>
+
+          <JobProgress job={job} />
+
+          {job.error && (
+            <p className={styles.errorText} role="alert">
+              {job.error}
+            </p>
+          )}
+
+          {job.status === 'completed' && job.video_url && (
+            <div className={styles.playerWrap}>
+              <video
+                className={styles.video}
+                controls
+                src={job.video_url}
+                aria-label={`YouTube video ${job.id}`}
+              />
+              <a className={styles.downloadLink} href={job.video_url} download={`youtube-${job.id}.mp4`}>
+                Download MP4
+              </a>
+            </div>
+          )}
+        </div>
+      </Card>
+    )
+  }
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -317,95 +437,34 @@ export default function YouTubePage() {
           Your YouTube videos
         </h2>
 
-        {deleteError && (
-          <Banner tone="danger" title="Could not delete video">
-            {deleteError}
+        {actionError && (
+          <Banner tone="danger" title="Could not update video">
+            {actionError}
           </Banner>
         )}
 
         {jobsQuery.isPending ? (
           <Skeleton height={120} />
-        ) : !jobsQuery.data || jobsQuery.data.items.length === 0 ? (
+        ) : current.length === 0 ? (
           <EmptyState title="No YouTube videos yet">
             Submit a topic above to queue your first OpenMontage YouTube render.
           </EmptyState>
         ) : (
-          <div className={styles.jobs}>
-            {jobsQuery.data.items.map((job) => (
-              <Card key={job.id} padding="md">
-                <div className={styles.jobCard}>
-                  <div className={styles.jobHead}>
-                    <div className={styles.jobMeta}>
-                      <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
-                      <p className={styles.jobSub}>
-                        {modeLabel(cfg?.modes, job.mode)} · {job.language} ·{' '}
-                        {job.target_duration_seconds}s · {job.credits_held} credits
-                      </p>
-                    </div>
-                    <div className={styles.jobHeaderActions}>
-                      <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
-                      {!RENDERING_STATUSES.has(job.status) &&
-                        (confirmDeleteId === job.id ? (
-                          <>
-                            <Button
-                              variant="danger"
-                              busy={remove.isPending}
-                              busyLabel="Deleting…"
-                              onClick={() => remove.mutate(job.id)}
-                            >
-                              Confirm delete
-                            </Button>
-                            <Button
-                              variant="quiet"
-                              disabled={remove.isPending}
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            variant="quiet"
-                            disabled={remove.isPending}
-                            onClick={() => {
-                              setDeleteError(null)
-                              setConfirmDeleteId(job.id)
-                            }}
-                          >
-                            Delete
-                          </Button>
-                        ))}
-                    </div>
-                  </div>
+          <div className={styles.jobs}>{current.map(renderJob)}</div>
+        )}
 
-                  <JobProgress job={job} />
-
-                  {job.error && (
-                    <p className={styles.errorText} role="alert">
-                      {job.error}
-                    </p>
-                  )}
-
-                  {job.status === 'completed' && job.video_url && (
-                    <div className={styles.playerWrap}>
-                      <video
-                        className={styles.video}
-                        controls
-                        src={job.video_url}
-                        aria-label={`YouTube video ${job.id}`}
-                      />
-                      <a
-                        className={styles.downloadLink}
-                        href={job.video_url}
-                        download={`youtube-${job.id}.mp4`}
-                      >
-                        Download MP4
-                      </a>
-                    </div>
-                  )}
-                </div>
-              </Card>
-            ))}
+        {archived.length > 0 && (
+          <div className={styles.archived}>
+            <div>
+              <Button
+                variant="quiet"
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived ? 'Hide archived' : `Show archived (${archived.length})`}
+              </Button>
+            </div>
+            {showArchived && <div className={styles.jobs}>{archived.map(renderJob)}</div>}
           </div>
         )}
       </section>

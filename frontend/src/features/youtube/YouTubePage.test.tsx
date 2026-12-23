@@ -181,7 +181,30 @@ describe('YouTubePage', () => {
     expect(submitBtn.disabled).toBe(false)
   })
 
-  it('confirms and deletes a finished YouTube job', async () => {
+  function ytJob(over: Partial<api.YouTubeJob>): api.YouTubeJob {
+    return {
+      id: 'yt-1',
+      status: 'completed',
+      tier: 'standard',
+      pipeline: 'animated-explainer',
+      mode: 'standard',
+      language: 'English',
+      prompt: 'How solar panels convert light',
+      target_duration_seconds: 30,
+      credits_held: 25,
+      credits_captured: true,
+      queue_position: null,
+      video_url: '/api/v1/youtube/jobs/yt-1/video',
+      error: null,
+      needs_review: false,
+      archived_at: null,
+      created_at: '2026-12-16T00:00:00Z',
+      updated_at: '2026-12-16T00:00:00Z',
+      ...over,
+    }
+  }
+
+  function mockStats() {
     vi.spyOn(api, 'getYouTubeConfig').mockResolvedValue(baseConfig)
     vi.spyOn(api, 'getYouTubeQueueStats').mockResolvedValue({
       queued: 0,
@@ -190,46 +213,84 @@ describe('YouTubePage', () => {
       min_workers: 1,
       max_workers: 3,
     })
-    let jobs: api.YouTubeJob[] = [
-      {
-        id: 'yt-del-1',
-        status: 'completed',
-        tier: 'standard',
-        pipeline: 'animated-explainer',
-        mode: 'standard',
-        language: 'English',
-        prompt: 'How solar panels convert light',
-        target_duration_seconds: 30,
-        credits_held: 25,
-        credits_captured: true,
-        queue_position: null,
-        video_url: '/api/v1/youtube/jobs/yt-del-1/video',
-        error: null,
-        needs_review: false,
-        created_at: '2026-12-16T00:00:00Z',
-        updated_at: '2026-12-16T00:00:00Z',
-      },
-    ]
+  }
+
+  it('archives a finished video instead of deleting it, and restores it (D-105)', async () => {
+    mockStats()
+    let jobs: api.YouTubeJob[] = [ytJob({})]
     vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async () => ({ items: [...jobs] }))
-    const deleteSpy = vi.spyOn(api, 'deleteYouTubeJob').mockImplementation(async (id) => {
-      jobs = jobs.filter((j) => j.id !== id)
+    const archiveSpy = vi.spyOn(api, 'archiveYouTubeJob').mockImplementation(async (id) => {
+      jobs = jobs.map((j) => (j.id === id ? { ...j, archived_at: '2026-12-23T10:00:00Z' } : j))
+      return jobs[0]
+    })
+    const restoreSpy = vi.spyOn(api, 'restoreYouTubeJob').mockImplementation(async (id) => {
+      jobs = jobs.map((j) => (j.id === id ? { ...j, archived_at: null } : j))
+      return jobs[0]
     })
 
     const user = userEvent.setup()
     renderPage()
 
     expect(await screen.findByText('How solar panels convert light')).not.toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(screen.getByRole('button', { name: 'Confirm delete' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
+    await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith('yt-1'))
 
-    await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(deleteSpy).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
-    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
-
-    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('yt-del-1'))
+    const show = await screen.findByRole('button', { name: 'Show archived (1)' })
+    expect(screen.queryByText('How solar panels convert light')).toBeNull()
     expect(await screen.findByText('No YouTube videos yet')).not.toBeNull()
+    await user.click(show)
+    expect(screen.getByText('How solar panels convert light')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Hide archived' })).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith('yt-1'))
+    expect(await screen.findByRole('button', { name: 'Archive' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /Show archived|Hide archived/ })).toBeNull()
+  })
+
+  it('cancels a queued video after a confirm and shows it as Cancelled (D-105)', async () => {
+    mockStats()
+    let jobs: api.YouTubeJob[] = [
+      ytJob({ id: 'yt-q', status: 'queued', queue_position: 1, video_url: null, credits_captured: false }),
+      ytJob({ id: 'yt-r', status: 'rendering', prompt: 'A video being rendered', video_url: null }),
+    ]
+    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async () => ({ items: [...jobs] }))
+    const cancelSpy = vi.spyOn(api, 'cancelYouTubeJob').mockImplementation(async (id) => {
+      jobs = jobs.map((j) => (j.id === id ? { ...j, status: 'cancelled', queue_position: null } : j))
+      return jobs[0]
+    })
+
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByText('A video being rendered')).not.toBeNull()
+    // One button: only the queued video can be cancelled; the rendering one has no action.
+    expect(screen.getAllByRole('button', { name: 'Cancel video' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel video' }))
+    await user.click(screen.getByRole('button', { name: 'Keep it' }))
+    expect(cancelSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel video' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm cancel' }))
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith('yt-q'))
+    expect(await screen.findByText('Cancelled')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'Archive' })).not.toBeNull()
+  })
+
+  it('says plainly when an archive or cancel fails (D-105)', async () => {
+    mockStats()
+    vi.spyOn(api, 'listYouTubeJobs').mockResolvedValue({ items: [ytJob({})] })
+    vi.spyOn(api, 'archiveYouTubeJob').mockRejectedValue(
+      new api.ApiError(409, 'Only a finished video can be archived.', 'job_not_finished'),
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Archive' }))
+    expect(await screen.findByText('Could not update video')).not.toBeNull()
+    expect(screen.getByText('Only a finished video can be archived.')).not.toBeNull()
   })
 
   it('shows a long prompt short with Read more and Show less', async () => {

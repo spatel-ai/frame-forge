@@ -312,10 +312,16 @@ ROWS: list[Row] = [
     *[Row("POST", "/api/v1/youtube/jobs", actor, 202) for actor in ("owner", "other", "admin")],
     Row("GET", "/api/v1/youtube/jobs/{job_id}", "owner", 200),
     Row("GET", "/api/v1/youtube/jobs/{job_id}/video", "owner", 200),
-    Row("DELETE", "/api/v1/youtube/jobs/{job_id}", "owner", 204),
+    # D-105: a video is archived, restored or cancelled, never deleted. The seeded job is
+    # finished, so it archives and restores but can no longer be cancelled.
+    Row("POST", "/api/v1/youtube/jobs/{job_id}/archive", "owner", 200),
+    Row("POST", "/api/v1/youtube/jobs/{job_id}/restore", "owner", 200),
+    Row("POST", "/api/v1/youtube/jobs/{job_id}/cancel", "owner", 409, "job_not_queued"),
+    Row("GET", "/api/v1/youtube/jobs/{job_id}", "other", 404, "job_not_found"),
+    Row("GET", "/api/v1/youtube/jobs/{job_id}", "admin", 404, "job_not_found"),
     *[
-        Row(method, "/api/v1/youtube/jobs/{job_id}", actor, 404, "job_not_found")
-        for method in ("GET", "DELETE")
+        Row("POST", f"/api/v1/youtube/jobs/{{job_id}}/{action}", actor, 404, "job_not_found")
+        for action in ("archive", "restore", "cancel")
         for actor in ("other", "admin")
     ],
     *[
@@ -331,7 +337,9 @@ ROWS: list[Row] = [
             ("POST", "/api/v1/youtube/jobs"),
             ("GET", "/api/v1/youtube/jobs/{job_id}"),
             ("GET", "/api/v1/youtube/jobs/{job_id}/video"),
-            ("DELETE", "/api/v1/youtube/jobs/{job_id}"),
+            ("POST", "/api/v1/youtube/jobs/{job_id}/archive"),
+            ("POST", "/api/v1/youtube/jobs/{job_id}/restore"),
+            ("POST", "/api/v1/youtube/jobs/{job_id}/cancel"),
         )
     ],
     # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.

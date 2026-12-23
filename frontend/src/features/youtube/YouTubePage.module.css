@@ -70,6 +70,12 @@
   gap: var(--space-3);
 }
 
+.archived {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .jobCard {
   display: flex;
   flex-direction: column;
