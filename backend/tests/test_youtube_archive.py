@@ -230,3 +230,26 @@ def test_archived_video_keeps_its_file_and_link_and_cancel_returns_credits(datab
         with pytest.raises(ApiError) as err:
             action("u-o", done["id"])
         assert err.value.status_code == 404
+
+
+def test_archived_videos_have_their_own_list_so_none_is_lost(database_url, tmp_path):
+    """D-105 (review): the list returns at most 50 jobs. Archived jobs come in their own list,
+    so with no delete any more an old archived video can still be found and restored. The main
+    list leaves archived jobs out."""
+    engine, service = _service(database_url, tmp_path)
+    _seed_user(engine, "u-l", 5000)
+    ids = []
+    for i in range(60):
+        job = service.enqueue("u-l", CreateYouTubeJobIn(prompt=f"Explain topic number {i} clearly"))
+        ids.append(job["id"])
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE youtube_jobs SET status = 'completed' WHERE user_id = 'u-l'"))
+    oldest = ids[:20]
+    for job_id in oldest:
+        service.store.set_archived(job_id, "u-l", True)
+
+    main = service.store.list_for_user("u-l", archived=False)
+    archived = service.store.list_for_user("u-l", archived=True)
+    assert {j["id"] for j in archived} == set(oldest)
+    assert {j["id"] for j in main} == set(ids[20:])
+    assert all(j["archived_at"] is None for j in main)

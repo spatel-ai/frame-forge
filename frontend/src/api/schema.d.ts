@@ -742,7 +742,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Youtube Jobs */
+        /**
+         * List Youtube Jobs
+         * @description The newest 50 jobs; `archived=true` gives the archived ones instead (D-105).
+         */
         get: operations["list_youtube_jobs_api_v1_youtube_jobs_get"];
         put?: never;
         /** Create Youtube Job */
@@ -1301,6 +1304,11 @@ export interface components {
             /** Total Duration Seconds */
             total_duration_seconds: number;
         };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /** HealthOut */
         HealthOut: {
             /** Status */
@@ -1796,6 +1804,19 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "admin";
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
         };
         /** VerifyIn */
         VerifyIn: {
@@ -4283,7 +4304,9 @@ export interface operations {
     };
     list_youtube_jobs_api_v1_youtube_jobs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4306,6 +4329,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

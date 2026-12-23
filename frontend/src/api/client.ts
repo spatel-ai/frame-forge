@@ -342,7 +342,10 @@ export const youtubeJobsKey = ['youtube', 'jobs'] as const
 export const youtubeQueueStatsKey = ['youtube', 'queue-stats'] as const
 
 export const getYouTubeConfig = () => request<YouTubeConfig>('/api/v1/youtube/config')
-export const listYouTubeJobs = () => request<{ items: YouTubeJob[] }>('/api/v1/youtube/jobs')
+/** The newest 50 videos; `archived` gives the archived ones instead (D-105). */
+export const listYouTubeJobs = (archived = false) =>
+  request<{ items: YouTubeJob[] }>(`/api/v1/youtube/jobs${archived ? '?archived=true' : ''}`)
+export const youtubeArchivedJobsKey = ['youtube', 'jobs', 'archived'] as const
 export const getYouTubeJob = (id: string) =>
   request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}`)
 export const getYouTubeQueueStats = () => request<YouTubeQueueStats>('/api/v1/youtube/queue-stats')

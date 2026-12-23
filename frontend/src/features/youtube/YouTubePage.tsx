@@ -10,6 +10,7 @@ import {
   getYouTubeQueueStats,
   listYouTubeJobs,
   restoreYouTubeJob,
+  youtubeArchivedJobsKey,
   youtubeConfigKey,
   youtubeJobsKey,
   youtubeQueueStatsKey,
@@ -99,9 +100,14 @@ export default function YouTubePage() {
   const cfgQuery = useQuery({ queryKey: youtubeConfigKey, queryFn: getYouTubeConfig })
   const jobsQuery = useQuery({
     queryKey: youtubeJobsKey,
-    queryFn: listYouTubeJobs,
+    queryFn: () => listYouTubeJobs(),
     refetchInterval: (q) =>
       q.state.data?.items.some((j) => ACTIVE_STATUSES.has(j.status)) ? 3000 : false,
+  })
+  // Archived videos come in their own list, so none is pushed out of reach (D-105).
+  const archivedQuery = useQuery({
+    queryKey: youtubeArchivedJobsKey,
+    queryFn: () => listYouTubeJobs(true),
   })
   const statsQuery = useQuery({
     queryKey: youtubeQueueStatsKey,
@@ -187,9 +193,8 @@ export default function YouTubePage() {
 
   const isBusy = submitting || create.isPending
 
-  const items = jobsQuery.data?.items ?? []
-  const current = items.filter((j) => !j.archived_at)
-  const archived = items.filter((j) => j.archived_at)
+  const current = jobsQuery.data?.items ?? []
+  const archived = archivedQuery.data?.items ?? []
 
   function jobActions(job: YouTubeJob) {
     if (job.archived_at) {

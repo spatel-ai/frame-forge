@@ -218,7 +218,12 @@ describe('YouTubePage', () => {
   it('archives a finished video instead of deleting it, and restores it (D-105)', async () => {
     mockStats()
     let jobs: api.YouTubeJob[] = [ytJob({})]
-    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async () => ({ items: [...jobs] }))
+    // The server keeps two lists (D-105 review): the main one and the archived one.
+    const listSpy = vi
+      .spyOn(api, 'listYouTubeJobs')
+      .mockImplementation(async (archived = false) => ({
+        items: jobs.filter((j) => Boolean(j.archived_at) === archived),
+      }))
     const archiveSpy = vi.spyOn(api, 'archiveYouTubeJob').mockImplementation(async (id) => {
       jobs = jobs.map((j) => (j.id === id ? { ...j, archived_at: '2026-12-23T10:00:00Z' } : j))
       return jobs[0]
@@ -247,6 +252,7 @@ describe('YouTubePage', () => {
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith('yt-1'))
     expect(await screen.findByRole('button', { name: 'Archive' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: /Show archived|Hide archived/ })).toBeNull()
+    expect(listSpy).toHaveBeenCalledWith(true)
   })
 
   it('cancels a queued video after a confirm and shows it as Cancelled (D-105)', async () => {

@@ -198,11 +198,18 @@ class YouTubeJobStore:
             release_step(conn)
         return _to_dict(updated)
 
-    def list_for_user(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def list_for_user(
+        self, user_id: str, *, archived: bool = False, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """The newest `limit` jobs of a user: the main list, or the archived ones (D-105). Two
+        lists, so archived videos never push others out of reach, nor are pushed out."""
+        archived_filter = (
+            _jobs.c.archived_at.is_not(None) if archived else _jobs.c.archived_at.is_(None)
+        )
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.user_id == user_id)
+                .where(_jobs.c.user_id == user_id, archived_filter)
                 .order_by(_jobs.c.created_at.desc(), _jobs.c.id.desc())
                 .limit(limit)
             ).all()
