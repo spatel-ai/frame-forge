@@ -249,17 +249,20 @@ class YouTubeJobStore:
         return _to_dict(updated)
 
     def list_for_user(
-        self, user_id: str, *, archived: bool = False, limit: int = 50
+        self, user_id: str, *, archived: bool = False, character: bool = False, limit: int = 50
     ) -> list[dict[str, Any]]:
         """The newest `limit` jobs of a user: the main list, or the archived ones (D-105). Two
-        lists, so archived videos never push others out of reach, nor are pushed out."""
+        lists, so archived videos never push others out of reach, nor are pushed out. Character
+        Studio videos (`character=True`) are a list of their own, for the same reason."""
         archived_filter = (
             _jobs.c.archived_at.is_not(None) if archived else _jobs.c.archived_at.is_(None)
         )
+        record = _jobs.c.plan_json["character"].as_string()
+        character_filter = record.is_not(None) if character else record.is_(None)
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.user_id == user_id, archived_filter)
+                .where(_jobs.c.user_id == user_id, archived_filter, character_filter)
                 .order_by(_jobs.c.created_at.desc(), _jobs.c.id.desc())
                 .limit(limit)
             ).all()

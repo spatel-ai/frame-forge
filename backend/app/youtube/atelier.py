@@ -10,12 +10,21 @@ import json
 import logging
 import re
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..core.config import CLAUDE_MODEL
 from ..scripts.generator import LlmCallResult, ScriptLlmClient
+from .character_images import (
+    CharacterImage,
+    atelier_character_brief,
+    character_image_problems,
+    character_manifest_assets,
+    copy_character_images,
+    load_character_images,
+)
 from .style_guide import (
     atelier_style_system_text,
     character_page_problems,
@@ -109,6 +118,7 @@ def write_atelier_workspace_files(
     work_dir: Path,
     audio_path: Path,
     index_html: str,
+    character_images: Sequence[CharacterImage] = (),
 ) -> Path:
     """Materialize a valid HyperFrames workspace (`hyperframes.json`, `assets/`, `index.html`)."""
     workspace = work_dir / "hyperframes"
@@ -118,6 +128,7 @@ def write_atelier_workspace_files(
     dest_audio = assets_dir / audio_path.name
     if not dest_audio.exists() or dest_audio.stat().st_size != audio_path.stat().st_size:
         shutil.copy2(audio_path, dest_audio)
+    copy_character_images(character_images, assets_dir)
 
     (workspace / "hyperframes.json").write_text(
         json.dumps(
@@ -149,6 +160,7 @@ async def generate_atelier_workspace(
     model: str = CLAUDE_MODEL,
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
+    character_images_dir: Path | None = None,
 ) -> AtelierResult:
     """Have Claude author the character-animated HyperFrames page (D-092).
 
@@ -182,7 +194,11 @@ async def generate_atelier_workspace(
         )
         cursor = out_s
 
-    assets = [{"id": "narration_audio", "type": "audio", "path": str(audio_path)}]
+    character_images = load_character_images(character_images_dir)
+    assets = [
+        {"id": "narration_audio", "type": "audio", "path": str(audio_path)},
+        *character_manifest_assets(character_images),
+    ]
 
     if llm_client is None:
         raise AtelierError(
@@ -212,6 +228,7 @@ async def generate_atelier_workspace(
                 f"{scene_summary}\n\n"
                 "Return ONLY the complete HTML document.\n\n"
                 + reference_brief(str(job["prompt"]), str(job.get("pipeline") or ""))
+                + atelier_character_brief(character_images, scenes)
             ),
         }
     ]
@@ -232,6 +249,7 @@ async def generate_atelier_workspace(
         llm_cost += estimate_claude_call_cost_usd(res)
         candidate = _strip_html_fences(res.raw_text)
         problems = character_page_problems(candidate, audio_rel_src, len(scenes))
+        problems += character_image_problems(candidate, character_images, scenes)
         if not problems:
             chosen_html = candidate
             break
@@ -258,6 +276,7 @@ async def generate_atelier_workspace(
         work_dir=work_dir,
         audio_path=audio_path,
         index_html=chosen_html,
+        character_images=character_images,
     )
     return AtelierResult(
         workspace_dir=workspace_dir,

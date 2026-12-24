@@ -6,12 +6,14 @@ import logging
 import shutil
 import subprocess
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
 from ..media.branding import FONT_FILE
+from .character_images import CharacterImage
 
 log = logging.getLogger("avatar")
 
@@ -87,8 +89,10 @@ def render_scene_cards(
     job: dict[str, Any],
     plan: dict[str, Any],
     work_dir: Path,
+    character_images: Sequence[CharacterImage] = (),
 ) -> list[tuple[Path, float]]:
-    """Render HD PNG storyboard cards with scene title, visual card, and caption box."""
+    """Render HD PNG storyboard cards with scene title, visual card, and caption box, and a pose of
+    the supplied character, if any (the offline plan names no poses, so they take turns)."""
     raw_scenes = plan.get("scenes") or []
     if not raw_scenes:
         raw_scenes = [
@@ -134,11 +138,18 @@ def render_scene_cards(
             width=2,
         )
         headline = str(scene.get("on_screen_text") or plan.get("title") or job.get("prompt") or "")
-        headline_lines = _wrap_text(draw, headline, title_font, _WIDTH - 240, max_lines=4)
+        headline_lines = _wrap_text(
+            draw, headline, title_font, _WIDTH - (520 if character_images else 240), max_lines=4
+        )
         y = 175
         for line in headline_lines:
             draw.text((120, y), line, font=title_font, fill=_INK_PRIMARY)
             y += 64
+        if character_images:
+            with Image.open(character_images[(idx - 1) % len(character_images)].path) as source:
+                figure = source.convert("RGBA")
+            figure.thumbnail((280, 290))
+            img.paste(figure, (_WIDTH - 260 - figure.width // 2, 426 - figure.height), figure)
 
         # Narration caption box
         narration = str(scene.get("narration") or job.get("prompt") or "")

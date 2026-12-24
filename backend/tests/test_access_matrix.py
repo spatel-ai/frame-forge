@@ -370,6 +370,38 @@ ROWS: list[Row] = [
             ("GET", "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture"),
         )
     ],
+    # Character Studio: the same job queue; the list shows only the caller's own jobs.
+    *[
+        Row("GET", "/api/v1/youtube/character-jobs", actor, 200)
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row("POST", "/api/v1/youtube/character-jobs", actor, 202)
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row(method, "/api/v1/youtube/character-jobs", "anonymous", 401, "not_authenticated")
+        for method in ("GET", "POST")
+    ],
+    # The predefined characters are the same for everyone who is logged in.
+    *[
+        Row("GET", f"/api/v1/youtube/characters{path}", actor, 200)
+        for path in ("", "/{character_id}/thumbnail", "/{character_id}/sheet")
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row("POST", "/api/v1/youtube/characters/{character_id}/jobs", actor, 202)
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row(method, f"/api/v1/youtube/characters{path}", "anonymous", 401, "not_authenticated")
+        for method, path in (
+            ("GET", ""),
+            ("GET", "/{character_id}/thumbnail"),
+            ("GET", "/{character_id}/sheet"),
+            ("POST", "/{character_id}/jobs"),
+        )
+    ],
     # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
     *[Row("GET", "/api/v1/youtube/schedules", actor, 200) for actor in ("owner", "other", "admin")],
     *[
@@ -519,6 +551,18 @@ def send(client: TestClient, method: str, path: str, order_id: str = "") -> http
                 "pipeline": "animated-explainer",
                 "tier": "standard",
                 "target_duration_seconds": 30,
+            },
+        )
+    if method == "POST" and path == "/api/v1/youtube/characters/mia/jobs":
+        return client.post(path, json={"prompt": "The hero walks through a park and waves"})
+    if method == "POST" and path == "/api/v1/youtube/character-jobs":
+        return client.post(
+            path,
+            files={"main_image": ("hero.png", banner_png(), "image/png")},
+            data={
+                "prompt": "The hero walks through a park and waves",
+                "target_duration_seconds": "15",
+                "rights_confirmed": "true",
             },
         )
     return client.request(method, path)
@@ -717,6 +761,7 @@ def test_access_matrix(world: World, row: Row) -> None:
     path = path.replace("{script_id}", world.script).replace("{template_id}", world.template)
     path = path.replace("{banner_id}", world.banner).replace("{voice_id}", world.voice)
     # M5.6: the sample route needs a language.
+    path = path.replace("{character_id}", "mia")
     path = path.replace("{preset_id}/sample", "kore/sample?language=English")
     r = send(world.clients[row.actor], row.method, path, world.order)
     assert r.status_code == row.status, r.text

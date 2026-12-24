@@ -1,7 +1,7 @@
 """Pydantic request and response schemas for the YouTube video pipeline."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -140,6 +140,66 @@ class YouTubeScenesOut(BaseModel):
     has_narration: bool
 
 
+class CreateCharacterJobIn(BaseModel):
+    """The text part of a Character Studio video; the pictures are files in the same form."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # What each additional picture shows, e.g. "Left view", in the order of the pictures.
+    reference_labels: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(
+        default_factory=list, max_length=8
+    )
+    prompt: str = Field(min_length=10, max_length=4000, description="The story.")
+    target_duration_seconds: Literal[15, 30] = 30
+    rights_confirmed: Literal[True] = Field(
+        description="The customer confirms they may use these pictures (kept with the job)."
+    )
+
+    @field_validator("prompt")
+    @classmethod
+    def _validate_prompt(cls, value: str) -> str:
+        return CreateYouTubeJobIn._validate_prompt(value)
+
+
+class CreatePredefinedCharacterJobIn(BaseModel):
+    """A Character Studio video with a character from the gallery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=10, max_length=4000, description="The story.")
+    target_duration_seconds: Literal[15, 30] = 30
+
+    @field_validator("prompt")
+    @classmethod
+    def _validate_prompt(cls, value: str) -> str:
+        return CreateYouTubeJobIn._validate_prompt(value)
+
+
+class PredefinedCharacterOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    thumbnail_url: str
+    # One picture with every view, pose and expression.
+    sheet_url: str
+    # What the sheet shows, e.g. "Walking".
+    pictures: list[str]
+
+
+class PredefinedCharacterListOut(BaseModel):
+    items: list[PredefinedCharacterOut]
+
+
+class CharacterReferenceOut(BaseModel):
+    label: str
+    pose: str
+    main: bool
+    width: int
+    height: int
+    # False: the picture has its own background, which will show as a box in the video.
+    transparent: bool
+
+
 class YouTubeProgressStepOut(BaseModel):
     """One step message for the customer (D-101): a fixed text, never a log line."""
 
@@ -173,6 +233,10 @@ class YouTubeJobOut(BaseModel):
     # Scene-by-scene edits (D-106): the video this one edits, and whether this one can be edited.
     edited_from_id: str | None = None
     editable: bool = False
+    # The character's pictures; only for a Character Studio video.
+    character_references: list[CharacterReferenceOut] | None = None
+    # The predefined character's name; not set when the customer uploaded pictures.
+    character_name: str | None = None
     created_at: str
     updated_at: str
 

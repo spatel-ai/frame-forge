@@ -200,6 +200,14 @@ class Settings:
     youtube_render_runtime: str = field(
         default_factory=lambda: os.getenv("YT_RENDER_RUNTIME", "hyperframes").strip().lower()
     )
+    # One character's PNG poses for Standard videos (R&D, character_images.py); empty = off.
+    youtube_character_images_dir: Path | None = field(
+        default_factory=lambda: (
+            Path(folder).resolve()
+            if (folder := os.getenv("YT_CHARACTER_IMAGES_DIR", "").strip())
+            else None
+        )
+    )
     youtube_min_workers: int = field(default_factory=lambda: int(os.getenv("YT_MIN_WORKERS", "1")))
     youtube_max_workers: int = field(default_factory=lambda: int(os.getenv("YT_MAX_WORKERS", "3")))
     youtube_max_concurrent_per_worker: int = field(

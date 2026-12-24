@@ -5,6 +5,7 @@ import { RedirectIfLoggedIn, RequireAuth } from './components/shell/RequireAuth'
 import { authRoutes } from './features/auth/routes'
 import AccountPage from './features/account/AccountPage'
 import BannersPage from './features/banners/BannersPage'
+import CharacterStudioPage from './features/character/CharacterStudioPage'
 import CreatePage from './features/create/CreatePage'
 import JobPage from './features/create/JobPage'
 import HomePage from './features/home/HomePage'
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
       { path: 'create/:jobId', element: <JobPage /> },
       { path: 'youtube', element: <YouTubePage /> },
       { path: 'youtube/:jobId/edit', element: <YouTubeEditPage /> },
+      { path: 'character-studio', element: <CharacterStudioPage /> },
       { path: 'videos', element: <VideosPage /> },
       { path: 'videos/:jobId', element: <VideoDetailPage /> },
       { path: 'scripts', element: <ScriptsPage /> },

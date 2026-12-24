@@ -24,7 +24,8 @@ def _when(value: Any) -> datetime | None:
 
 def is_editable(job: dict[str, Any], now: datetime | None = None) -> bool:
     """A completed, not archived video whose recipe is still kept and whose scene list passed
-    the worker's checks."""
+    the worker's checks. Not a Character Studio video: an edit makes the page again without the
+    character's pictures."""
     expires = _when(job.get("recipe_expires_at"))
     plan = job.get("plan_json") or {}
     return (
@@ -34,6 +35,7 @@ def is_editable(job: dict[str, Any], now: datetime | None = None) -> bool:
         and expires > (now or datetime.now(timezone.utc))
         and isinstance(plan, dict)
         and plan.get("editable") is True
+        and not plan.get("character")
     )
 
 

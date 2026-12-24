@@ -15,6 +15,7 @@ describe('page titles (keyboard tester finding 5)', () => {
     expect(pageTitle('/videos')).toBe('Videos · Frameforge')
     expect(pageTitle('/videos/7')).toBe('Video · Frameforge')
     expect(pageTitle('/videos/7/extra')).toBe('Page not found · Frameforge')
+    expect(pageTitle('/character-studio')).toBe('Character Studio · Frameforge')
     expect(pageTitle('/account')).toBe('Account · Frameforge')
     expect(pageTitle('/nope')).toBe('Page not found · Frameforge')
   })

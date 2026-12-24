@@ -134,6 +134,70 @@
         "title": "Body_create_banner_api_v1_banners_post",
         "type": "object"
       },
+      "Body_create_character_job_api_v1_youtube_character_jobs_post": {
+        "properties": {
+          "main_image": {
+            "contentMediaType": "application/octet-stream",
+            "description": "PNG, JPEG or WebP, up to 10 MB.",
+            "title": "Main Image",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "The story.",
+            "title": "Prompt",
+            "type": "string"
+          },
+          "reference_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to 8 more pictures of the same character.",
+            "title": "Reference Images"
+          },
+          "reference_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What each one shows, in order, e.g. \"Left view\".",
+            "title": "Reference Labels"
+          },
+          "rights_confirmed": {
+            "description": "Must be true: the customer may use these pictures.",
+            "title": "Rights Confirmed",
+            "type": "boolean"
+          },
+          "target_duration_seconds": {
+            "default": 30,
+            "description": "15 or 30.",
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "main_image",
+          "prompt",
+          "rights_confirmed"
+        ],
+        "title": "Body_create_character_job_api_v1_youtube_character_jobs_post",
+        "type": "object"
+      },
       "Body_create_job_api_v1_jobs_post": {
         "properties": {
           "consent": {
@@ -457,6 +521,44 @@
         "title": "CharacterBibleOut",
         "type": "object"
       },
+      "CharacterReferenceOut": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "main": {
+            "title": "Main",
+            "type": "boolean"
+          },
+          "pose": {
+            "title": "Pose",
+            "type": "string"
+          },
+          "transparent": {
+            "title": "Transparent",
+            "type": "boolean"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "pose",
+          "main",
+          "width",
+          "height",
+          "transparent"
+        ],
+        "title": "CharacterReferenceOut",
+        "type": "object"
+      },
       "CloneOptionsOut": {
         "description": "`/config` `voice_options.clone`; null when cloning is turned off.",
         "properties": {
@@ -663,6 +765,33 @@
           "credits"
         ],
         "title": "CreateOrderIn",
+        "type": "object"
+      },
+      "CreatePredefinedCharacterJobIn": {
+        "additionalProperties": false,
+        "description": "A Character Studio video with a character from the gallery.",
+        "properties": {
+          "prompt": {
+            "description": "The story.",
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "target_duration_seconds": {
+            "default": 30,
+            "enum": [
+              15,
+              30
+            ],
+            "title": "Target Duration Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "CreatePredefinedCharacterJobIn",
         "type": "object"
       },
       "CreateYouTubeJobIn": {
@@ -1850,6 +1979,63 @@
         "title": "OrderStatusOut",
         "type": "object"
       },
+      "PredefinedCharacterListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PredefinedCharacterOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PredefinedCharacterListOut",
+        "type": "object"
+      },
+      "PredefinedCharacterOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pictures": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pictures",
+            "type": "array"
+          },
+          "sheet_url": {
+            "title": "Sheet Url",
+            "type": "string"
+          },
+          "thumbnail_url": {
+            "title": "Thumbnail Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "thumbnail_url",
+          "sheet_url",
+          "pictures"
+        ],
+        "title": "PredefinedCharacterOut",
+        "type": "object"
+      },
       "PublishingCopyOut": {
         "additionalProperties": false,
         "properties": {
@@ -2822,6 +3008,31 @@
               }
             ],
             "title": "Archived At"
+          },
+          "character_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character Name"
+          },
+          "character_references": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CharacterReferenceOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character References"
           },
           "created_at": {
             "title": "Created At",
@@ -5997,6 +6208,406 @@
         "summary": "Razorpay webhook (signed raw body; deduped on the event id)",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/api/v1/youtube/character-jobs": {
+      "get": {
+        "operationId": "list_character_jobs_api_v1_youtube_character_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "List Character Jobs",
+        "tags": [
+          "youtube"
+        ]
+      },
+      "post": {
+        "description": "Checks every picture first: a bad file is a 422 naming it (`main_image` or\n`reference_images.<index>`), and nothing is queued or charged.",
+        "operationId": "create_character_job_api_v1_youtube_character_jobs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_character_job_api_v1_youtube_character_jobs_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Character Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/characters": {
+      "get": {
+        "description": "The gallery of ready-made characters.",
+        "operationId": "list_predefined_characters_api_v1_youtube_characters_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredefinedCharacterListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "List Predefined Characters",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/characters/{character_id}/jobs": {
+      "post": {
+        "description": "A Character Studio video whose main character is one from the gallery.",
+        "operationId": "create_predefined_character_job_api_v1_youtube_characters__character_id__jobs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "title": "Character Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePredefinedCharacterJobIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Predefined Character Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/characters/{character_id}/sheet": {
+      "get": {
+        "operationId": "get_character_sheet_api_v1_youtube_characters__character_id__sheet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "title": "Character Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Character Sheet",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/characters/{character_id}/thumbnail": {
+      "get": {
+        "operationId": "get_character_thumbnail_api_v1_youtube_characters__character_id__thumbnail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "character_id",
+            "required": true,
+            "schema": {
+              "title": "Character Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Character Thumbnail",
+        "tags": [
+          "youtube"
         ]
       }
     },

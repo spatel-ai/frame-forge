@@ -4,17 +4,25 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 
 from ..auth.deps import CurrentUser, current_user
 from ..core.errors import ApiError, ErrorOut
 from ..jobs.routes import _require_confirmed_email as require_confirmed_email
+from .character_gallery import GalleryCharacter, gallery
+from .character_refs import MAX_REFERENCES, PictureFile
 from .scheduler import YouTubeScheduler
 from .schemas import (
+    CreateCharacterJobIn,
+    CreatePredefinedCharacterJobIn,
     CreateYouTubeJobIn,
     CreateYouTubeScheduleIn,
     EditYouTubeJobIn,
+    PredefinedCharacterListOut,
+    PredefinedCharacterOut,
     YouTubeConfigOut,
     YouTubeJobListOut,
     YouTubeJobOut,
@@ -38,6 +46,20 @@ _MAX_IDEMPOTENCY_KEY = 64
 
 def _service(request: Request) -> YouTubeService:
     return request.app.state.youtube
+
+
+def _clean_key(idempotency_key: str | None) -> str | None:
+    if idempotency_key is None:
+        return None
+    clean_key = idempotency_key.strip()
+    if not 1 <= len(clean_key) <= _MAX_IDEMPOTENCY_KEY:
+        raise ApiError(
+            422,
+            f"Idempotency-Key must be 1 to {_MAX_IDEMPOTENCY_KEY} characters.",
+            "validation_error",
+            {"idempotency_key": f"Must be 1 to {_MAX_IDEMPOTENCY_KEY} characters."},
+        )
+    return clean_key
 
 
 @router.get("/config", response_model=YouTubeConfigOut, responses={401: _ERR[401]})
@@ -70,16 +92,7 @@ def create_youtube_job(
     payload: CreateYouTubeJobIn,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> YouTubeJobOut:
-    clean_key: str | None = None
-    if idempotency_key is not None:
-        clean_key = idempotency_key.strip()
-        if not 1 <= len(clean_key) <= _MAX_IDEMPOTENCY_KEY:
-            raise ApiError(
-                422,
-                f"Idempotency-Key must be 1 to {_MAX_IDEMPOTENCY_KEY} characters.",
-                "validation_error",
-                {"idempotency_key": f"Must be 1 to {_MAX_IDEMPOTENCY_KEY} characters."},
-            )
+    clean_key = _clean_key(idempotency_key)
     service = _service(request)
     if service.settings.environment == "production":
         require_confirmed_email(user)
@@ -93,6 +106,145 @@ def list_youtube_jobs(request: Request, user: User, archived: bool = False) -> Y
     service = _service(request)
     rows = service.store.list_for_user(user.id, archived=archived)
     return YouTubeJobListOut(items=[service.to_out(r) for r in rows])
+
+
+# ---- Character Studio: a video with one character given as pictures -----------------------------
+# Only creating and listing are separate. Status, video, cancel and archive are the job routes here.
+
+
+@router.post(
+    "/character-jobs",
+    status_code=202,
+    response_model=YouTubeJobOut,
+    responses={
+        401: _ERR[401],
+        402: {"model": ErrorOut},
+        403: {"model": ErrorOut},
+        422: {"model": ErrorOut},
+        503: {"model": ErrorOut},
+    },
+)
+def create_character_job(
+    request: Request,
+    user: User,
+    main_image: Annotated[UploadFile, File(description="PNG, JPEG or WebP, up to 10 MB.")],
+    prompt: Annotated[str, Form(description="The story.")],
+    rights_confirmed: Annotated[
+        bool, Form(description="Must be true: the customer may use these pictures.")
+    ],
+    reference_images: Annotated[
+        list[UploadFile] | None, File(description="Up to 8 more pictures of the same character.")
+    ] = None,
+    reference_labels: Annotated[
+        list[str] | None, Form(description='What each one shows, in order, e.g. "Left view".')
+    ] = None,
+    target_duration_seconds: Annotated[int, Form(description="15 or 30.")] = 30,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> YouTubeJobOut:
+    """Checks every picture first: a bad file is a 422 naming it (`main_image` or
+    `reference_images.<index>`), and nothing is queued or charged."""
+    pictures = reference_images or []
+    if len(pictures) > MAX_REFERENCES:
+        raise ApiError(
+            422,
+            f"Add up to {MAX_REFERENCES} more pictures.",
+            "validation_error",
+            {"reference_images": f"Add up to {MAX_REFERENCES} more pictures."},
+        )
+    try:
+        payload = CreateCharacterJobIn.model_validate(
+            {
+                "reference_labels": reference_labels or [],
+                "prompt": prompt,
+                "target_duration_seconds": target_duration_seconds,
+                "rights_confirmed": rights_confirmed,
+            }
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    clean_key = _clean_key(idempotency_key)
+    service = _service(request)
+    if service.settings.environment == "production":
+        require_confirmed_email(user)
+    main, *others = (PictureFile(p.filename or "", p.file) for p in (main_image, *pictures))
+    job = service.enqueue_character(user.id, payload, main, others, idempotency_key=clean_key)
+    return service.to_out(job)
+
+
+@router.get("/character-jobs", response_model=YouTubeJobListOut, responses={401: _ERR[401]})
+def list_character_jobs(request: Request, user: User) -> YouTubeJobListOut:
+    service = _service(request)
+    rows = service.store.list_for_user(user.id, character=True)
+    return YouTubeJobListOut(items=[service.to_out(r) for r in rows])
+
+
+def _gallery_character(character_id: str) -> GalleryCharacter:
+    character = gallery().get(character_id)
+    if character is None:
+        raise ApiError(404, "We could not find that character.", "character_not_found")
+    return character
+
+
+@router.get("/characters", response_model=PredefinedCharacterListOut, responses={401: _ERR[401]})
+def list_predefined_characters(user: User) -> PredefinedCharacterListOut:
+    """The gallery of ready-made characters."""
+    _ = user
+    return PredefinedCharacterListOut(
+        items=[
+            PredefinedCharacterOut(
+                id=c.id,
+                name=c.name,
+                description=c.description,
+                thumbnail_url=f"/api/v1/youtube/characters/{c.id}/thumbnail",
+                sheet_url=f"/api/v1/youtube/characters/{c.id}/sheet",
+                pictures=[p.label for p in c.pictures],
+            )
+            for c in gallery().values()
+        ]
+    )
+
+
+@router.get("/characters/{character_id}/thumbnail", responses=_ERR)
+def get_character_thumbnail(user: User, character_id: str) -> FileResponse:
+    _ = user
+    return FileResponse(_gallery_character(character_id).thumbnail, media_type="image/webp")
+
+
+@router.get("/characters/{character_id}/sheet", responses=_ERR)
+def get_character_sheet(user: User, character_id: str) -> FileResponse:
+    _ = user
+    return FileResponse(_gallery_character(character_id).sheet, media_type="image/webp")
+
+
+@router.post(
+    "/characters/{character_id}/jobs",
+    status_code=202,
+    response_model=YouTubeJobOut,
+    responses={
+        **_ERR,
+        402: {"model": ErrorOut},
+        403: {"model": ErrorOut},
+        422: {"model": ErrorOut},
+        503: {"model": ErrorOut},
+    },
+)
+def create_predefined_character_job(
+    request: Request,
+    user: User,
+    character_id: str,
+    payload: CreatePredefinedCharacterJobIn,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> YouTubeJobOut:
+    """A Character Studio video whose main character is one from the gallery."""
+    character = _gallery_character(character_id)
+    clean_key = _clean_key(idempotency_key)
+    service = _service(request)
+    if service.settings.environment == "production":
+        require_confirmed_email(user)
+    job = service.enqueue_predefined_character(
+        user.id, payload, character, idempotency_key=clean_key
+    )
+    return service.to_out(job)
 
 
 @router.get("/jobs/{job_id}", response_model=YouTubeJobOut, responses=_ERR)

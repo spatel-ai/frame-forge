@@ -23,6 +23,7 @@ from typing import Any
 
 from sqlalchemy import create_engine, text
 
+from .character_images import CHARACTER_DIR_NAME
 from .claude_auth import claude_credential_note
 from .config import WorkerSettings
 from .progress import JobProgress
@@ -342,8 +343,13 @@ class StandaloneWorker:
                 recipe_saved=outcome.recipe_saved,
             )
             if completed:
-                # The video stays unless it is in S3; a recipe stays for later edits (D-106).
-                keep = set() if self.settings.s3_bucket else {outcome.output_path.name}
+                # The video stays unless it is in S3, and a Character Studio job's pictures stay
+                # with it; a recipe stays for later edits (D-106).
+                keep = (
+                    set()
+                    if self.settings.s3_bucket
+                    else {outcome.output_path.name, CHARACTER_DIR_NAME}
+                )
                 if outcome.recipe_saved:
                     keep.add(RECIPE_DIR)
                 _clean_work_dir(work_dir, keep=keep)
@@ -403,9 +409,9 @@ class StandaloneWorker:
 
 def _clean_work_dir(work_dir: Path, *, keep: set[str]) -> None:
     """Delete a finished job's working files. `keep` names what stays: the video the backend
-    serves from disk, and the recipe for later edits (D-106). An empty set deletes the whole
-    folder (the job failed and the log line has the reason, or the video is in S3 and there is no
-    recipe). Never fails the job: a leftover file is only disk."""
+    serves from disk, a Character Studio job's pictures, and the recipe for later edits (D-106).
+    An empty set deletes the whole folder (the job failed and the log line has the reason, or the
+    video is in S3 and there is no recipe). Never fails the job: a leftover file is only disk."""
     try:
         if not keep:
             shutil.rmtree(work_dir, ignore_errors=True)

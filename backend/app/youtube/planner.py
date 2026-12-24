@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from ..core.config import CLAUDE_MODEL
 from ..scripts.generator import ScriptLlmClient
 from .atelier import estimate_claude_call_cost_usd
+from .character_images import load_character_images, planner_character_brief
 from .style_guide import planner_style_system_text, reference_brief
 
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
@@ -92,6 +94,7 @@ async def build_youtube_plan(
     target_duration_seconds: int,
     llm_client: ScriptLlmClient | None = None,
     model: str = CLAUDE_MODEL,
+    character_images_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Produce a single-pass scene plan for `openmontage_worker`."""
     if llm_client is None:
@@ -117,6 +120,7 @@ async def build_youtube_plan(
         "(character animation, explainer, storytelling, or documentary).\n"
         f"Target duration seconds: {target_duration_seconds}\n"
         f"{reference_brief(prompt, pipeline)}\n"
+        f"{planner_character_brief(load_character_images(character_images_dir))}"
         "Return strict JSON only."
     )
     res = await llm_client.complete(

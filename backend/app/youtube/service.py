@@ -10,6 +10,7 @@ import os
 import shutil
 import time
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,9 @@ from .atelier import (
     AtelierError,
     generate_atelier_workspace,
 )
+from .character_gallery import GalleryCharacter, store_gallery_character
+from .character_images import CHARACTER_DIR_NAME, job_character_dir, load_character_images
+from .character_refs import PictureFile, store_references
 from .db import (
     ASSETS_READY,
     COMPLETED,
@@ -53,6 +57,9 @@ from .renderer import (
     write_silent_wav,
 )
 from .schemas import (
+    CharacterReferenceOut,
+    CreateCharacterJobIn,
+    CreatePredefinedCharacterJobIn,
     CreateYouTubeJobIn,
     EditYouTubeJobIn,
     YouTubeConfigOut,
@@ -281,7 +288,10 @@ class YouTubeService:
         payload: CreateYouTubeJobIn,
         *,
         idempotency_key: str | None = None,
+        prepare: Callable[[Path], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        """Reserve the credits and queue the job. `prepare` gets the job's folder ready just before
+        that, once everything else is known to be fine, and returns the job's first `plan_json`."""
         if not self.settings.youtube_enabled:
             raise ApiError(404, "YouTube video creation is not enabled.", "youtube_disabled")
         if (
@@ -312,7 +322,14 @@ class YouTubeService:
         credits_held = self.credit_price(payload.tier, payload.target_duration_seconds)
         estimated_cost_usd = 2.00 if payload.tier == "premium" else 0.15
         job_id = uuid.uuid4().hex
+        created = False
         try:
+            plan_json: dict[str, Any] | None = None
+            if prepare is not None:
+                available = ledger.get_wallet(self.store.engine, user_id).available_credits
+                if available < credits_held:
+                    raise ledger.InsufficientCredits(credits_held, available)
+                plan_json = prepare(self.job_dir(job_id))
             job = self.store.create_with_hold(
                 job_id=job_id,
                 user_id=user_id,
@@ -324,19 +341,75 @@ class YouTubeService:
                 target_duration_seconds=payload.target_duration_seconds,
                 credits_held=credits_held,
                 estimated_cost_usd=estimated_cost_usd,
-                plan_json=None,
+                plan_json=plan_json,
                 idempotency_key=idempotency_key,
                 hold_step=lambda conn: ledger.youtube_hold(
                     conn, user_id, job_id, credits_held, attempt=1
                 ),
             )
+            created = job["id"] == job_id
         except ledger.InsufficientCredits as exc:
             raise ApiError(
                 402,
                 f"This YouTube video costs {exc.required} credits. You have {exc.available}.",
                 "insufficient_credits",
             ) from None
+        finally:
+            if prepare is not None and not created:
+                shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
         return job
+
+    def enqueue_character(
+        self,
+        user_id: str,
+        payload: CreateCharacterJobIn,
+        main: PictureFile,
+        references: Sequence[PictureFile],
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Queue a Character Studio video: a Standard video whose character is the customer's
+        pictures. They are checked here, so a bad file is reported at once."""
+        if len(references) != len(payload.reference_labels):
+            raise ApiError(
+                422,
+                "Say what each additional picture shows.",
+                "validation_error",
+                {"reference_images": "Each picture needs one label."},
+            )
+
+        def prepare(job_dir: Path) -> dict[str, Any]:
+            labels = (label.strip() for label in payload.reference_labels)
+            pairs = list(zip(references, labels, strict=True))
+            return {"character": store_references(job_dir, main, pairs)}
+
+        return self.enqueue(
+            user_id,
+            CreateYouTubeJobIn(
+                prompt=payload.prompt, target_duration_seconds=payload.target_duration_seconds
+            ),
+            idempotency_key=idempotency_key,
+            prepare=prepare,
+        )
+
+    def enqueue_predefined_character(
+        self,
+        user_id: str,
+        payload: CreatePredefinedCharacterJobIn,
+        character: GalleryCharacter,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Queue a Character Studio video with a character from the gallery: its reference sheet
+        becomes the job's pictures."""
+        return self.enqueue(
+            user_id,
+            CreateYouTubeJobIn(
+                prompt=payload.prompt, target_duration_seconds=payload.target_duration_seconds
+            ),
+            idempotency_key=idempotency_key,
+            prepare=lambda job_dir: {"character": store_gallery_character(job_dir, character)},
+        )
 
     def check_prompt(self, prompt: str) -> None:
         """Content policy for a YouTube prompt (used by enqueue and by schedules)."""
@@ -379,6 +452,7 @@ class YouTubeService:
             raise ApiError(409, str(exc), "job_not_queued") from None
         if job is None:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+        shutil.rmtree(self.job_dir(job_id) / CHARACTER_DIR_NAME, ignore_errors=True)
         return self.to_out(job)
 
     def _editable_job(self, user_id: str, job_id: str) -> dict[str, Any]:
@@ -461,6 +535,8 @@ class YouTubeService:
             elif job.get("output_file"):
                 video_url = f"/api/v1/youtube/jobs/{job['id']}/video"
         steps = progress_steps(job.get("progress"))
+        plan = job.get("plan_json")
+        character = plan.get("character") if isinstance(plan, dict) else None
         return YouTubeJobOut(
             id=job["id"],
             status=job["status"],
@@ -482,6 +558,10 @@ class YouTubeService:
             archived_at=job.get("archived_at"),
             edited_from_id=job.get("edited_from_id"),
             editable=is_editable(job),
+            character_references=(
+                [CharacterReferenceOut(**r) for r in character["references"]] if character else None
+            ),
+            character_name=character.get("name") if character else None,
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )
@@ -508,6 +588,7 @@ class YouTubeService:
         job_id = job["id"]
         work_dir = self.job_dir(job_id)
         work_dir.mkdir(parents=True, exist_ok=True)
+        character_dir = job_character_dir(job, work_dir, self.settings.youtube_character_images_dir)
         paid_started = False
         started = time.monotonic()
         tag = f"youtube {job_id}"
@@ -538,7 +619,10 @@ class YouTubeService:
                 target_duration_seconds=job["target_duration_seconds"],
                 llm_client=use_llm,
                 model=self.settings.script_draft_model,
+                character_images_dir=character_dir,
             )
+            if (job.get("plan_json") or {}).get("character"):
+                plan["character"] = job["plan_json"]["character"]
             plan_cost_usd = float(plan.get("_llm_cost_usd") or 0.0)
             self.store.transition(job_id, PLANNING, ASSETS_READY, plan_json=plan)
             log.info(
@@ -574,6 +658,7 @@ class YouTubeService:
                     llm_client=use_llm,
                     base_cost_usd=plan_cost_usd + tts_cost_usd,
                     tag=tag,
+                    character_images_dir=character_dir,
                 )
             else:
                 result = await asyncio.to_thread(
@@ -583,6 +668,7 @@ class YouTubeService:
                     work_dir,
                     audio_path,
                     base_cost_usd=plan_cost_usd + tts_cost_usd,
+                    character_images_dir=character_dir,
                 )
 
             self.store.transition(job_id, RENDERING, UPLOADING)
@@ -716,6 +802,7 @@ class YouTubeService:
         llm_client: Any,
         base_cost_usd: float,
         tag: str,
+        character_images_dir: Path | None = None,
     ) -> RenderResult:
         """Claude authors the character animation; a page the HyperFrames quality check rejects
         goes back to Claude once with the findings. No template fallback (D-092)."""
@@ -739,6 +826,7 @@ class YouTubeService:
                 model=self.settings.script_draft_model,
                 repair=repair,
                 max_attempts=2 if repair is None else 1,
+                character_images_dir=character_images_dir,
             )
             llm_cost += atelier.llm_cost_usd
             payload = build_openmontage_atelier_payload(
@@ -780,9 +868,15 @@ class YouTubeService:
         audio_path: Path,
         *,
         base_cost_usd: float = 0.0,
+        character_images_dir: Path | None = None,
     ) -> RenderResult:
         output_path = work_dir / "final.mp4"
-        cards = render_scene_cards(job=job, plan=plan, work_dir=work_dir)
+        cards = render_scene_cards(
+            job=job,
+            plan=plan,
+            work_dir=work_dir,
+            character_images=load_character_images(character_images_dir),
+        )
         if self.settings.youtube_worker_mode == "mock":
             encode_scene_slideshow_mp4(cards=cards, audio_path=audio_path, output_path=output_path)
             return RenderResult(output_path=output_path, actual_cost_usd=round(base_cost_usd, 4))

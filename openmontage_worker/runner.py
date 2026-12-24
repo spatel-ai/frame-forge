@@ -25,6 +25,7 @@ from .atelier import (
     prepare_voiceover_sync,
     scale_scenes_to_audio,
 )
+from .character_images import job_character_dir
 from .config import WorkerSettings
 from .live_process import run_live
 from .progress import ProgressFn, no_progress
@@ -374,6 +375,7 @@ def render_youtube_job(
     if mode != "standard":
         raise RuntimeError(f"video mode {mode!r} is not available on this worker")
 
+    character_dir = job_character_dir(job, work_dir, settings.character_images_dir)
     if not (existing_plan and existing_plan.get("scenes")):
         progress("Writing the script")
     plan, plan_cost = (
@@ -388,8 +390,11 @@ def render_youtube_job(
             claude_cli=settings.claude_cli,
             model=settings.claude_model,
             timeout_seconds=settings.claude_cli_timeout_seconds,
+            character_images_dir=character_dir,
         )
     )
+    if existing_plan and existing_plan.get("character"):
+        plan = {**plan, "character": existing_plan["character"]}
 
     log.info(
         "%s | [2/5] voiceover: %d scenes planned (%s)",
@@ -442,6 +447,7 @@ def render_youtube_job(
                 timeout_seconds=settings.claude_atelier_timeout_seconds,
                 repair=repair,
                 max_attempts=2 if repair is None else 1,
+                character_images_dir=character_dir,
             )
             llm_cost += atelier.llm_cost_usd
             ed = {

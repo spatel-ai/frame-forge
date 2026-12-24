@@ -379,3 +379,46 @@ export const editYouTubeJob = (id: string, body: EditYouTubeJobBody) =>
     body: JSON.stringify(body),
   })
 
+// Character Studio: a YouTube job whose character is the customer's own pictures. Only creating
+// and listing differ; status, video, cancel and archive are the job calls above.
+export interface NewCharacterVideo {
+  main: File
+  references: { file: File; label: string }[]
+  prompt: string
+  durationSeconds: 15 | 30
+}
+/** A ready-made character: its small picture, and one sheet with every view, pose and expression. */
+export type PredefinedCharacter = components['schemas']['PredefinedCharacterOut']
+export const predefinedCharactersKey = ['youtube', 'characters'] as const
+export const listPredefinedCharacters = () =>
+  request<{ items: PredefinedCharacter[] }>('/api/v1/youtube/characters')
+export const createPredefinedCharacterJob = (
+  characterId: string,
+  video: Pick<NewCharacterVideo, 'prompt' | 'durationSeconds'>,
+  idempotencyKey: string,
+) =>
+  request<YouTubeJob>(`/api/v1/youtube/characters/${encodeURIComponent(characterId)}/jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ prompt: video.prompt, target_duration_seconds: video.durationSeconds }),
+  })
+export const characterJobsKey = ['youtube', 'jobs', 'character'] as const
+export const listCharacterJobs = () => request<{ items: YouTubeJob[] }>('/api/v1/youtube/character-jobs')
+/** Sends the pictures as files. Call it only once the customer has confirmed they may use them. */
+export function createCharacterJob(video: NewCharacterVideo, idempotencyKey: string): Promise<YouTubeJob> {
+  const body = new FormData()
+  body.append('main_image', video.main)
+  for (const { file, label } of video.references) {
+    body.append('reference_images', file)
+    body.append('reference_labels', label)
+  }
+  body.append('prompt', video.prompt)
+  body.append('target_duration_seconds', String(video.durationSeconds))
+  body.append('rights_confirmed', 'true')
+  return request<YouTubeJob>('/api/v1/youtube/character-jobs', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body,
+  })
+}
+

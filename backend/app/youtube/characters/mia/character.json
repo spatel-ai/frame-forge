@@ -1,0 +1,158 @@
+{
+  "id": "mia",
+  "name": "Mia",
+  "description": "A cheerful little girl in a yellow dress.",
+  "appearance": "a little girl with warm brown skin, big brown eyes and long black hair in two ponytails tied with red bows. She wears a yellow pinafore dress with a front pocket over a white short-sleeved shirt, white socks and red sneakers with white laces",
+  "pictures": [
+    {
+      "label": "Front view",
+      "box": [
+        0,
+        0,
+        700,
+        1040
+      ],
+      "shows": "faces the camera"
+    },
+    {
+      "label": "Left view",
+      "box": [
+        700,
+        0,
+        700,
+        1040
+      ],
+      "shows": "faces screen left"
+    },
+    {
+      "label": "Right view",
+      "box": [
+        1400,
+        0,
+        700,
+        1040
+      ],
+      "shows": "faces screen right"
+    },
+    {
+      "label": "Back view",
+      "box": [
+        2100,
+        0,
+        700,
+        1040
+      ],
+      "shows": "seen from behind"
+    },
+    {
+      "label": "Three-quarter view",
+      "box": [
+        2800,
+        0,
+        700,
+        1040
+      ],
+      "shows": "turned a little to screen right"
+    },
+    {
+      "label": "Walking",
+      "box": [
+        0,
+        1100,
+        700,
+        1040
+      ],
+      "shows": "mid-step, walking to screen right"
+    },
+    {
+      "label": "Waving",
+      "box": [
+        700,
+        1100,
+        700,
+        1040
+      ],
+      "shows": "faces the camera, waving with the hand on screen left"
+    },
+    {
+      "label": "Sitting",
+      "box": [
+        1400,
+        1100,
+        700,
+        1040
+      ],
+      "shows": "on the ground, turned to screen right, legs stretched out to that side"
+    },
+    {
+      "label": "Pointing",
+      "box": [
+        2100,
+        1100,
+        700,
+        1040
+      ],
+      "shows": "turned to screen right, pointing that way and slightly up from the shoulder"
+    },
+    {
+      "label": "Cheering",
+      "box": [
+        2800,
+        1100,
+        700,
+        1040
+      ],
+      "shows": "faces the camera, both arms up"
+    },
+    {
+      "label": "Happy close-up",
+      "box": [
+        0,
+        2200,
+        700,
+        760
+      ],
+      "shows": "head and shoulders, faces the camera"
+    },
+    {
+      "label": "Surprised close-up",
+      "box": [
+        700,
+        2200,
+        700,
+        760
+      ],
+      "shows": "head and shoulders, faces the camera"
+    },
+    {
+      "label": "Sad close-up",
+      "box": [
+        1400,
+        2200,
+        700,
+        760
+      ],
+      "shows": "head and shoulders, faces the camera"
+    },
+    {
+      "label": "Curious close-up",
+      "box": [
+        2100,
+        2200,
+        700,
+        760
+      ],
+      "shows": "head and shoulders, faces the camera"
+    },
+    {
+      "label": "Laughing close-up",
+      "box": [
+        2800,
+        2200,
+        700,
+        760
+      ],
+      "shows": "head and shoulders, faces the camera"
+    }
+  ]
+}

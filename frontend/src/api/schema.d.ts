@@ -718,6 +718,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/youtube/character-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Character Jobs */
+        get: operations["list_character_jobs_api_v1_youtube_character_jobs_get"];
+        put?: never;
+        /**
+         * Create Character Job
+         * @description Checks every picture first: a bad file is a 422 naming it (`main_image` or
+         *     `reference_images.<index>`), and nothing is queued or charged.
+         */
+        post: operations["create_character_job_api_v1_youtube_character_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Predefined Characters
+         * @description The gallery of ready-made characters.
+         */
+        get: operations["list_predefined_characters_api_v1_youtube_characters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/characters/{character_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Predefined Character Job
+         * @description A Character Studio video whose main character is one from the gallery.
+         */
+        post: operations["create_predefined_character_job_api_v1_youtube_characters__character_id__jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/characters/{character_id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Character Sheet */
+        get: operations["get_character_sheet_api_v1_youtube_characters__character_id__sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/characters/{character_id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Character Thumbnail */
+        get: operations["get_character_thumbnail_api_v1_youtube_characters__character_id__thumbnail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/youtube/config": {
         parameters: {
             query?: never;
@@ -1017,6 +1113,40 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** Body_create_character_job_api_v1_youtube_character_jobs_post */
+        Body_create_character_job_api_v1_youtube_character_jobs_post: {
+            /**
+             * Main Image
+             * @description PNG, JPEG or WebP, up to 10 MB.
+             */
+            main_image: string;
+            /**
+             * Prompt
+             * @description The story.
+             */
+            prompt: string;
+            /**
+             * Reference Images
+             * @description Up to 8 more pictures of the same character.
+             */
+            reference_images?: string[] | null;
+            /**
+             * Reference Labels
+             * @description What each one shows, in order, e.g. "Left view".
+             */
+            reference_labels?: string[] | null;
+            /**
+             * Rights Confirmed
+             * @description Must be true: the customer may use these pictures.
+             */
+            rights_confirmed: boolean;
+            /**
+             * Target Duration Seconds
+             * @description 15 or 30.
+             * @default 30
+             */
+            target_duration_seconds: number;
+        };
         /** Body_create_job_api_v1_jobs_post */
         Body_create_job_api_v1_jobs_post: {
             /** Consent */
@@ -1105,6 +1235,21 @@ export interface components {
             /** Voice Direction */
             voice_direction: string;
         };
+        /** CharacterReferenceOut */
+        CharacterReferenceOut: {
+            /** Height */
+            height: number;
+            /** Label */
+            label: string;
+            /** Main */
+            main: boolean;
+            /** Pose */
+            pose: string;
+            /** Transparent */
+            transparent: boolean;
+            /** Width */
+            width: number;
+        };
         /**
          * CloneOptionsOut
          * @description `/config` `voice_options.clone`; null when cloning is turned off.
@@ -1179,6 +1324,23 @@ export interface components {
         CreateOrderIn: {
             /** Credits */
             credits: number;
+        };
+        /**
+         * CreatePredefinedCharacterJobIn
+         * @description A Character Studio video with a character from the gallery.
+         */
+        CreatePredefinedCharacterJobIn: {
+            /**
+             * Prompt
+             * @description The story.
+             */
+            prompt: string;
+            /**
+             * Target Duration Seconds
+             * @default 30
+             * @enum {integer}
+             */
+            target_duration_seconds: 15 | 30;
         };
         /** CreateYouTubeJobIn */
         CreateYouTubeJobIn: {
@@ -1594,6 +1756,26 @@ export interface components {
              */
             status: "created" | "paid" | "failed";
         };
+        /** PredefinedCharacterListOut */
+        PredefinedCharacterListOut: {
+            /** Items */
+            items: components["schemas"]["PredefinedCharacterOut"][];
+        };
+        /** PredefinedCharacterOut */
+        PredefinedCharacterOut: {
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Pictures */
+            pictures: string[];
+            /** Sheet Url */
+            sheet_url: string;
+            /** Thumbnail Url */
+            thumbnail_url: string;
+        };
         /** PublishingCopyOut */
         PublishingCopyOut: {
             /** Cover Text */
@@ -1970,6 +2152,10 @@ export interface components {
         YouTubeJobOut: {
             /** Archived At */
             archived_at?: string | null;
+            /** Character Name */
+            character_name?: string | null;
+            /** Character References */
+            character_references?: components["schemas"]["CharacterReferenceOut"][] | null;
             /** Created At */
             created_at: string;
             /** Credits Captured */
@@ -4350,6 +4536,315 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    list_character_jobs_api_v1_youtube_character_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeJobListOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    create_character_job_api_v1_youtube_character_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_character_job_api_v1_youtube_character_jobs_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeJobOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    list_predefined_characters_api_v1_youtube_characters_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PredefinedCharacterListOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    create_predefined_character_job_api_v1_youtube_characters__character_id__jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                character_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePredefinedCharacterJobIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeJobOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_character_sheet_api_v1_youtube_characters__character_id__sheet_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                character_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_character_thumbnail_api_v1_youtube_characters__character_id__thumbnail_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                character_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

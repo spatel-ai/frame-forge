@@ -12,12 +12,22 @@ import re
 import shutil
 import subprocess
 import wave
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from .character_images import (
+    CharacterImage,
+    atelier_character_brief,
+    character_image_problems,
+    character_manifest_assets,
+    copy_character_images,
+    load_character_images,
+    planner_character_brief,
+)
 from .claude_auth import PAID_CLAUDE_ENV_KEYS
 from .claude_cli import flatten_messages, run_claude_print
 from .mithi_voice import synthesize_narration
@@ -124,6 +134,7 @@ def plan_scenes_sync(
     claude_cli: str,
     model: str,
     timeout_seconds: float = 180.0,
+    character_images_dir: Path | None = None,
 ) -> tuple[dict[str, Any], float]:
     """Scene plan from Claude through the CLI. No offline scenes (D-092): without Claude, or if
     Claude's answer is not a usable plan, the job fails with WorkerAtelierError."""
@@ -143,6 +154,7 @@ def plan_scenes_sync(
             "(character animation, explainer, storytelling, or documentary).\n"
             f"Target duration seconds: {target_duration_seconds}\n"
             f"{reference_brief(prompt, pipeline)}\n"
+            f"{planner_character_brief(load_character_images(character_images_dir))}"
             "Return strict JSON only."
         ),
         max_tokens=1500,
@@ -322,7 +334,12 @@ def scale_scenes_to_audio(
     return copied
 
 
-def write_workspace(work_dir: Path, audio_path: Path, index_html: str) -> Path:
+def write_workspace(
+    work_dir: Path,
+    audio_path: Path,
+    index_html: str,
+    character_images: Sequence[CharacterImage] = (),
+) -> Path:
     workspace = work_dir / "hyperframes"
     assets_dir = workspace / "assets"
     (workspace / "compositions").mkdir(parents=True, exist_ok=True)
@@ -330,6 +347,7 @@ def write_workspace(work_dir: Path, audio_path: Path, index_html: str) -> Path:
     dest = assets_dir / audio_path.name
     if not dest.exists() or dest.stat().st_size != audio_path.stat().st_size:
         shutil.copy2(audio_path, dest)
+    copy_character_images(character_images, assets_dir)
     (workspace / "hyperframes.json").write_text(
         json.dumps(
             {
@@ -384,6 +402,7 @@ def build_atelier_workspace_sync(
     timeout_seconds: float = 180.0,
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
+    character_images_dir: Path | None = None,
 ) -> WorkerAtelierResult:
     """Claude authors the character-animated page; no template fallback (D-092). See the
     backend's generate_atelier_workspace, which this mirrors."""
@@ -395,7 +414,11 @@ def build_atelier_workspace_sync(
 
     cuts = atelier_cuts(scenes)
 
-    assets = [{"id": "narration_audio", "type": "audio", "path": str(audio_path)}]
+    character_images = load_character_images(character_images_dir)
+    assets = [
+        {"id": "narration_audio", "type": "audio", "path": str(audio_path)},
+        *character_manifest_assets(character_images),
+    ]
     if not claude_cli:
         raise WorkerAtelierError("Claude is off, so the character animation cannot be authored")
     messages: list[dict[str, str]] = [
@@ -413,6 +436,7 @@ def build_atelier_workspace_sync(
                 f"{json.dumps(scenes, indent=2)}\n\n"
                 "Return ONLY the complete HTML document.\n\n"
                 + reference_brief(str(job["prompt"]), str(job.get("pipeline") or ""))
+                + atelier_character_brief(character_images, scenes)
             ),
         }
     ]
@@ -441,6 +465,7 @@ def build_atelier_workspace_sync(
         if m:
             candidate = m.group(1).strip()
         problems = character_page_problems(candidate, audio_rel_src, len(scenes))
+        problems += character_image_problems(candidate, character_images, scenes)
         if not problems:
             chosen_html = candidate
             break
@@ -462,7 +487,7 @@ def build_atelier_workspace_sync(
             {"role": "user", "content": repair_request(problems)},
         ]
 
-    workspace_dir = write_workspace(work_dir, audio_path, chosen_html)
+    workspace_dir = write_workspace(work_dir, audio_path, chosen_html, character_images)
     return WorkerAtelierResult(
         workspace_dir=workspace_dir,
         used_llm=True,

@@ -51,6 +51,14 @@ class WorkerSettings:
     render_runtime: str = field(
         default_factory=lambda: os.getenv("YT_RENDER_RUNTIME", "hyperframes").strip().lower()
     )
+    # One character's PNG poses for Standard videos (R&D, character_images.py); empty = off.
+    character_images_dir: Path | None = field(
+        default_factory=lambda: (
+            Path(folder).resolve()
+            if (folder := os.getenv("YT_CHARACTER_IMAGES_DIR", "").strip())
+            else None
+        )
+    )
     min_workers: int = field(default_factory=lambda: _int_env("YT_MIN_WORKERS", 1, minimum=0))
     max_workers: int = field(default_factory=lambda: _int_env("YT_MAX_WORKERS", 3, minimum=1))
     max_concurrent_per_worker: int = field(
