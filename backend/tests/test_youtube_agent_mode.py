@@ -768,3 +768,23 @@ def test_cinematic_job_runs_the_agent_with_the_gpu_and_its_own_time_limit(
     prompt = str(call["prompt"])
     assert "--gl=angle" in prompt and "distance-field" in prompt and "within 90 minutes" in prompt
     assert "PerspectiveCamera" in prompt
+
+
+def test_agent_brief_asks_for_a_scene_list():
+    """D-106: Studio and Cinematic briefs ask the agent for frameforge_scenes.json, the scene list
+    a later edit starts from; in Cinematic a scene is a shot."""
+    common = {
+        "project_id": "ff-abc",
+        "prompt": "A fox tries to catch a falling star",
+        "language": "English",
+        "style_hint": "animated-explainer",
+        "narration": "The fox jumps.",
+        "audio_path": Path("/tmp/inbox/narration.wav"),
+        "seconds": 15.0,
+    }
+    studio = agent_render.build_agent_prompt(**common)
+    cinematic = agent_render.build_agent_prompt(**common, cinematic_gl="angle")
+    for brief in (studio, cinematic):
+        assert "projects/ff-abc/frameforge_scenes.json" in brief
+        assert '"start_seconds"' in brief and '"narration"' in brief
+    assert "shot" in cinematic.split("frameforge_scenes.json")[1]

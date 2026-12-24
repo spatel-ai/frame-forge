@@ -8,6 +8,7 @@ import { JobProgress, formatElapsed } from './JobProgress'
 
 const base: YouTubeJob = {
   id: 'j1',
+  editable: false,
   status: 'rendering',
   tier: 'standard',
   pipeline: 'animated-explainer',

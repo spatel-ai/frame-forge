@@ -807,6 +807,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/youtube/jobs/{job_id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Edit Youtube Job */
+        post: operations["edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/youtube/jobs/{job_id}/restore": {
         parameters: {
             query?: never;
@@ -818,6 +835,40 @@ export interface paths {
         put?: never;
         /** Restore Youtube Job */
         post: operations["restore_youtube_job_api_v1_youtube_jobs__job_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/jobs/{job_id}/scenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Youtube Scenes */
+        get: operations["list_youtube_scenes_api_v1_youtube_jobs__job_id__scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Youtube Scene Picture */
+        get: operations["youtube_scene_picture_api_v1_youtube_jobs__job_id__scenes__index__picture_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1231,6 +1282,17 @@ export interface components {
             /** Tagline */
             tagline: string | null;
         };
+        /**
+         * EditYouTubeJobIn
+         * @description The scenes of the edited video, in their order (a scene cannot be moved); a scene left
+         *     out is removed. `video_instruction` is one change for the whole video (D-106).
+         */
+        EditYouTubeJobIn: {
+            /** Scenes */
+            scenes: components["schemas"]["SceneEditIn"][];
+            /** Video Instruction */
+            video_instruction?: string | null;
+        };
         /** ErrorOut */
         ErrorOut: {
             /** Code */
@@ -1602,6 +1664,19 @@ export interface components {
             items: components["schemas"]["SavedVoiceOut"][];
         };
         /**
+         * SceneEditIn
+         * @description One scene of an edited video (D-106), in its new place. `narration` None keeps the
+         *     scene's words; `instruction` asks for a change to the scene's animation.
+         */
+        SceneEditIn: {
+            /** Instruction */
+            instruction?: string | null;
+            /** Narration */
+            narration?: string | null;
+            /** Source Index */
+            source_index: number;
+        };
+        /**
          * ScriptIn
          * @description A script saved on its own from My scripts (owner request, 2026-11-17, R1 test order).
          */
@@ -1901,6 +1976,13 @@ export interface components {
             credits_captured: boolean;
             /** Credits Held */
             credits_held: number;
+            /**
+             * Editable
+             * @default false
+             */
+            editable: boolean;
+            /** Edited From Id */
+            edited_from_id?: string | null;
             /** Error */
             error?: string | null;
             /** Id */
@@ -1996,6 +2078,28 @@ export interface components {
             min_workers: number;
             /** Queued */
             queued: number;
+        };
+        /** YouTubeSceneOut */
+        YouTubeSceneOut: {
+            /** Description */
+            description: string;
+            /** End Seconds */
+            end_seconds: number;
+            /** Index */
+            index: number;
+            /** Narration */
+            narration: string;
+            /** Picture Url */
+            picture_url: string;
+            /** Start Seconds */
+            start_seconds: number;
+        };
+        /** YouTubeScenesOut */
+        YouTubeScenesOut: {
+            /** Has Narration */
+            has_narration: boolean;
+            /** Scenes */
+            scenes: components["schemas"]["YouTubeSceneOut"][];
         };
         /** YouTubeScheduleListOut */
         YouTubeScheduleListOut: {
@@ -4560,6 +4664,68 @@ export interface operations {
             };
         };
     };
+    edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditYouTubeJobIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeJobOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     restore_youtube_job_api_v1_youtube_jobs__job_id__restore_post: {
         parameters: {
             query?: never;
@@ -4579,6 +4745,121 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["YouTubeJobOut"];
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    list_youtube_scenes_api_v1_youtube_jobs__job_id__scenes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeScenesOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    youtube_scene_picture_api_v1_youtube_jobs__job_id__scenes__index__picture_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {

@@ -240,6 +240,13 @@ export default function YouTubePage() {
     }
     if (FINISHED_STATUSES.has(job.status)) {
       return (
+        <>
+          {job.editable && (
+            // D-106: editing happens on its own page, with a picture of every scene.
+            <Link className={styles.editLink} to={`/youtube/${encodeURIComponent(job.id)}/edit`}>
+              Edit
+            </Link>
+          )}
         <Button
           variant="quiet"
           busy={busyWith(job.id, 'archive')}
@@ -252,12 +259,20 @@ export default function YouTubePage() {
         >
           Archive
         </Button>
+        </>
       )
     }
     return null
   }
 
+  function editOf(job: YouTubeJob): string | null {
+    if (!job.edited_from_id) return null
+    const original = [...current, ...archived].find((j) => j.id === job.edited_from_id)
+    return original ? `Edit of: ${original.prompt}` : null
+  }
+
   function renderJob(job: YouTubeJob) {
+    const editLine = editOf(job)
     return (
       <Card key={job.id} padding="md">
         <div className={styles.jobCard}>
@@ -266,10 +281,12 @@ export default function YouTubePage() {
               <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
               <p className={styles.jobSub}>
                 {modeLabel(cfg?.modes, job.mode)} · {job.language} · {job.target_duration_seconds}s ·{' '}
-                {job.credits_held} credits
+                {job.edited_from_id ? 'free edit' : `${job.credits_held} credits`}
               </p>
+              {editLine && <p className={styles.jobSub}>{editLine}</p>}
             </div>
             <div className={styles.jobHeaderActions}>
+              {job.edited_from_id && <Pill tone="info">Edited</Pill>}
               <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
               {jobActions(job)}
             </div>
@@ -296,6 +313,7 @@ export default function YouTubePage() {
               </a>
             </div>
           )}
+
         </div>
       </Card>
     )

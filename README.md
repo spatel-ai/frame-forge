@@ -88,6 +88,15 @@ and the schedule as `mode`; the price is the same for Standard and Studio for no
 offered only where the OpenMontage worker makes videos (`YT_IN_PROCESS_WORKER=false`) or in mock
 mode.
 
+**Editing a finished video (D-106).** A video made by the OpenMontage worker can be edited scene
+by scene for 15 days (`YT_RECIPE_DAYS`): change a scene's narration, ask for a different animation
+in it, move it or remove it. The edit is a new video beside the original, free (no credits move),
+one at a time per video. The worker keeps each video's recipe (Standard: the page and voice;
+Studio and Cinematic: the agent's project without renders, and the voice) in
+`<data>/youtube/<job>/recipe/`, all recipes together under `YT_RECIPE_MAX_GB` (20 GB). New words
+are voiced again with Mithi only, never fal.ai. Edits need the standalone worker
+(`YT_IN_PROCESS_WORKER=false`); the in-process worker refuses them.
+
 **Agent mode: OpenMontage's full pipeline (D-093, the Studio option).** The OpenMontage worker
 makes a video the way a local OpenMontage run does: Claude writes the narration, Frameforge makes
 the voice, then Claude Code runs as an agent inside the OpenMontage repository and follows its

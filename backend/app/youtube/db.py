@@ -118,6 +118,55 @@ class YouTubeJobStore:
                     return existing
             raise
 
+    def create_edit(
+        self,
+        *,
+        job_id: str,
+        original: dict[str, Any],
+        user_id: str,
+        edit_request: dict[str, Any] | list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Queue a free edit of `original` (D-106): a new row that copies how the original was
+        made, holds 0 credits and never touches the wallet. One edit of a video at a time: the
+        original row is locked, so two requests at once cannot both pass the check."""
+        now = _now()
+        with self.engine.begin() as conn:
+            conn.execute(select(_jobs.c.id).where(_jobs.c.id == original["id"]).with_for_update())
+            busy = conn.execute(
+                select(_jobs.c.id).where(
+                    _jobs.c.edited_from_id == original["id"],
+                    _jobs.c.status.in_((QUEUED, *ACTIVE_STATUSES)),
+                )
+            ).first()
+            if busy is not None:
+                raise YouTubeJobConflict(
+                    "This video already has an edit in progress. Please wait until it is ready."
+                )
+            conn.execute(
+                insert(_jobs).values(
+                    id=job_id,
+                    user_id=user_id,
+                    status=QUEUED,
+                    tier=original["tier"],
+                    pipeline=original["pipeline"],
+                    mode=original.get("mode") or "standard",
+                    language=original["language"],
+                    prompt=original["prompt"],
+                    target_duration_seconds=original["target_duration_seconds"],
+                    credits_held=0,
+                    credits_captured=False,
+                    estimated_cost_usd=Decimal("0"),
+                    needs_review=False,
+                    plan_json=None,
+                    edited_from_id=original["id"],
+                    edit_request=edit_request,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            row = conn.execute(select(_jobs).where(_jobs.c.id == job_id)).one()
+        return _to_dict(row)
+
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = conn.execute(select(_jobs).where(_jobs.c.id == job_id)).first()
@@ -195,7 +244,8 @@ class YouTubeJobStore:
                 raise YouTubeJobConflict(
                     "This video has already started, so it can no longer be cancelled."
                 )
-            release_step(conn)
+            if job.get("edited_from_id") is None:  # an edit holds nothing (D-106)
+                release_step(conn)
         return _to_dict(updated)
 
     def list_for_user(
@@ -341,9 +391,12 @@ class YouTubeJobStore:
             ).all()
             for row in expired:
                 job = _to_dict(row)
-                paid_risk = job["tier"] == "premium" and job["status"] in (
-                    ASSETS_READY,
-                    RENDERING,
+                is_edit = job.get("edited_from_id") is not None
+                # An edit makes no paid call and holds no credits (D-104, D-106).
+                paid_risk = (
+                    not is_edit
+                    and job["tier"] == "premium"
+                    and job["status"] in (ASSETS_READY, RENDERING)
                 )
                 if paid_risk:
                     conn.execute(
@@ -362,7 +415,8 @@ class YouTubeJobStore:
                             updated_at=now,
                         )
                     )
-                    capture_step_for(job)(conn)
+                    if job.get("edited_from_id") is None:  # an edit holds nothing (D-106)
+                        capture_step_for(job)(conn)
                 elif job["render_attempts"] < max_render_attempts:
                     conn.execute(
                         update(_jobs)
@@ -383,10 +437,16 @@ class YouTubeJobStore:
                             status=FAILED,
                             worker_id=None,
                             lease_expires_at=None,
-                            error="Video worker timed out repeatedly. Credits were released.",
+                            error=(
+                                "The edit took too long and was stopped. Your original video "
+                                "is unchanged; you can try the edit again."
+                                if is_edit
+                                else "Video worker timed out repeatedly. Credits were released."
+                            ),
                             updated_at=now,
                         )
                     )
-                    release_step_for(job)(conn)
+                    if job.get("edited_from_id") is None:
+                        release_step_for(job)(conn)
                 recovered += 1
         return recovered

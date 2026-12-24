@@ -14,10 +14,12 @@ from .scheduler import YouTubeScheduler
 from .schemas import (
     CreateYouTubeJobIn,
     CreateYouTubeScheduleIn,
+    EditYouTubeJobIn,
     YouTubeConfigOut,
     YouTubeJobListOut,
     YouTubeJobOut,
     YouTubeQueueStatsOut,
+    YouTubeScenesOut,
     YouTubeScheduleListOut,
     YouTubeScheduleOut,
 )
@@ -141,6 +143,41 @@ def restore_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJob
 )
 def cancel_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
     return _service(request).cancel_job(user.id, job_id)
+
+
+# D-106: edit a finished video scene by scene. The edit is a new, free video; the original stays.
+@router.get(
+    "/jobs/{job_id}/scenes",
+    response_model=YouTubeScenesOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def list_youtube_scenes(request: Request, user: User, job_id: str) -> YouTubeScenesOut:
+    return _service(request).list_scenes(user.id, job_id)
+
+
+@router.get(
+    "/jobs/{job_id}/scenes/{index}/picture",
+    response_class=FileResponse,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def youtube_scene_picture(request: Request, user: User, job_id: str, index: int) -> FileResponse:
+    path = _service(request).scene_picture(user.id, job_id, index)
+    return FileResponse(
+        path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
+@router.post(
+    "/jobs/{job_id}/edit",
+    response_model=YouTubeJobOut,
+    status_code=202,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def edit_youtube_job(
+    request: Request, user: User, job_id: str, payload: EditYouTubeJobIn
+) -> YouTubeJobOut:
+    service = _service(request)
+    return service.to_out(service.edit_job(user.id, job_id, payload))
 
 
 # ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------

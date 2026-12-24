@@ -86,6 +86,60 @@ class CreateYouTubeJobIn(BaseModel):
         return cleaned
 
 
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
+
+
+class SceneEditIn(BaseModel):
+    """One scene of an edited video (D-106), in its new place. `narration` None keeps the
+    scene's words; `instruction` asks for a change to the scene's animation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_index: int = Field(ge=1)
+    narration: str | None = Field(default=None, max_length=1000)
+    instruction: str | None = Field(default=None, max_length=500)
+
+    @field_validator("narration", "instruction")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+
+class EditYouTubeJobIn(BaseModel):
+    """The scenes of the edited video, in their order (a scene cannot be moved); a scene left
+    out is removed. `video_instruction` is one change for the whole video (D-106)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenes: list[SceneEditIn] = Field(min_length=1, max_length=40)
+    video_instruction: str | None = Field(default=None, max_length=500)
+
+    @field_validator("video_instruction")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+
+class YouTubeSceneOut(BaseModel):
+    index: int
+    start_seconds: float
+    end_seconds: float
+    description: str
+    narration: str
+    # The scene's still picture for the edit page (D-106), served only to the video's owner.
+    picture_url: str
+
+
+class YouTubeScenesOut(BaseModel):
+    scenes: list[YouTubeSceneOut]
+    # False for a video told without a voice: its narration cannot be edited.
+    has_narration: bool
+
+
 class YouTubeProgressStepOut(BaseModel):
     """One step message for the customer (D-101): a fixed text, never a log line."""
 
@@ -116,6 +170,9 @@ class YouTubeJobOut(BaseModel):
     progress: list[YouTubeProgressStepOut] | None = None
     # When the customer archived the video; archived videos are never deleted (D-105).
     archived_at: str | None = None
+    # Scene-by-scene edits (D-106): the video this one edits, and whether this one can be edited.
+    edited_from_id: str | None = None
+    editable: bool = False
     created_at: str
     updated_at: str
 

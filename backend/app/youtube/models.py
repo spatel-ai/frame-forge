@@ -37,9 +37,14 @@ class YouTubeJob(Base):
             "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
             name="ck_youtube_jobs_pipeline",
         ),
-        CheckConstraint("credits_held > 0", name="ck_youtube_jobs_credits_held"),
+        # An edit is free (D-106): only an edit may hold 0 credits.
+        CheckConstraint(
+            "credits_held > 0 OR (edited_from_id IS NOT NULL AND credits_held = 0)",
+            name="ck_youtube_jobs_credits_held",
+        ),
         Index("ix_youtube_jobs_status_created", "status", "created_at"),
         Index("ix_youtube_jobs_user_created", "user_id", "created_at"),
+        Index("ix_youtube_jobs_edited_from", "edited_from_id"),
         Index(
             "ix_youtube_jobs_user_idempotency_key",
             "user_id",
@@ -72,6 +77,15 @@ class YouTubeJob(Base):
     progress: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     # Hidden from the main list, never deleted (D-105).
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Scene-by-scene edits (D-106): the video this one edits, the customer's edit list, and when
+    # this video's recipe (the sources an edit starts from) is deleted.
+    edited_from_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("youtube_jobs.id", ondelete="SET NULL")
+    )
+    # D-106: {"scenes": [...], "video_instruction": ...}; edits queued before 2026-12-24 hold
+    # only the scene list.
+    edit_request: Mapped[dict[str, Any] | list[dict[str, Any]] | None] = mapped_column(JSON)
+    recipe_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)

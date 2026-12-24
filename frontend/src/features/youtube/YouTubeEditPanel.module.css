@@ -1,0 +1,188 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.scenes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scene {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: var(--radius-card);
+  min-width: 0;
+}
+
+/* Phone first: the picture sits above the boxes; from tablet width it sits on the left. */
+.visual {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+}
+
+/* The picture is the scene's Play button: a ▶ sits on it, and pressing it plays the scene here. */
+.cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.cover:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cover:disabled {
+  cursor: default;
+}
+
+.playBadge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--target-min);
+  height: var(--target-min);
+  transform: translate(-50%, -50%);
+  padding-left: 3px;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border: var(--line-width) solid var(--color-line);
+  border-radius: 50%;
+}
+
+.cover:disabled .playBadge {
+  display: none;
+}
+
+.noPicture {
+  color: var(--color-surface);
+  font-size: var(--text-caption-size);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .scene {
+    display: grid;
+    grid-template-columns: minmax(200px, 2fr) minmax(0, 3fr);
+    align-items: start;
+  }
+}
+
+.removed {
+  opacity: 0.6;
+}
+
+.removed .description {
+  text-decoration: line-through;
+}
+
+.removedNote {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: var(--text-caption-size);
+}
+
+.sceneHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sceneNumber {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.sceneTime {
+  color: var(--color-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.description {
+  margin: 0;
+  color: var(--color-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.sceneActions,
+.footerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The save bar stays in reach while the customer scrolls through the scenes. On phones it sits
+   just above the bottom tab bar, which is hidden from tablet width. */
+.footer {
+  position: sticky;
+  bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  background: var(--color-page);
+  border-top: var(--line-width) solid var(--color-line);
+}
+
+.note {
+  margin: 0;
+  color: var(--color-ink-soft);
+  font-size: 0.875rem;
+}
+
+.limit {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 0.875rem;
+}
+
+/* After the base rule, so it wins: no tab bar from tablet width. */
+@media (min-width: 768px) {
+  .footer {
+    bottom: 0;
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  }
+}

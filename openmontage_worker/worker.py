@@ -26,6 +26,7 @@ from sqlalchemy import create_engine, text
 from .claude_auth import claude_credential_note
 from .config import WorkerSettings
 from .progress import JobProgress
+from .recipe import RECIPE_DIR, RecipeMissing, sweep_recipes
 from .runner import render_youtube_job
 from .scaler import DockerComposeBackend, ThresholdScaler
 
@@ -89,6 +90,15 @@ class StandaloneWorker:
             )
         return dict(row) if row else None
 
+    def _load_job(self, job_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(text("SELECT * FROM youtube_jobs WHERE id = :id"), {"id": job_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def _renew_lease(self, job_id: str) -> None:
         now = datetime.now(timezone.utc)
         lease_until = now + timedelta(seconds=self.settings.lease_seconds)
@@ -115,6 +125,8 @@ class StandaloneWorker:
         output_path: Path,
         actual_cost_usd: float,
         plan_json: dict[str, Any] | None = None,
+        *,
+        recipe_saved: bool = False,
     ) -> bool:
         """Save the video and mark the job completed. True when this worker completed it."""
         now = datetime.now(timezone.utc)
@@ -147,6 +159,7 @@ class StandaloneWorker:
                         plan_json = COALESCE(CAST(:plan_json AS json), plan_json),
                         output_file = :output_file,
                         output_key = :output_key,
+                        recipe_expires_at = :recipe_expires_at,
                         worker_id = NULL,
                         lease_expires_at = NULL,
                         updated_at = :now
@@ -158,12 +171,16 @@ class StandaloneWorker:
                     "plan_json": json.dumps(plan_json) if plan_json is not None else None,
                     "output_file": output_file,
                     "output_key": output_key,
+                    "recipe_expires_at": (
+                        now + timedelta(days=self.settings.recipe_days) if recipe_saved else None
+                    ),
                     "now": now,
                     "job_id": job["id"],
                     "worker_id": self.worker_id,
                 },
             )
-            if res.rowcount:
+            # An edit holds no credits and never touches the wallet (D-106).
+            if res.rowcount and not job.get("edited_from_id"):
                 conn.execute(
                     text(
                         """
@@ -232,6 +249,8 @@ class StandaloneWorker:
                     "job_id": job["id"],
                 },
             )
+            if job.get("edited_from_id"):
+                return  # an edit holds no credits and never touches the wallet (D-106)
             if capture_charge:
                 conn.execute(
                     text(
@@ -287,6 +306,9 @@ class StandaloneWorker:
         if job is None:
             return False
         work_dir = self.settings.youtube_dir / job["id"]
+        if job.get("edited_from_id"):
+            # An edit starts from the original video's recipe (D-106).
+            job["edit_source"] = self._load_job(str(job["edited_from_id"]))
         done = threading.Event()
 
         def heartbeat() -> None:
@@ -317,9 +339,13 @@ class StandaloneWorker:
                 outcome.output_path,
                 outcome.actual_cost_usd,
                 plan_json=outcome.plan_json,
+                recipe_saved=outcome.recipe_saved,
             )
             if completed:
-                keep = None if self.settings.s3_bucket else outcome.output_path.name
+                # The video stays unless it is in S3; a recipe stays for later edits (D-106).
+                keep = set() if self.settings.s3_bucket else {outcome.output_path.name}
+                if outcome.recipe_saved:
+                    keep.add(RECIPE_DIR)
                 _clean_work_dir(work_dir, keep=keep)
             log.info(
                 "youtube %s | [5/5] completed in %.0fs, cost $%.4f",
@@ -338,18 +364,34 @@ class StandaloneWorker:
             # The reason is in the FAILED log line; never store raw render output for customers.
             self._fail_job(
                 job,
-                "We could not render this video. Please try again.",
-                capture_charge=(job.get("tier") == "premium"),
+                str(exc)
+                if isinstance(exc, RecipeMissing)
+                else ("We could not render this video. Please try again."),
+                # An edit is free and makes no paid call (D-104, D-106).
+                capture_charge=(job.get("tier") == "premium" and not job.get("edited_from_id")),
             )
             if owned:
-                _clean_work_dir(work_dir, keep=None)
+                _clean_work_dir(work_dir, keep=set())
         finally:
             done.set()
             hb.join(timeout=2)
         return True
 
+    def sweep(self) -> int:
+        """Delete expired recipes and keep all of them under the size limit (D-106)."""
+        return sweep_recipes(
+            self.engine,
+            self.settings.youtube_dir,
+            max_bytes=int(self.settings.recipe_max_gb * 1024**3),
+            now=datetime.now(timezone.utc),
+        )
+
     def run_forever(self) -> None:
+        next_sweep = 0.0
         while not self._stop.is_set():
+            if time.monotonic() >= next_sweep:
+                self.sweep()
+                next_sweep = time.monotonic() + 3600
             try:
                 worked = self.run_once()
             except Exception:
@@ -359,18 +401,19 @@ class StandaloneWorker:
                 self._stop.wait(self.settings.poll_interval_seconds)
 
 
-def _clean_work_dir(work_dir: Path, *, keep: str | None) -> None:
-    """Delete a finished job's working files. `keep` names the one file to keep (the video the
-    backend serves from disk); None deletes the whole folder (the video is in S3, or the job
-    failed and the log line has the reason). Never fails the job: a leftover file is only disk."""
+def _clean_work_dir(work_dir: Path, *, keep: set[str]) -> None:
+    """Delete a finished job's working files. `keep` names what stays: the video the backend
+    serves from disk, and the recipe for later edits (D-106). An empty set deletes the whole
+    folder (the job failed and the log line has the reason, or the video is in S3 and there is no
+    recipe). Never fails the job: a leftover file is only disk."""
     try:
-        if keep is None:
+        if not keep:
             shutil.rmtree(work_dir, ignore_errors=True)
             return
         if not work_dir.is_dir():
             return
         for child in work_dir.iterdir():
-            if child.name == keep:
+            if child.name in keep:
                 continue
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child, ignore_errors=True)

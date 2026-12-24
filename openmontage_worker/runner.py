@@ -28,6 +28,7 @@ from .atelier import (
 from .config import WorkerSettings
 from .live_process import run_live
 from .progress import ProgressFn, no_progress
+from .recipe import RECIPE_DIR, SCENES_FILE, scene_list_problems, timed_scenes
 from .style_guide import check_report_problems
 
 log = logging.getLogger("openmontage_worker")
@@ -52,6 +53,8 @@ class RenderOutcome:
     render_runtime: str
     paid_step_attempted: bool = False
     plan_json: dict[str, Any] | None = None
+    # A recipe was left in work_dir/recipe for later edits (D-106).
+    recipe_saved: bool = False
 
 
 def build_edit_decisions(
@@ -350,6 +353,11 @@ def render_youtube_job(
             plan_json=existing_plan,
         )
 
+    if job.get("edited_from_id"):
+        from .edit_render import render_edit  # imports this module
+
+        return render_edit(job, job.get("edit_source"), work_dir, settings, progress)
+
     if mode == "studio":
         return _render_with_agent(
             job, work_dir, settings, output_path, target_duration, tag, progress=progress
@@ -472,12 +480,21 @@ def render_youtube_job(
                 )
                 repair = (atelier.index_html, exc.problems)
         total_cost = round(plan_cost + llm_cost + tts_cost + spent, 4)
+        # Keep the page and its voice as the recipe for later edits (D-106).
+        shutil.rmtree(work_dir / RECIPE_DIR, ignore_errors=True)
+        (work_dir / "hyperframes").rename(work_dir / RECIPE_DIR)
         return RenderOutcome(
             output_path=output_path,
             actual_cost_usd=total_cost,
             render_runtime=settings.render_runtime,
             paid_step_attempted=paid_step,
-            plan_json=plan,
+            plan_json={
+                **plan,
+                "scenes": timed_scenes(scenes),
+                "editable": True,
+                "voice_file": f"assets/{audio_path.name}",
+            },
+            recipe_saved=True,
         )
 
     edit_decisions, asset_manifest = build_edit_decisions(
@@ -604,11 +621,31 @@ def _render_with_agent(
         remotion_cache_max_gb=settings.remotion_cache_max_gb,
         cinematic_gl=cinematic_gl,
         progress=progress,
+        recipe_dir=work_dir / RECIPE_DIR,
     )
+    plan, recipe_saved = _checked_agent_recipe(plan, work_dir / RECIPE_DIR, narration, seconds, tag)
     return RenderOutcome(
         output_path=output_path,
         actual_cost_usd=round(narration_cost + tts_cost + agent.cost_usd, 4),
         render_runtime="remotion",
         paid_step_attempted=job.get("tier") == "premium",
         plan_json=plan,
+        recipe_saved=recipe_saved,
     )
+
+
+def _checked_agent_recipe(
+    plan: dict[str, Any], recipe: Path, narration: str, seconds: float, tag: str
+) -> tuple[dict[str, Any], bool]:
+    """Read the agent's scene list from the recipe. A good one makes the video editable; a
+    missing or wrong one never fails the video, it only drops the recipe (D-106)."""
+    try:
+        scenes = json.loads((recipe / "project" / SCENES_FILE).read_text(encoding="utf-8"))
+        problems = scene_list_problems(scenes, narration=narration, video_seconds=seconds)
+    except (OSError, ValueError) as exc:
+        scenes, problems = None, [f"no readable {SCENES_FILE} ({type(exc).__name__})"]
+    if problems:
+        log.warning("%s | not editable, the scene list is not usable: %s", tag, "; ".join(problems))
+        shutil.rmtree(recipe, ignore_errors=True)
+        return {**plan, "editable": False}, False
+    return {**plan, "scenes": scenes, "editable": True}, True

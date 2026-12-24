@@ -365,4 +365,17 @@ const youtubeJobAction = (id: string, action: 'archive' | 'restore' | 'cancel') 
 export const archiveYouTubeJob = (id: string) => youtubeJobAction(id, 'archive')
 export const restoreYouTubeJob = (id: string) => youtubeJobAction(id, 'restore')
 export const cancelYouTubeJob = (id: string) => youtubeJobAction(id, 'cancel')
+// D-106: a finished video is edited scene by scene; the edit is a new, free video.
+export type YouTubeScenes = components['schemas']['YouTubeScenesOut']
+export type YouTubeScene = components['schemas']['YouTubeSceneOut']
+export type SceneEdit = components['schemas']['SceneEditIn']
+export const getYouTubeScenes = (id: string) =>
+  request<YouTubeScenes>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/scenes`)
+export type EditYouTubeJobBody = components['schemas']['EditYouTubeJobIn']
+export const editYouTubeJob = (id: string, body: EditYouTubeJobBody) =>
+  request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 

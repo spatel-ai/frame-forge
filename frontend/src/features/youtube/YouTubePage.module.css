@@ -135,3 +135,28 @@
   font-weight: var(--text-title-weight);
   color: var(--color-primary);
 }
+
+/* The Edit action is a link to the edit page (D-106), drawn like the quiet buttons beside it. */
+.editLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  color: var(--color-primary);
+  text-decoration: none;
+  border-radius: var(--radius-control);
+}
+
+@media (hover: hover) {
+  .editLink:hover {
+    background: var(--color-primary-soft);
+  }
+}
+
+.editLink:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

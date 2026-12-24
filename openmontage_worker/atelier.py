@@ -348,6 +348,29 @@ def write_workspace(work_dir: Path, audio_path: Path, index_html: str) -> Path:
     return workspace
 
 
+def atelier_cuts(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The compose step's cuts for an Atelier page: one per scene, laid end to end."""
+    cuts: list[dict[str, Any]] = []
+    cursor = 0.0
+    for idx, scene in enumerate(scenes, start=1):
+        dur = float(scene.get("duration_seconds") or 5.0)
+        in_s = round(cursor, 3)
+        out_s = round(cursor + dur, 3)
+        cuts.append(
+            {
+                "id": f"cut_{idx}",
+                "scene_id": f"scene_{idx}",
+                "type": "composition",
+                "in_seconds": in_s,
+                "out_seconds": out_s,
+                "text": str(scene.get("on_screen_text") or ""),
+                "narration": str(scene.get("narration") or ""),
+            }
+        )
+        cursor = out_s
+    return cuts
+
+
 def build_atelier_workspace_sync(
     *,
     job: dict[str, Any],
@@ -370,24 +393,7 @@ def build_atelier_workspace_sync(
         min(audio_duration, total_duration) if audio_duration > 0 else total_duration, 3
     )
 
-    cuts: list[dict[str, Any]] = []
-    cursor = 0.0
-    for idx, scene in enumerate(scenes, start=1):
-        dur = float(scene.get("duration_seconds") or 5.0)
-        in_s = round(cursor, 3)
-        out_s = round(cursor + dur, 3)
-        cuts.append(
-            {
-                "id": f"cut_{idx}",
-                "scene_id": f"scene_{idx}",
-                "type": "composition",
-                "in_seconds": in_s,
-                "out_seconds": out_s,
-                "text": str(scene.get("on_screen_text") or ""),
-                "narration": str(scene.get("narration") or ""),
-            }
-        )
-        cursor = out_s
+    cuts = atelier_cuts(scenes)
 
     assets = [{"id": "narration_audio", "type": "audio", "path": str(audio_path)}]
     if not claude_cli:

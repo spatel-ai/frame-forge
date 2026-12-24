@@ -516,7 +516,11 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     assert len(composes) == 2
     assert composes[1]["edit_decisions"]["composition_mode"] == "atelier"  # type: ignore[index]
     assert rendered_pages[-1] == page  # the page that was rendered (the folder is cleaned after)
-    assert [p.name for p in (tmp_path / "youtube" / job["id"]).iterdir()] == ["final.mp4"]
+    # The video and its recipe (the page and voice, for later edits, D-106) stay.
+    assert sorted(p.name for p in (tmp_path / "youtube" / job["id"]).iterdir()) == [
+        "final.mp4",
+        "recipe",
+    ]
     assert voice_in_assets[-1] is True  # the voice was in the page's assets at render time
 
     # Claude off: the job fails with a plain message and the standard-tier hold is returned.
@@ -648,9 +652,9 @@ def test_atelier_call_has_its_own_longer_time_limit(monkeypatch):
 def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     database_url, tmp_path, monkeypatch
 ):
-    """Disk cleanup (agreed 2026-12-18): a completed job keeps only final.mp4; once the video is in
-    S3 the local folder goes too, deleted only after the upload; a failed job leaves no folder;
-    a job whose lease another worker took over is never touched."""
+    """Disk cleanup (agreed 2026-12-18): a completed job keeps final.mp4 (and its recipe, D-106);
+    once the video is in S3 the local video goes too, deleted only after the upload; a failed job
+    leaves no folder; a job whose lease another worker took over is never touched."""
     import openmontage_worker.worker as worker_mod
     from openmontage_worker.runner import RenderOutcome
 
@@ -659,6 +663,7 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     settings = Settings(database_url=database_url, data_dir=tmp_path, youtube_worker_mode="mock")
     service = YouTubeService(settings, engine, MockProvider(settings))
     fail_next: list[bool] = []
+    with_recipe: list[bool] = []
 
     def fake_render(job, work_dir, _settings, _progress=None):
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -666,10 +671,14 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
         (work_dir / "compose_inputs.json").write_text("{}")
         (work_dir / "hyperframes").mkdir(exist_ok=True)
         (work_dir / "hyperframes" / "index.html").write_text("<html></html>")
+        saved = bool(with_recipe)
+        if saved:
+            (work_dir / "recipe").mkdir(exist_ok=True)
+            (work_dir / "recipe" / "index.html").write_text("<html></html>")
         if fail_next and fail_next.pop():
             raise RuntimeError("render broke")
         (work_dir / "final.mp4").write_bytes(b"video")
-        return RenderOutcome(work_dir / "final.mp4", 0.0, "mock")
+        return RenderOutcome(work_dir / "final.mp4", 0.0, "mock", recipe_saved=saved)
 
     monkeypatch.setattr(worker_mod, "render_youtube_job", fake_render)
 
@@ -718,7 +727,23 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     assert service.store.get(job_id)["status"] == FAILED
     assert not (tmp_path / "youtube" / job_id).exists()
 
-    # 5. Lease taken over by another worker: this worker leaves the folder alone.
+    # 5. D-106: a recipe kept for edits stays next to the video, and alone when the video is in
+    # S3; a failed render keeps no recipe.
+    monkeypatch.setattr(worker_mod, "_build_s3_client", lambda _region: FakeS3())
+    with_recipe.append(True)
+    job_id = run(local)
+    assert sorted(p.name for p in (tmp_path / "youtube" / job_id).iterdir()) == [
+        "final.mp4",
+        "recipe",
+    ]
+    job_id = run(with_s3)
+    assert sorted(p.name for p in (tmp_path / "youtube" / job_id).iterdir()) == ["recipe"]
+    fail_next.append(True)
+    job_id = run(local)
+    assert not (tmp_path / "youtube" / job_id).exists()
+    with_recipe.clear()
+
+    # 6. Lease taken over by another worker: this worker leaves the folder alone.
     monkeypatch.setattr(StandaloneWorker, "_owns", lambda _self, _job_id: False)
     fail_next.append(True)
     job_id = run(local)
