@@ -891,7 +891,7 @@
       },
       "EditYouTubeJobIn": {
         "additionalProperties": false,
-        "description": "The scenes of the edited video, in their new order; a scene left out is removed.",
+        "description": "The scenes of the edited video, in their order (a scene cannot be moved); a scene left\nout is removed. `video_instruction` is one change for the whole video (D-106).",
         "properties": {
           "scenes": {
             "items": {
@@ -901,6 +901,18 @@
             "minItems": 1,
             "title": "Scenes",
             "type": "array"
+          },
+          "video_instruction": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Instruction"
           }
         },
         "required": [
@@ -3121,6 +3133,10 @@
             "title": "Narration",
             "type": "string"
           },
+          "picture_url": {
+            "title": "Picture Url",
+            "type": "string"
+          },
           "start_seconds": {
             "title": "Start Seconds",
             "type": "number"
@@ -3131,7 +3147,8 @@
           "start_seconds",
           "end_seconds",
           "description",
-          "narration"
+          "narration",
+          "picture_url"
         ],
         "title": "YouTubeSceneOut",
         "type": "object"
@@ -6592,6 +6609,80 @@
           }
         },
         "summary": "List Youtube Scenes",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture": {
+      "get": {
+        "operationId": "youtube_scene_picture_api_v1_youtube_jobs__job_id__scenes__index__picture_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Youtube Scene Picture",
         "tags": [
           "youtube"
         ]

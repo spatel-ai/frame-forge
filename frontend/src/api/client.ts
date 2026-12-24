@@ -371,7 +371,8 @@ export type YouTubeScene = components['schemas']['YouTubeSceneOut']
 export type SceneEdit = components['schemas']['SceneEditIn']
 export const getYouTubeScenes = (id: string) =>
   request<YouTubeScenes>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/scenes`)
-export const editYouTubeJob = (id: string, body: { scenes: SceneEdit[] }) =>
+export type EditYouTubeJobBody = components['schemas']['EditYouTubeJobIn']
+export const editYouTubeJob = (id: string, body: EditYouTubeJobBody) =>
   request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/edit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -31,6 +31,7 @@ from .recipe import (
     RECIPE_DIR,
     RecipeMissing,
     apply_edits,
+    edit_parts,
     needs_new_voice,
     recipe_dir,
     retime,
@@ -116,6 +117,7 @@ def edit_page_sync(
     timeout_seconds: float,
     problems: list[str] | None = None,
     previous_answer: str = "",
+    video_instruction: str | None = None,
 ) -> str:
     """One Claude call that edits the kept page; the answer passes the same page checks as a new
     page, with one repair round."""
@@ -131,7 +133,14 @@ def edit_page_sync(
                 f'- Audio Element: <audio id="nar-0" data-start="0" '
                 f'data-duration="{min(audio_seconds, total) if audio_seconds else total:g}" '
                 f'data-track-index="2" src="{audio_rel_src}" data-volume="1"></audio>\n'
-                f"- New scene list:\n<scenes>\n{_scene_brief(scenes)}\n</scenes>\n\n"
+                + (
+                    f"- Change for the whole video: {video_instruction}\n"
+                    "  Apply it to every scene, together with each scene's own instruction. "
+                    "Keep each scene's narration, times and order.\n"
+                    if video_instruction
+                    else ""
+                )
+                + f"- New scene list:\n<scenes>\n{_scene_brief(scenes)}\n</scenes>\n\n"
                 f"The page to edit:\n<page>\n{old_html}\n</page>\n\n"
                 "Return ONLY the complete edited HTML document."
             ),
@@ -183,7 +192,8 @@ def _edit_standard(
     if not page_file.is_file():
         raise RecipeMissing(EXPIRED_MESSAGE)
     scenes = list(plan.get("scenes") or [])
-    edited = apply_edits(scenes, list(job.get("edit_request") or []))
+    scene_edits, video_instruction = edit_parts(job.get("edit_request"))
+    edited = apply_edits(scenes, scene_edits, video_instruction=video_instruction)
     kept_voice = source / str(plan.get("voice_file") or "")
     voice = _voice(job, scenes, edited, kept_voice, work_dir, settings, progress)
     if voice is None:
@@ -206,6 +216,7 @@ def _edit_standard(
             timeout_seconds=settings.claude_atelier_timeout_seconds,
             problems=problems or None,
             previous_answer=page,
+            video_instruction=video_instruction,
         )
         write_workspace(work_dir, voice, page)
         progress("Rendering the video")
@@ -308,7 +319,8 @@ def _edit_with_agent(
         lock_data_dir(settings.data_dir)
     plan = original.get("plan_json") or {}
     scenes = list(plan.get("scenes") or [])
-    edited = apply_edits(scenes, list(job.get("edit_request") or []))
+    scene_edits, video_instruction = edit_parts(job.get("edit_request"))
+    edited = apply_edits(scenes, scene_edits, video_instruction=video_instruction)
     kept_voice = next(iter(sorted(source.glob("narration.*"))), None)
     voice = _voice(job, scenes, edited, kept_voice, work_dir, settings, progress)
     seconds = media_duration_seconds(voice) if voice is not None else 0.0
@@ -343,6 +355,7 @@ def _edit_with_agent(
             previous_composer=composer if composer.is_dir() else None,
             previous_project_id=project_id_for(str(original["id"])),
             scenes=timed,
+            video_instruction=video_instruction,
         ),
     )
     new_plan, recipe_saved = _checked_agent_recipe(

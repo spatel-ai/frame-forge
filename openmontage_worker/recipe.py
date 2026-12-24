@@ -157,12 +157,25 @@ class RecipeMissing(RuntimeError):
 EXPIRED_MESSAGE = "The original video's source has expired, so it can no longer be edited."
 
 
+def edit_parts(edit_request: Any) -> tuple[list[dict[str, Any]], str | None]:
+    """The stored edit's scene list and its change for the whole video (D-106). Edits queued
+    before 2026-12-24 store only the scene list."""
+    if isinstance(edit_request, dict):
+        wanted = str(edit_request.get("video_instruction") or "").strip()
+        return list(edit_request.get("scenes") or []), wanted or None
+    return list(edit_request or []), None
+
+
 def apply_edits(
-    scenes: list[dict[str, Any]], edit_request: list[dict[str, Any]]
+    scenes: list[dict[str, Any]],
+    edit_request: list[dict[str, Any]],
+    *,
+    video_instruction: str | None = None,
 ) -> list[dict[str, Any]]:
     """The edited video's scenes, in the requested order: each is the original scene with its
     `source_index`, its new or old `narration`, an `instruction` (or None), `changed` and
-    `words_changed` (its narration is different from before)."""
+    `words_changed` (its narration is different from before). A change for the whole video
+    marks every scene changed."""
     out: list[dict[str, Any]] = []
     for item in edit_request:
         source = dict(scenes[int(item["source_index"]) - 1])
@@ -174,7 +187,9 @@ def apply_edits(
                 "source_index": int(item["source_index"]),
                 "narration": new_words if new_words is not None else source.get("narration", ""),
                 "instruction": instruction,
-                "changed": new_words is not None or instruction is not None,
+                "changed": new_words is not None
+                or instruction is not None
+                or video_instruction is not None,
                 "words_changed": new_words is not None
                 and _squash(new_words) != _squash(str(source.get("narration") or "")),
             }

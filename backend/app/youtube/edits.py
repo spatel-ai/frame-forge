@@ -64,9 +64,11 @@ VOICE_MAX_CHARS = 800
 
 def validate_edit(
     scenes: list[dict[str, Any]], edit: EditYouTubeJobIn, *, has_narration: bool
-) -> list[dict[str, Any]]:
-    """The edit list to store, `[{source_index, narration, instruction}]` in the new order, or a
-    422 naming the `scenes` field. A scene left out is removed."""
+) -> dict[str, Any]:
+    """The edit to store, `{"scenes": [{source_index, narration, instruction}],
+    "video_instruction"}`, or a 422 naming the `scenes` field. A scene left out is removed;
+    scenes keep their order, since their words follow each other and a moved scene would break
+    the story."""
     count = len(scenes)
     seen: set[int] = set()
     stored: list[dict[str, Any]] = []
@@ -76,6 +78,11 @@ def validate_edit(
             raise _refuse(f"Scene {item.source_index} does not exist; this video has {count}.")
         if item.source_index in seen:
             raise _refuse(f"Scene {item.source_index} is listed twice.")
+        if stored and item.source_index < stored[-1]["source_index"]:
+            raise _refuse(
+                "Scenes can't be moved, because the story would no longer fit together. "
+                "You can remove a scene."
+            )
         seen.add(item.source_index)
         narration = item.narration
         if narration is not None:
@@ -92,10 +99,13 @@ def validate_edit(
                 "instruction": item.instruction,
             }
         )
-    if [s["source_index"] for s in stored] != list(range(1, count + 1)):
+    if len(stored) != count or edit.video_instruction is not None:
         changed = True
     if not changed:
-        raise _refuse("Nothing was changed. Change, move or remove a scene first.")
+        raise _refuse(
+            "Nothing was changed. Change a scene, remove one, or describe a change for the whole "
+            "video first."
+        )
     if has_narration:
         spoken = " ".join(
             (s["narration"] or scenes[s["source_index"] - 1]["narration"]).strip() for s in stored
@@ -105,4 +115,4 @@ def validate_edit(
                 f"The narration is too long for the voice: at most {VOICE_MAX_CHARS} characters "
                 "in all. Shorten some scenes' words."
             )
-    return stored
+    return {"scenes": stored, "video_instruction": edit.video_instruction}

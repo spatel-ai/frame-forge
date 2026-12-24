@@ -200,8 +200,8 @@ def test_scenes_route_lists_the_scenes_of_an_editable_video(database_url, tmp_pa
 
 
 def test_edit_route_queues_a_free_edit_and_keeps_the_original(database_url, tmp_path):
-    """D-106: an edit is queued as a new free video; the list order is the new order and a scene
-    left out is removed; the original is untouched; a second edit waits for the first."""
+    """D-106: an edit is queued as a new free video; a scene left out is removed; the original
+    is untouched; a second edit waits for the first."""
     from app.youtube.schemas import EditYouTubeJobIn
 
     engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
@@ -216,17 +216,20 @@ def test_edit_route_queues_a_free_edit_and_keeps_the_original(database_url, tmp_
         EditYouTubeJobIn.model_validate(
             {
                 "scenes": [
-                    {"source_index": 2, "narration": "  New words here.  "},
-                    {"source_index": 1},
+                    {"source_index": 1, "narration": "  New words here.  "},
+                    {"source_index": 3},
                 ]
             }
         ),
     )
     assert edit["edited_from_id"] == job["id"] and edit["credits_held"] == 0
-    assert edit["edit_request"] == [
-        {"source_index": 2, "narration": "New words here.", "instruction": None},
-        {"source_index": 1, "narration": None, "instruction": None},
-    ]
+    assert edit["edit_request"] == {
+        "scenes": [
+            {"source_index": 1, "narration": "New words here.", "instruction": None},
+            {"source_index": 3, "narration": None, "instruction": None},
+        ],
+        "video_instruction": None,
+    }
     assert service.to_out(edit).edited_from_id == job["id"]
     assert service.store.get(job["id"]) == before
     again = _api_error(
@@ -248,11 +251,13 @@ def test_edit_route_queues_a_free_edit_and_keeps_the_original(database_url, tmp_
         ([{"source_index": 1, "narration": "Every morning the bees leave."},
           {"source_index": 2}, {"source_index": 3}], True),
         ([{"source_index": 1, "narration": "Words for a silent video."}], False),
+        ([{"source_index": 2}, {"source_index": 1}, {"source_index": 3}], True),
     ],
 )  # fmt: skip
 def test_edit_validation_refuses_bad_lists(database_url, tmp_path, scenes, narration):
     """D-106 (Review Focus 1, 4): no scene left, a scene twice, a scene that does not exist, no
-    change at all, or narration for a video without a voice are refused, naming the field."""
+    change at all, narration for a video without a voice, or scenes in a new order are refused,
+    naming the field."""
     from app.youtube.schemas import EditYouTubeJobIn
 
     engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
@@ -810,7 +815,7 @@ def test_edit_of_an_expired_original_fails_with_a_plain_message(
     edit = service.edit_job(
         "u-ed",
         original["id"],
-        EditYouTubeJobIn.model_validate({"scenes": [{"source_index": 2}, {"source_index": 1}]}),
+        EditYouTubeJobIn.model_validate({"scenes": [{"source_index": 2}]}),
     )
     shutil.rmtree(tmp_path / "youtube" / original["id"] / "recipe")
     entries = _ledger_count(engine)
@@ -1105,3 +1110,227 @@ def test_sweep_never_deletes_a_recipe_an_unfinished_edit_needs(database_url, tmp
     assert sweep_recipes(engine, tmp_path / "youtube", max_bytes=1500, now=now) == 1
     assert not (tmp_path / "youtube" / ids[0] / "recipe").exists()
     assert (tmp_path / "youtube" / ids[1] / "recipe").is_dir()
+
+
+# ---- The edit page: a picture of every scene (D-106) ----------------------------------------
+
+
+def _video_on_disk(engine, service, job_id: str) -> Path:
+    """A real 30 s video (tiny, test pattern) as the job's finished file."""
+    import subprocess
+
+    folder = service.job_dir(job_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "final.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+         "-i", "testsrc=size=160x90:rate=5", "-t", "30", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )  # fmt: skip
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE youtube_jobs SET output_file = 'final.mp4' WHERE id = :id"), {"id": job_id}
+        )
+    return path
+
+
+def test_scene_picture_is_made_once_from_the_middle_of_the_scene(
+    database_url, tmp_path, monkeypatch
+):
+    """D-106 edit page: each scene's picture is a JPEG from the middle of the scene, made once
+    and saved; the scene list gives its address; only the owner of an editable video gets it."""
+    from app.youtube import scene_pictures
+
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-p", 500)
+    job = _completed_original(engine, service, "u-p")
+    _make_editable(engine, job["id"])
+    _video_on_disk(engine, service, job["id"])
+
+    scenes = service.list_scenes("u-p", job["id"]).scenes
+    assert scenes[1].picture_url == f"/api/v1/youtube/jobs/{job['id']}/scenes/2/picture"
+
+    seen: list[float] = []
+    real = scene_pictures.make_scene_picture
+    monkeypatch.setattr(
+        scene_pictures,
+        "make_scene_picture",
+        lambda src, at, out: seen.append(at) or real(src, at, out),
+    )
+    path = service.scene_picture("u-p", job["id"], 2)
+    assert path == service.job_dir(job["id"]) / "scene-pictures" / "2.jpg"
+    assert path.read_bytes()[:2] == b"\xff\xd8" and seen == [15.0]
+
+    assert service.scene_picture("u-p", job["id"], 2) == path
+    assert seen == [15.0]  # the saved picture is reused
+
+    assert _api_error(service.scene_picture, "u-p", job["id"], 0).code == "scene_not_found"
+    assert _api_error(service.scene_picture, "u-p", job["id"], 4).code == "scene_not_found"
+    assert _api_error(service.scene_picture, "someone-else", job["id"], 1).code == "job_not_found"
+    _make_editable(engine, job["id"], days=-1)
+    assert _api_error(service.scene_picture, "u-p", job["id"], 1).code == "job_not_editable"
+
+
+def test_scene_picture_without_ffmpeg_or_video_is_a_plain_404(database_url, tmp_path, monkeypatch):
+    """D-106 edit page: no ffmpeg, or no video file, gives `scene_picture_unavailable`; nothing
+    half-written is left behind."""
+    from app.youtube import scene_pictures
+
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-n", 500)
+    job = _completed_original(engine, service, "u-n")
+    _make_editable(engine, job["id"])
+    assert (
+        _api_error(service.scene_picture, "u-n", job["id"], 1).code == "scene_picture_unavailable"
+    )
+
+    _video_on_disk(engine, service, job["id"])
+    monkeypatch.setattr(scene_pictures.shutil, "which", lambda name: None)
+    err = _api_error(service.scene_picture, "u-n", job["id"], 1)
+    assert err.code == "scene_picture_unavailable" and err.status_code == 404
+    assert not list((service.job_dir(job["id"]) / "scene-pictures").glob("*"))
+
+
+def test_scene_picture_of_a_video_kept_in_s3_reads_the_signed_link(database_url, tmp_path):
+    """D-106 edit page: with S3 on, the worker deletes the local video (D-075), so the picture
+    is taken from the storage's signed link."""
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-3", 500)
+    job = _completed_original(engine, service, "u-3")
+    _make_editable(engine, job["id"])
+    video = _video_on_disk(engine, service, job["id"])
+    remote = video.rename(tmp_path / "in-the-bucket.mp4")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE youtube_jobs SET output_file = NULL, output_key = 'k/final.mp4' "
+                "WHERE id = :id"
+            ),
+            {"id": job["id"]},
+        )
+
+    class FakeStorage:
+        def url(self, key: str, filename: str | None = None) -> str:
+            assert key == "k/final.mp4"
+            return str(remote)
+
+    service.storage = FakeStorage()  # type: ignore[assignment]
+    assert service.scene_picture("u-3", job["id"], 3).read_bytes()[:2] == b"\xff\xd8"
+
+
+# ---- Scenes keep their order; one change for the whole video (D-106) -------------------------
+
+
+def test_scenes_can_be_removed_but_never_moved(database_url, tmp_path):
+    """D-106: moving scenes would break the story (its words follow each other), so an edit
+    that changes the order is refused with a plain message; removing a scene is still fine."""
+    from app.youtube.schemas import EditYouTubeJobIn
+
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-o", 500)
+    job = _completed_original(engine, service, "u-o")
+    _make_editable(engine, job["id"])
+    moved = EditYouTubeJobIn.model_validate(
+        {"scenes": [{"source_index": 1}, {"source_index": 3}, {"source_index": 2}]}
+    )
+    err = _api_error(service.edit_job, "u-o", job["id"], moved)
+    assert err.status_code == 422
+    assert (
+        err.detail == "Scenes can't be moved, because the story would no longer fit together. "
+        "You can remove a scene."
+    )
+    removed = EditYouTubeJobIn.model_validate(
+        {"scenes": [{"source_index": 1}, {"source_index": 3}]}
+    )
+    assert (
+        service.edit_job("u-o", job["id"], removed)["edit_request"]["scenes"][1]["source_index"]
+        == 3
+    )
+
+
+def test_a_change_for_the_whole_video_is_an_edit_on_its_own(database_url, tmp_path):
+    """D-106: one change for the whole video (a character, colours, the camera everywhere) is
+    an edit even when no scene changed; it is cleaned like the other texts and limited to 500
+    characters."""
+    from app.youtube.schemas import EditYouTubeJobIn
+
+    engine, service = _service(database_url, tmp_path, youtube_in_process_worker=False)
+    _seed_user(engine, "u-w2", 500)
+    job = _completed_original(engine, service, "u-w2")
+    _make_editable(engine, job["id"])
+    unchanged = [{"source_index": n} for n in (1, 2, 3)]
+
+    edit = service.edit_job(
+        "u-w2",
+        job["id"],
+        EditYouTubeJobIn.model_validate(
+            {"scenes": unchanged, "video_instruction": "  Make every bee   blue.  "}
+        ),
+    )
+    assert edit["edit_request"]["video_instruction"] == "Make every bee blue."
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        EditYouTubeJobIn.model_validate({"scenes": unchanged, "video_instruction": "x" * 501})
+    blank = EditYouTubeJobIn.model_validate({"scenes": unchanged, "video_instruction": "   "})
+    assert blank.video_instruction is None
+
+
+def test_apply_edits_marks_every_scene_changed_for_a_whole_video_change():
+    """D-106: the worker reads both the old stored list and the new form, and a change for the
+    whole video marks every scene changed (each keeps its own instruction)."""
+    from openmontage_worker.recipe import apply_edits, edit_parts
+
+    scenes = [dict(s) for s in _SCENES]
+    old_form = [{"source_index": 1, "narration": None, "instruction": "spin"}]
+    assert edit_parts(old_form) == (old_form, None)
+    new_form = {"scenes": old_form, "video_instruction": "Make every bee blue."}
+    assert edit_parts(new_form) == (old_form, "Make every bee blue.")
+    assert edit_parts(None) == ([], None)
+
+    items = [{"source_index": n, "narration": None, "instruction": None} for n in (1, 2, 3)]
+    items[1]["instruction"] = "zoom in"
+    edited = apply_edits(scenes, items, video_instruction="Make every bee blue.")
+    assert [e["changed"] for e in edited] == [True, True, True]
+    assert [e["words_changed"] for e in edited] == [False, False, False]
+    assert edited[1]["instruction"] == "zoom in"
+    assert [e["changed"] for e in apply_edits(scenes, items)] == [False, True, False]
+
+
+def test_the_whole_video_change_reaches_claude_and_the_agent(database_url, tmp_path, monkeypatch):
+    """D-106: a Standard edit sends the whole-video change with every scene marked changed, and
+    the agent's brief carries it too."""
+    import json as _json
+
+    from openmontage_worker.agent_render import build_agent_edit_section
+
+    from app.youtube.schemas import EditYouTubeJobIn
+
+    engine, service, make_worker, calls, original = _finished_standard_video(
+        database_url, tmp_path, monkeypatch, [_page(2, marker="<b>blue</b>")]
+    )
+    edit = service.edit_job(
+        "u-ed",
+        original["id"],
+        EditYouTubeJobIn.model_validate(
+            {
+                "scenes": [{"source_index": 1}, {"source_index": 2}],
+                "video_instruction": "Make everything blue.",
+            }
+        ),
+    )
+    assert make_worker().run_once() is True
+    assert service.store.get(edit["id"])["status"] == "completed"
+    request = calls[2]["messages"][0]["content"]
+    assert "Change for the whole video: Make everything blue." in request
+    sent = _json.loads(request.split("<scenes>")[1].split("</scenes>")[0])
+    assert [s["changed"] for s in sent] == [True, True]
+
+    section = build_agent_edit_section(
+        previous_project=tmp_path / "p",
+        previous_composer=None,
+        previous_project_id="ff-old",
+        scenes=[dict(_GOOD_SCENES[0], source_index=1, changed=True, instruction=None)],
+        video_instruction="Make everything blue.",
+    )
+    assert "Change for the whole video: Make everything blue." in section

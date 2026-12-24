@@ -124,7 +124,7 @@ class YouTubeJobStore:
         job_id: str,
         original: dict[str, Any],
         user_id: str,
-        edit_request: list[dict[str, Any]],
+        edit_request: dict[str, Any] | list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Queue a free edit of `original` (D-106): a new row that copies how the original was
         made, holds 0 credits and never touches the wallet. One edit of a video at a time: the

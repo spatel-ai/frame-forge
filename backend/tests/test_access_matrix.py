@@ -320,6 +320,23 @@ ROWS: list[Row] = [
     # D-106: the seeded video keeps no recipe, so it has no scenes and cannot be edited.
     Row("GET", "/api/v1/youtube/jobs/{job_id}/scenes", "owner", 409, "job_not_editable"),
     Row("POST", "/api/v1/youtube/jobs/{job_id}/edit", "owner", 409, "job_not_editable"),
+    Row(
+        "GET",
+        "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture",
+        "owner",
+        409,
+        "job_not_editable",
+    ),
+    *[
+        Row(
+            "GET",
+            "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture",
+            actor,
+            404,
+            "job_not_found",
+        )
+        for actor in ("other", "admin")
+    ],
     *[
         Row(method, f"/api/v1/youtube/jobs/{{job_id}}/{action}", actor, 404, "job_not_found")
         for method, action in (("GET", "scenes"), ("POST", "edit"))
@@ -350,6 +367,7 @@ ROWS: list[Row] = [
             ("POST", "/api/v1/youtube/jobs/{job_id}/cancel"),
             ("GET", "/api/v1/youtube/jobs/{job_id}/scenes"),
             ("POST", "/api/v1/youtube/jobs/{job_id}/edit"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture"),
         )
     ],
     # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
@@ -689,7 +707,7 @@ def test_access_matrix(world: World, row: Row) -> None:
     404, never 403."""
     path = row.path
     if row.path.startswith("/api/v1/youtube/"):
-        path = path.replace("{job_id}", world.yt_job)
+        path = path.replace("{job_id}", world.yt_job).replace("{index}", "1")
         path = path.replace("{schedule_id}", world.yt_schedule)
     elif row.job is not None:
         path = row.path.format(job_id=world.jobs[row.job])

@@ -23,7 +23,6 @@ import { Card, ExpandableText, Tabs } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
 import { JobProgress } from './JobProgress'
-import { YouTubeEditPanel } from './YouTubeEditPanel'
 import styles from './YouTubePage.module.css'
 
 const ACTIVE_STATUSES = new Set(['queued', 'planning', 'assets_ready', 'rendering', 'uploading'])
@@ -189,8 +188,6 @@ export default function YouTubePage() {
       setActionError(errMsg(err))
     },
   })
-  // D-106: one edit panel open at a time, under its video.
-  const [editingId, setEditingId] = useState<string | null>(null)
   const busyWith = (id: string, action: JobAction) =>
     act.isPending && act.variables?.id === id && act.variables.action === action
 
@@ -245,14 +242,10 @@ export default function YouTubePage() {
       return (
         <>
           {job.editable && (
-            <Button
-              variant="quiet"
-              disabled={act.isPending}
-              aria-expanded={editingId === job.id}
-              onClick={() => setEditingId((cur) => (cur === job.id ? null : job.id))}
-            >
+            // D-106: editing happens on its own page, with a picture of every scene.
+            <Link className={styles.editLink} to={`/youtube/${encodeURIComponent(job.id)}/edit`}>
               Edit
-            </Button>
+            </Link>
           )}
         <Button
           variant="quiet"
@@ -321,18 +314,6 @@ export default function YouTubePage() {
             </div>
           )}
 
-          {editingId === job.id && (
-            <YouTubeEditPanel
-              job={job}
-              onClose={() => setEditingId(null)}
-              onQueued={() => {
-                setEditingId(null)
-                setListTab('current')
-                void queryClient.invalidateQueries({ queryKey: youtubeJobsKey })
-                void queryClient.invalidateQueries({ queryKey: youtubeQueueStatsKey })
-              }}
-            />
-          )}
         </div>
       </Card>
     )

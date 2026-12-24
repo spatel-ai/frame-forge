@@ -82,7 +82,9 @@ class YouTubeJob(Base):
     edited_from_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("youtube_jobs.id", ondelete="SET NULL")
     )
-    edit_request: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    # D-106: {"scenes": [...], "video_instruction": ...}; edits queued before 2026-12-24 hold
+    # only the scene list.
+    edit_request: Mapped[dict[str, Any] | list[dict[str, Any]] | None] = mapped_column(JSON)
     recipe_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)

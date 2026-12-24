@@ -25,6 +25,7 @@ from ..providers import Provider
 from ..scripts.generator import ScriptLlmClient, is_live_claude_client
 from ..scripts.policy import PolicyViolationError, check_content_policy
 from ..wallet import ledger
+from . import scene_pictures
 from .atelier import (
     AtelierError,
     generate_atelier_workspace,
@@ -397,9 +398,38 @@ class YouTubeService:
         job = self._editable_job(user_id, job_id)
         plan = job.get("plan_json") or {}
         return YouTubeScenesOut(
-            scenes=[YouTubeSceneOut(**s) for s in scenes_from_plan(plan)],
+            scenes=[
+                YouTubeSceneOut(
+                    **s, picture_url=f"/api/v1/youtube/jobs/{job_id}/scenes/{s['index']}/picture"
+                )
+                for s in scenes_from_plan(plan)
+            ],
             has_narration=bool(str(plan.get("narration") or "").strip()),
         )
+
+    def scene_picture(self, user_id: str, job_id: str, index: int) -> Path:
+        """The still picture of one scene of an editable video (D-106 edit page): a frame from
+        the middle of the scene, made once and saved next to the video."""
+        job = self._editable_job(user_id, job_id)
+        scenes = scenes_from_plan(job.get("plan_json"))
+        if not 1 <= index <= len(scenes):
+            raise ApiError(404, "That scene does not exist in this video.", "scene_not_found")
+        out = self.job_dir(job_id) / "scene-pictures" / f"{index}.jpg"
+        if out.is_file():
+            return out
+        source: str | None = None
+        if job.get("output_key") and self.storage is not None:
+            source = self.storage.url(job["output_key"])
+        elif job.get("output_file"):
+            local = self.job_dir(job_id) / job["output_file"]
+            source = str(local) if local.is_file() else None
+        scene = scenes[index - 1]
+        middle = (scene["start_seconds"] + scene["end_seconds"]) / 2
+        if source is None or not scene_pictures.make_scene_picture(source, middle, out):
+            raise ApiError(
+                404, "The picture of this scene is not available.", "scene_picture_unavailable"
+            )
+        return out
 
     def edit_job(self, user_id: str, job_id: str, payload: EditYouTubeJobIn) -> dict[str, Any]:
         """Queue a free edit of a finished video (D-106). The original stays as it is."""

@@ -354,6 +354,8 @@ class AgentEdit:
     previous_composer: Path | None
     previous_project_id: str
     scenes: list[dict[str, Any]]
+    # One change for the whole video (D-106), applied to every scene.
+    video_instruction: str | None = None
 
 
 def build_agent_edit_section(
@@ -362,6 +364,7 @@ def build_agent_edit_section(
     previous_composer: Path | None,
     previous_project_id: str,
     scenes: list[dict[str, Any]],
+    video_instruction: str | None = None,
 ) -> str:
     """The part of the brief that turns a new run into an edit of a finished video (D-106)."""
     keep = ("source_index", "start_seconds", "end_seconds", "description")
@@ -380,6 +383,14 @@ def build_agent_edit_section(
         if previous_composer is not None
         else ""
     )
+    whole_video = (
+        f"""- Change for the whole video: {video_instruction}
+  Apply it to every scene, together with each scene's own instruction. Keep each scene's
+  narration, times and order.
+"""
+        if video_instruction
+        else ""
+    )
     return f"""
 THIS RUN EDITS A FINISHED VIDEO. Do not start from nothing.
 - Start from the previous project: copy {previous_project} to
@@ -393,7 +404,7 @@ THIS RUN EDITS A FINISHED VIDEO. Do not start from nothing.
 - Change only the scenes marked "changed": true, as their instruction and narration say. Keep
   every other scene's code, camera path and look exactly as they are, only moved to their new
   start time and length. Scenes not in the list are removed; follow the new order.
-- Write the new frameforge_scenes.json for the edited video, then render and review as before.
+{whole_video}- Write the new frameforge_scenes.json for the edited video, then render and review as before.
 """
 
 
@@ -547,6 +558,7 @@ def make_video_with_agent(
                 previous_composer=handed_composer,
                 previous_project_id=edit.previous_project_id,
                 scenes=edit.scenes,
+                video_instruction=edit.video_instruction,
             )
         result = run_claude_agent(
             cli=claude_cli,

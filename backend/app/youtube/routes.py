@@ -155,6 +155,18 @@ def list_youtube_scenes(request: Request, user: User, job_id: str) -> YouTubeSce
     return _service(request).list_scenes(user.id, job_id)
 
 
+@router.get(
+    "/jobs/{job_id}/scenes/{index}/picture",
+    response_class=FileResponse,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def youtube_scene_picture(request: Request, user: User, job_id: str, index: int) -> FileResponse:
+    path = _service(request).scene_picture(user.id, job_id, index)
+    return FileResponse(
+        path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
 @router.post(
     "/jobs/{job_id}/edit",
     response_model=YouTubeJobOut,

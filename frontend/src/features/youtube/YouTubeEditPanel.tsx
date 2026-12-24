@@ -27,6 +27,8 @@ export interface YouTubeEditPanelProps {
 
 const NARRATION_MAX = 1000
 const INSTRUCTION_MAX = 500
+/** One change for the whole video (backend EditYouTubeJobIn.video_instruction, D-106). */
+const VIDEO_INSTRUCTION_MAX = 500
 /** The voice speaks at most this many characters in all (backend VOICE_MAX_CHARS, D-106). */
 const VOICE_MAX = 800
 
@@ -52,10 +54,40 @@ function editsFrom(rows: Row[], hasNarration: boolean): SceneEdit[] {
     })
 }
 
-function isUnchanged(edits: SceneEdit[], sceneCount: number): boolean {
+function isUnchanged(edits: SceneEdit[], sceneCount: number, videoInstruction: string): boolean {
   return (
+    !videoInstruction &&
     edits.length === sceneCount &&
-    edits.every((e, i) => e.source_index === i + 1 && e.narration === undefined && e.instruction === undefined)
+    edits.every((e) => e.narration === undefined && e.instruction === undefined)
+  )
+}
+
+/** One scene played in its card: from its start to its end, then back to the picture. Only this
+ * part of the video is fetched (the server answers byte ranges). */
+function ScenePlayer({ src, scene, onDone }: { src: string; scene: YouTubeScene; onDone: () => void }) {
+  return (
+    <video
+      className={styles.picture}
+      src={`${src}#t=${scene.start_seconds},${scene.end_seconds}`}
+      aria-label={`Scene ${scene.index} playing`}
+      controls
+      playsInline
+      preload="auto"
+      onLoadedMetadata={(e) => {
+        const video = e.currentTarget
+        if (video.currentTime < scene.start_seconds || video.currentTime >= scene.end_seconds) {
+          video.currentTime = scene.start_seconds
+        }
+        void video.play()?.catch(() => {})
+      }}
+      onTimeUpdate={(e) => {
+        if (e.currentTarget.currentTime >= scene.end_seconds) {
+          e.currentTarget.pause()
+          onDone()
+        }
+      }}
+      onEnded={onDone}
+    />
   )
 }
 
@@ -65,6 +97,11 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
     queryFn: () => getYouTubeScenes(job.id),
   })
   const [rows, setRows] = useState<Row[] | null>(null)
+  const [wholeVideo, setWholeVideo] = useState('')
+  // The one scene playing in its own card (its picture turns into a player); null: none.
+  const [playing, setPlaying] = useState<number | null>(null)
+  // Scenes whose picture could not load show a plain "No preview" box instead.
+  const [noPicture, setNoPicture] = useState<ReadonlySet<number>>(new Set())
   const hasNarration = scenesQuery.data?.has_narration ?? false
   const shown: Row[] =
     rows ??
@@ -77,18 +114,15 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
 
   const update = (at: number, change: Partial<Row>) =>
     setRows(shown.map((row, i) => (i === at ? { ...row, ...change } : row)))
-  const move = (from: number, to: number) => {
-    const next = [...shown]
-    const [row] = next.splice(from, 1)
-    next.splice(to, 0, row)
-    setRows(next)
-  }
 
   const edits = editsFrom(shown, hasNarration)
   const sceneCount = scenesQuery.data?.scenes.length ?? 0
-  const tooLong = shown.some(
-    (row) => squash(row.narration).length > NARRATION_MAX || squash(row.instruction).length > INSTRUCTION_MAX,
-  )
+  const videoInstruction = squash(wholeVideo)
+  const tooLong =
+    videoInstruction.length > VIDEO_INSTRUCTION_MAX ||
+    shown.some(
+      (row) => squash(row.narration).length > NARRATION_MAX || squash(row.instruction).length > INSTRUCTION_MAX,
+    )
   const spokenLength = hasNarration
     ? shown
         .filter((row) => !row.removed)
@@ -97,20 +131,20 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
         .join(' ').length
     : 0
   const tooMuchVoice = spokenLength > VOICE_MAX
-  const canSave = edits.length > 0 && !isUnchanged(edits, sceneCount) && !tooLong && !tooMuchVoice
+  const canSave =
+    edits.length > 0 && !isUnchanged(edits, sceneCount, videoInstruction) && !tooLong && !tooMuchVoice
 
   const save = useMutation({
-    mutationFn: () => editYouTubeJob(job.id, { scenes: edits }),
+    mutationFn: () =>
+      editYouTubeJob(job.id, {
+        scenes: edits,
+        ...(videoInstruction ? { video_instruction: videoInstruction } : {}),
+      }),
     onSuccess: (created) => onQueued(created),
   })
 
-  const title = job.prompt.length > 60 ? `${job.prompt.slice(0, 60)}…` : job.prompt
-
   return (
-    <section className={styles.panel} aria-labelledby={`yt-edit-${job.id}`}>
-      <h4 id={`yt-edit-${job.id}`} className={styles.title}>
-        Edit “{title}”
-      </h4>
+    <div className={styles.panel}>
 
       {scenesQuery.isPending ? (
         <Skeleton height={120} />
@@ -119,11 +153,58 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
           {errMsg(scenesQuery.error)}
         </Banner>
       ) : (
+        <>
+        <TextArea
+          label="Change for the whole video (optional)"
+          hint="For example: make Bolt red instead of silver, or use warmer colours everywhere. This remakes every scene, so it takes about as long as a new video. The voice itself can’t be changed."
+          rows={2}
+          max={VIDEO_INSTRUCTION_MAX}
+          value={wholeVideo}
+          onChange={(e) => setWholeVideo(e.target.value)}
+        />
         <ol className={styles.scenes}>
           {shown.map((row, i) => {
             const n = row.scene.index
             return (
               <li key={n} className={row.removed ? `${styles.scene} ${styles.removed}` : styles.scene}>
+                <div className={styles.visual}>
+                  {playing === n && job.video_url ? (
+                    <ScenePlayer
+                      key={n}
+                      src={job.video_url}
+                      scene={row.scene}
+                      onDone={() => setPlaying((cur) => (cur === n ? null : cur))}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.cover}
+                      aria-label={`Play scene ${n}`}
+                      disabled={!job.video_url}
+                      onClick={() => setPlaying(n)}
+                    >
+                      {noPicture.has(n) ? (
+                        <span className={styles.picture} role="img" aria-label={`Scene ${n}: no preview`}>
+                          <span className={styles.noPicture}>No preview</span>
+                        </span>
+                      ) : (
+                        <img
+                          className={styles.picture}
+                          src={row.scene.picture_url}
+                          alt={`Scene ${n}: ${row.scene.description}`}
+                          loading="lazy"
+                          width={480}
+                          height={270}
+                          onError={() => setNoPicture((cur) => new Set(cur).add(n))}
+                        />
+                      )}
+                      <span className={styles.playBadge} aria-hidden="true">
+                        ▶
+                      </span>
+                    </button>
+                  )}
+                </div>
+                <div className={styles.body}>
                 <div className={styles.sceneHead}>
                   <span className={styles.sceneNumber}>Scene {n}</span>
                   <span className={styles.sceneTime}>
@@ -144,35 +225,18 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
                       />
                     )}
                     <TextField
-                      label="Animation change (optional)"
-                      aria-label={`Scene ${n} animation change`}
-                      placeholder="For example: make the sun spin slowly"
+                      label="Animation or camera change (optional)"
+                      aria-label={`Scene ${n} animation or camera change`}
+                      placeholder="For example: make the robot wave before it bakes"
                       value={row.instruction}
                       onChange={(e) => update(i, { instruction: e.target.value })}
                     />
                   </>
                 )}
+                {row.removed && (
+                  <p className={styles.removedNote}>Check that the next scene’s words still make sense.</p>
+                )}
                 <div className={styles.sceneActions}>
-                  {!row.removed && (
-                    <>
-                      <Button
-                        variant="quiet"
-                        aria-label={`Move scene ${n} up`}
-                        disabled={i === 0}
-                        onClick={() => move(i, i - 1)}
-                      >
-                        Move up
-                      </Button>
-                      <Button
-                        variant="quiet"
-                        aria-label={`Move scene ${n} down`}
-                        disabled={i === shown.length - 1}
-                        onClick={() => move(i, i + 1)}
-                      >
-                        Move down
-                      </Button>
-                    </>
-                  )}
                   <Button
                     variant="quiet"
                     aria-label={row.removed ? `Undo remove scene ${n}` : `Remove scene ${n}`}
@@ -181,10 +245,12 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
                     {row.removed ? 'Undo remove' : 'Remove'}
                   </Button>
                 </div>
+                </div>
               </li>
             )
           })}
         </ol>
+        </>
       )}
 
       {save.isError && (
@@ -215,6 +281,6 @@ export function YouTubeEditPanel({ job, onClose, onQueued }: YouTubeEditPanelPro
           </Button>
         </div>
       </div>
-    </section>
+    </div>
   )
 }

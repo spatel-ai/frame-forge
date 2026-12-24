@@ -279,7 +279,9 @@ describe('YouTubePage', () => {
 
     expect(await screen.findByText('Edit of: How solar panels convert light')).not.toBeNull()
     expect(screen.getByText('Edited')).not.toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Edit' }).length).toBe(1)
+    const editLinks = screen.getAllByRole('link', { name: 'Edit' })
+    expect(editLinks.length).toBe(1)
+    expect(editLinks[0].getAttribute('href')).toBe('/youtube/yt-1/edit')
   })
 
   it('cancels a queued video after a confirm and shows it as Cancelled (D-105)', async () => {

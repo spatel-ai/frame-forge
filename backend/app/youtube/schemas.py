@@ -110,11 +110,18 @@ class SceneEditIn(BaseModel):
 
 
 class EditYouTubeJobIn(BaseModel):
-    """The scenes of the edited video, in their new order; a scene left out is removed."""
+    """The scenes of the edited video, in their order (a scene cannot be moved); a scene left
+    out is removed. `video_instruction` is one change for the whole video (D-106)."""
 
     model_config = ConfigDict(extra="forbid")
 
     scenes: list[SceneEditIn] = Field(min_length=1, max_length=40)
+    video_instruction: str | None = Field(default=None, max_length=500)
+
+    @field_validator("video_instruction")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
 
 
 class YouTubeSceneOut(BaseModel):
@@ -123,6 +130,8 @@ class YouTubeSceneOut(BaseModel):
     end_seconds: float
     description: str
     narration: str
+    # The scene's still picture for the edit page (D-106), served only to the video's owner.
+    picture_url: str
 
 
 class YouTubeScenesOut(BaseModel):
