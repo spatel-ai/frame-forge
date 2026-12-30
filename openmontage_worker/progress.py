@@ -42,12 +42,14 @@ class JobProgress:
         worker_id: str,
         *,
         min_interval_seconds: float = 3.0,
+        initial: list[dict[str, str]] | None = None,
     ) -> None:
         self._engine = engine
         self._job_id = job_id
         self._worker_id = worker_id
         self._interval = min_interval_seconds
-        self._events: list[dict[str, str]] = []
+        # Steps already shown (a long video's planning steps before its join, D-108).
+        self._events: list[dict[str, str]] = [e for e in (initial or []) if isinstance(e, dict)]
         self._lock = threading.Lock()
         self._dirty = False
         self._last_write = float("-inf")

@@ -123,7 +123,7 @@ def test_cancel_and_lease_recovery_of_an_edit_never_touch_the_ledger(database_ur
         conn.execute(
             text(
                 "UPDATE youtube_jobs SET status = 'rendering', tier = 'premium', "
-                "render_attempts = 5, lease_expires_at = :past WHERE id = :id"
+                "attempts = 4, lease_expires_at = :past WHERE id = :id"
             ),
             {"past": past, "id": second["id"]},
         )
@@ -1039,7 +1039,7 @@ def test_a_premium_edit_is_never_treated_as_paid(database_url, tmp_path, monkeyp
         past = datetime.now(timezone.utc) - timedelta(minutes=5)
         with engine.begin() as conn:
             conn.execute(
-                text("UPDATE youtube_jobs SET status = 'rendering', render_attempts = :n, "
+                text("UPDATE youtube_jobs SET status = 'rendering', attempts = :n, "
                      "lease_expires_at = :past WHERE id = 'edit-p'"),
                 {"n": attempts, "past": past},
             )  # fmt: skip
@@ -1048,7 +1048,7 @@ def test_a_premium_edit_is_never_treated_as_paid(database_url, tmp_path, monkeyp
     assert service.recover_expired_leases() == 1
     assert service.store.get("edit-p")["status"] == "queued"
 
-    expire(5)
+    expire(4)  # started 4 times (D-110)
     assert service.recover_expired_leases() == 1
     failed = service.store.get("edit-p")
     assert failed["status"] == "failed"

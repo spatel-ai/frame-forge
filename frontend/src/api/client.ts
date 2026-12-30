@@ -360,17 +360,25 @@ export const createYouTubeJob = (body: CreateYouTubeJobBody, idempotencyKey?: st
   })
 // D-105: a video is never deleted. A finished one is archived or restored; a queued one is
 // cancelled, which returns its credits.
-const youtubeJobAction = (id: string, action: 'archive' | 'restore' | 'cancel') =>
+const youtubeJobAction = (id: string, action: 'archive' | 'restore' | 'cancel' | 'continue') =>
   request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/${action}`, { method: 'POST' })
 export const archiveYouTubeJob = (id: string) => youtubeJobAction(id, 'archive')
 export const restoreYouTubeJob = (id: string) => youtubeJobAction(id, 'restore')
 export const cancelYouTubeJob = (id: string) => youtubeJobAction(id, 'cancel')
+// D-110: a video paused by Claude's usage limit goes on from where it stopped.
+export const continueYouTubeJob = (id: string) => youtubeJobAction(id, 'continue')
 // D-106: a finished video is edited scene by scene; the edit is a new, free video.
 export type YouTubeScenes = components['schemas']['YouTubeScenesOut']
 export type YouTubeScene = components['schemas']['YouTubeSceneOut']
 export type SceneEdit = components['schemas']['SceneEditIn']
 export const getYouTubeScenes = (id: string) =>
   request<YouTubeScenes>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/scenes`)
+// D-109: how a long video was made: its parts, their pictures, the joins and the drawings.
+export type YouTubeMakingOf = components['schemas']['YouTubeMakingOfOut']
+export type YouTubeMakingOfPart = components['schemas']['YouTubeMakingOfPartOut']
+export type YouTubeDrawing = components['schemas']['YouTubeDrawingOut']
+export const getYouTubeMakingOf = (id: string) =>
+  request<YouTubeMakingOf>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/making-of`)
 export type EditYouTubeJobBody = components['schemas']['EditYouTubeJobIn']
 export const editYouTubeJob = (id: string, body: EditYouTubeJobBody) =>
   request<YouTubeJob>(`/api/v1/youtube/jobs/${encodeURIComponent(id)}/edit`, {

@@ -5,6 +5,7 @@ import {
   ApiError,
   archiveYouTubeJob,
   cancelYouTubeJob,
+  continueYouTubeJob,
   createYouTubeJob,
   getYouTubeConfig,
   getYouTubeQueueStats,
@@ -18,7 +19,15 @@ import {
   type YouTubeModeId,
 } from '../../api/client'
 import { Banner, EmptyState, Pill, Skeleton } from '../../components/feedback'
-import { Button, Select, SelectableCard, SelectableCardGroup, TextArea, countChars } from '../../components/form'
+import {
+  Button,
+  Select,
+  SelectableCard,
+  SelectableCardGroup,
+  TextArea,
+  TextField,
+  countChars,
+} from '../../components/form'
 import { Card, ExpandableText, Tabs } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
@@ -36,6 +45,7 @@ const STATUS_TONE: Record<YouTubeJob['status'], 'neutral' | 'info' | 'success' |
   completed: 'success',
   failed: 'danger',
   cancelled: 'neutral',
+  paused: 'neutral',
 }
 
 function statusLabel(job: YouTubeJob): string {
@@ -48,6 +58,7 @@ function statusLabel(job: YouTubeJob): string {
   if (job.status === 'uploading') return 'Saving video'
   if (job.status === 'completed') return 'Ready'
   if (job.status === 'cancelled') return 'Cancelled'
+  if (job.status === 'paused') return 'Paused'
   return 'Failed'
 }
 
@@ -71,6 +82,25 @@ function validatePrompt(raw: string): string | undefined {
   return undefined
 }
 
+/** The typed length in whole seconds, or null when it is not a whole number in range. A null
+ * `max` means no maximum (D-108); the credit balance limits the length instead. */
+function parseLength(raw: string, min: number, max: number | null): number | null {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return null
+  const seconds = Number(text)
+  return seconds >= min && (max === null || seconds <= max) ? seconds : null
+}
+
+function lengthReadout(seconds: number): string {
+  const hours = Math.floor(seconds / 3600)
+  const min = Math.floor((seconds % 3600) / 60)
+  const sec = seconds % 60
+  return (
+    [hours && `${hours} h`, min && `${min} min`, sec && `${sec} s`].filter(Boolean).join(' ') ||
+    '0 s'
+  )
+}
+
 function computeCredits(creditsPer30s: number, durationSeconds: number): number {
   const units = Math.max(1, Math.ceil(durationSeconds / 30))
   return units * creditsPer30s
@@ -86,10 +116,11 @@ function makeIdempotencyKey(): string {
 // Statuses a video can be archived in (D-105).
 const FINISHED_STATUSES = new Set<YouTubeJob['status']>(['completed', 'failed', 'cancelled'])
 
-type JobAction = 'archive' | 'restore' | 'cancel'
+type JobAction = 'archive' | 'restore' | 'cancel' | 'continue'
 function runJobAction(id: string, action: JobAction): Promise<YouTubeJob> {
   if (action === 'archive') return archiveYouTubeJob(id)
   if (action === 'restore') return restoreYouTubeJob(id)
+  if (action === 'continue') return continueYouTubeJob(id)
   return cancelYouTubeJob(id)
 }
 
@@ -118,7 +149,10 @@ export default function YouTubePage() {
 
   const [prompt, setPrompt] = useState('')
   const [language, setLanguage] = useState('English')
-  const [duration, setDuration] = useState(30)
+  // Typed in seconds and empty at first, so a length is never sent by accident (D-108).
+  const [durationText, setDurationText] = useState('')
+  const [lengthError, setLengthError] = useState<string | undefined>()
+  const lengthRef = useRef<HTMLInputElement>(null)
   const [mode, setMode] = useState<YouTubeModeId>('standard')
   const [modeError, setModeError] = useState<string | undefined>()
   const [fieldError, setFieldError] = useState<string | undefined>()
@@ -132,8 +166,16 @@ export default function YouTubePage() {
 
   const cfg = cfgQuery.data
   const activeTier = cfg?.tiers.find((t) => t.id === 'standard') ?? cfg?.tiers[0]
-  const estimatedCredits = activeTier ? computeCredits(activeTier.credits_per_30s, duration) : 25
-  const notEnoughCredits = !!wallet && wallet.available_credits < estimatedCredits
+  const minLength = cfg?.min_duration_seconds ?? 15
+  const maxLength = cfg?.max_duration_seconds ?? null
+  const lengthMessage =
+    maxLength === null
+      ? `Type the length in whole seconds, at least ${minLength}.`
+      : `Type the length in whole seconds, from ${minLength} to ${maxLength}.`
+  const duration = parseLength(durationText, minLength, maxLength)
+  const estimatedCredits =
+    duration === null ? null : computeCredits(activeTier?.credits_per_30s ?? 25, duration)
+  const notEnoughCredits = !!wallet && estimatedCredits !== null && wallet.available_credits < estimatedCredits
 
   const create = useMutation({
     mutationFn: () =>
@@ -144,7 +186,7 @@ export default function YouTubePage() {
           pipeline: 'animated-explainer',
           tier: 'standard',
           mode,
-          target_duration_seconds: duration,
+          target_duration_seconds: duration ?? 0,
         },
         idempotencyKeyRef.current,
       ),
@@ -196,6 +238,35 @@ export default function YouTubePage() {
   const current = jobsQuery.data?.items ?? []
   const archived = archivedQuery.data?.items ?? []
 
+  function cancelControls(job: YouTubeJob) {
+    return confirmCancelId === job.id ? (
+      <>
+        <Button
+          variant="danger"
+          busy={busyWith(job.id, 'cancel')}
+          busyLabel="Cancelling…"
+          onClick={() => act.mutate({ id: job.id, action: 'cancel' })}
+        >
+          Confirm cancel
+        </Button>
+        <Button variant="quiet" disabled={act.isPending} onClick={() => setConfirmCancelId(null)}>
+          Keep it
+        </Button>
+      </>
+    ) : (
+      <Button
+        variant="quiet"
+        disabled={act.isPending}
+        onClick={() => {
+          setActionError(null)
+          setConfirmCancelId(job.id)
+        }}
+      >
+        Cancel video
+      </Button>
+    )
+  }
+
   function jobActions(job: YouTubeJob) {
     if (job.archived_at) {
       return (
@@ -210,34 +281,29 @@ export default function YouTubePage() {
         </Button>
       )
     }
-    if (job.status === 'queued') {
-      return confirmCancelId === job.id ? (
+    if (job.status === 'paused') {
+      // D-110: out of Claude's usage limit. Continue goes on from where it stopped; Cancel
+      // returns the credits.
+      return (
         <>
-          <Button
-            variant="danger"
-            busy={busyWith(job.id, 'cancel')}
-            busyLabel="Cancelling…"
-            onClick={() => act.mutate({ id: job.id, action: 'cancel' })}
-          >
-            Confirm cancel
-          </Button>
-          <Button variant="quiet" disabled={act.isPending} onClick={() => setConfirmCancelId(null)}>
-            Keep it
-          </Button>
+          {confirmCancelId !== job.id && (
+            <Button
+              busy={busyWith(job.id, 'continue')}
+              busyLabel="Continuing…"
+              disabled={act.isPending}
+              onClick={() => {
+                setActionError(null)
+                act.mutate({ id: job.id, action: 'continue' })
+              }}
+            >
+              Continue
+            </Button>
+          )}
+          {cancelControls(job)}
         </>
-      ) : (
-        <Button
-          variant="quiet"
-          disabled={act.isPending}
-          onClick={() => {
-            setActionError(null)
-            setConfirmCancelId(job.id)
-          }}
-        >
-          Cancel video
-        </Button>
       )
     }
+    if (job.status === 'queued') return cancelControls(job)
     if (FINISHED_STATUSES.has(job.status)) {
       return (
         <>
@@ -288,6 +354,15 @@ export default function YouTubePage() {
             <div className={styles.jobHeaderActions}>
               {job.edited_from_id && <Pill tone="info">Edited</Pill>}
               <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
+              {job.has_making_of ? (
+                // D-109: a long video shows how it is made on its own page, from the moment it is queued.
+                <Link
+                  className={styles.editLink}
+                  to={`/youtube/${encodeURIComponent(job.id)}/making-of`}
+                >
+                  Making of
+                </Link>
+              ) : null}
               {jobActions(job)}
             </div>
           </div>
@@ -323,10 +398,12 @@ export default function YouTubePage() {
     event.preventDefault()
     if (sentRef.current || isBusy) return
     const promptError = validatePrompt(prompt)
-    if (promptError) {
-      setFieldError(promptError)
-      return
+    if (promptError) setFieldError(promptError)
+    if (duration === null) {
+      setLengthError(lengthMessage)
+      if (!promptError) lengthRef.current?.focus()
     }
+    if (promptError || duration === null) return
     sentRef.current = true
     setSubmitting(true)
     setFieldError(undefined)
@@ -410,16 +487,37 @@ export default function YouTubePage() {
                 ))}
               </Select>
 
-              <Select
-                label="Target length"
-                value={String(duration)}
-                onChange={(e) => setDuration(Number(e.target.value))}
-              >
-                <option value="30">30 seconds</option>
-                <option value="60">60 seconds</option>
-                <option value="90">90 seconds</option>
-                <option value="120">120 seconds</option>
-              </Select>
+              <TextField
+                ref={lengthRef}
+                label="Target length (seconds)"
+                type="number"
+                inputMode="numeric"
+                min={minLength}
+                max={maxLength ?? undefined}
+                step={1}
+                required
+                value={durationText}
+                error={lengthError}
+                hint={
+                  duration === null
+                    ? maxLength === null
+                      ? `At least ${minLength} seconds.`
+                      : `From ${minLength} to ${maxLength} seconds.`
+                    : `= ${lengthReadout(duration)}.` +
+                      (duration > 60
+                        ? ' Videos over a minute are made in parts at the same time, then joined.'
+                        : '')
+                }
+                onChange={(e) => {
+                  setDurationText(e.target.value)
+                  if (lengthError && parseLength(e.target.value, minLength, maxLength) !== null) {
+                    setLengthError(undefined)
+                  }
+                }}
+                onBlur={() => {
+                  if (durationText.trim() && duration === null) setLengthError(lengthMessage)
+                }}
+              />
             </div>
 
             {formError && (
@@ -448,7 +546,9 @@ export default function YouTubePage() {
                 busyLabel="Queueing video…"
                 disabled={notEnoughCredits || isBusy || prompt.trim().length === 0}
               >
-                Generate YouTube video · {estimatedCredits} credits
+                {estimatedCredits === null
+                  ? 'Generate YouTube video'
+                  : `Generate YouTube video · ${estimatedCredits} credits`}
               </Button>
             </div>
           </form>

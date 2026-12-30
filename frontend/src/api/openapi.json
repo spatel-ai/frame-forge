@@ -703,7 +703,7 @@
           },
           "target_duration_seconds": {
             "default": 30,
-            "maximum": 180.0,
+            "maximum": 2147483647.0,
             "minimum": 15.0,
             "title": "Target Duration Seconds",
             "type": "integer"
@@ -2738,8 +2738,15 @@
             "type": "array"
           },
           "max_duration_seconds": {
-            "title": "Max Duration Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration Seconds"
           },
           "max_workers": {
             "title": "Max Workers",
@@ -2786,12 +2793,45 @@
           "tiers",
           "pipelines",
           "min_duration_seconds",
-          "max_duration_seconds",
           "render_runtime",
           "min_workers",
           "max_workers"
         ],
         "title": "YouTubeConfigOut",
+        "type": "object"
+      },
+      "YouTubeDrawingOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "group": {
+            "enum": [
+              "world",
+              "characters",
+              "vehicles",
+              "crowd"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "picture_url": {
+            "title": "Picture Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "description",
+          "picture_url"
+        ],
+        "title": "YouTubeDrawingOut",
         "type": "object"
       },
       "YouTubeJobListOut": {
@@ -2862,6 +2902,11 @@
             ],
             "title": "Error"
           },
+          "has_making_of": {
+            "default": false,
+            "title": "Has Making Of",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2883,6 +2928,17 @@
             "default": false,
             "title": "Needs Review",
             "type": "boolean"
+          },
+          "part_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Count"
           },
           "pipeline": {
             "enum": [
@@ -2952,7 +3008,8 @@
               "uploading",
               "completed",
               "failed",
-              "cancelled"
+              "cancelled",
+              "paused"
             ],
             "title": "Status",
             "type": "string"
@@ -3002,6 +3059,177 @@
         "title": "YouTubeJobOut",
         "type": "object"
       },
+      "YouTubeMakingOfJoinOut": {
+        "properties": {
+          "after_part": {
+            "title": "After Part",
+            "type": "integer"
+          },
+          "moment": {
+            "title": "Moment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "after_part",
+          "moment"
+        ],
+        "title": "YouTubeMakingOfJoinOut",
+        "type": "object"
+      },
+      "YouTubeMakingOfOut": {
+        "description": "How a long video was made (D-109): its parts, the join moments and the drawings made\nonce for every part. Never errors, retries or instructions to Claude.",
+        "properties": {
+          "drawings": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeDrawingOut"
+            },
+            "title": "Drawings",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "joins": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeMakingOfJoinOut"
+            },
+            "title": "Joins",
+            "type": "array"
+          },
+          "part_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Count"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeMakingOfPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "planning_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Step"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "planning",
+              "assets_ready",
+              "rendering",
+              "uploading",
+              "completed",
+              "failed",
+              "cancelled",
+              "paused"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Url"
+          }
+        },
+        "required": [
+          "id",
+          "prompt",
+          "status",
+          "parts",
+          "joins",
+          "drawings"
+        ],
+        "title": "YouTubeMakingOfOut",
+        "type": "object"
+      },
+      "YouTubeMakingOfPartOut": {
+        "properties": {
+          "end_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Seconds"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "narration": {
+            "title": "Narration",
+            "type": "string"
+          },
+          "pictures": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YouTubePartPicturesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Seconds"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "making",
+              "done",
+              "stopped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "status",
+          "narration"
+        ],
+        "title": "YouTubeMakingOfPartOut",
+        "type": "object"
+      },
       "YouTubeModeOut": {
         "properties": {
           "available": {
@@ -3033,6 +3261,29 @@
           "available"
         ],
         "title": "YouTubeModeOut",
+        "type": "object"
+      },
+      "YouTubePartPicturesOut": {
+        "properties": {
+          "first": {
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "title": "Last",
+            "type": "string"
+          },
+          "middle": {
+            "title": "Middle",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "middle",
+          "last"
+        ],
+        "title": "YouTubePartPicturesOut",
         "type": "object"
       },
       "YouTubePipelineOut": {
@@ -6388,6 +6639,142 @@
         ]
       }
     },
+    "/api/v1/youtube/jobs/{job_id}/continue": {
+      "post": {
+        "operationId": "continue_youtube_job_api_v1_youtube_jobs__job_id__continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Continue Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/drawings/{drawing_id}": {
+      "get": {
+        "operationId": "youtube_drawing_api_v1_youtube_jobs__job_id__drawings__drawing_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "drawing_id",
+            "required": true,
+            "schema": {
+              "title": "Drawing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Youtube Drawing",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
     "/api/v1/youtube/jobs/{job_id}/edit": {
       "post": {
         "operationId": "edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post",
@@ -6465,6 +6852,141 @@
           }
         },
         "summary": "Edit Youtube Job",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/making-of": {
+      "get": {
+        "operationId": "youtube_making_of_api_v1_youtube_jobs__job_id__making_of_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeMakingOfOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Youtube Making Of",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures/{which}": {
+      "get": {
+        "operationId": "youtube_part_picture_api_v1_youtube_jobs__job_id__parts__index__pictures__which__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "which",
+            "required": true,
+            "schema": {
+              "title": "Which",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Youtube Part Picture",
         "tags": [
           "youtube"
         ]

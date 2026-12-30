@@ -27,6 +27,7 @@ from .atelier import (
 )
 from .config import WorkerSettings
 from .live_process import run_live
+from .long_video import fit_scenes_to_voice
 from .progress import ProgressFn, no_progress
 from .recipe import RECIPE_DIR, SCENES_FILE, scene_list_problems, timed_scenes
 from .style_guide import check_report_problems
@@ -414,7 +415,15 @@ def render_youtube_job(
     log.info(
         "%s | [3/5] rendering: %.1fs of audio, runtime %s", tag, audio_dur, settings.render_runtime
     )
-    scenes = scale_scenes_to_audio(list(plan.get("scenes") or []), audio_dur)
+    # A part of a long video lasts exactly as long as its own voice, shorter too, so the joined
+    # video has no silent gaps (D-108); a normal video keeps the old stretch-only rule.
+    part_note = str((job.get("part_plan") or {}).get("note") or "") if job.get("parent_id") else ""
+    part_kit = str((job.get("part_plan") or {}).get("kit") or "") if job.get("parent_id") else ""
+    scenes = (
+        fit_scenes_to_voice(list(plan.get("scenes") or []), audio_dur)
+        if job.get("parent_id")
+        else scale_scenes_to_audio(list(plan.get("scenes") or []), audio_dur)
+    )
     budget_cap = float(job.get("estimated_cost_usd") or 1.0)
 
     if settings.render_runtime == "hyperframes":
@@ -442,6 +451,8 @@ def render_youtube_job(
                 timeout_seconds=settings.claude_atelier_timeout_seconds,
                 repair=repair,
                 max_attempts=2 if repair is None else 1,
+                extra_context=part_note,
+                kit_svg=part_kit,
             )
             llm_cost += atelier.llm_cost_usd
             ed = {
@@ -555,6 +566,12 @@ def _render_with_agent(
     three.js camera (D-099, D-100)."""
     if settings.agent_user:
         lock_data_dir(settings.data_dir)
+    note = str((job.get("part_plan") or {}).get("note") or "") if job.get("parent_id") else ""
+    # The long video's shared drawing kit (Studio) or 3D world (Cinematic), D-108.
+    part_kit = str((job.get("part_plan") or {}).get("kit") or "") if job.get("parent_id") else ""
+    if note:
+        # A part of a long video (D-108): the agent learns what it must match in the other parts.
+        job = {**job, "prompt": f"{job.get('prompt') or ''}\n\n{note}"}
     existing_plan = job.get("plan_json")
     if (
         isinstance(existing_plan, dict)
@@ -622,6 +639,7 @@ def _render_with_agent(
         cinematic_gl=cinematic_gl,
         progress=progress,
         recipe_dir=work_dir / RECIPE_DIR,
+        long_video_kit=part_kit,
     )
     plan, recipe_saved = _checked_agent_recipe(plan, work_dir / RECIPE_DIR, narration, seconds, tag)
     return RenderOutcome(

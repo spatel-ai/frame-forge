@@ -21,6 +21,8 @@ YouTubeStatus = Literal[
     "completed",
     "failed",
     "cancelled",
+    # Out of Claude's usage limit; waits for Continue with its credits held (D-110).
+    "paused",
 ]
 
 
@@ -51,7 +53,7 @@ class YouTubeConfigOut(BaseModel):
     tiers: list[YouTubeTierOut]
     pipelines: list[YouTubePipelineOut]
     min_duration_seconds: int
-    max_duration_seconds: int
+    max_duration_seconds: int | None = None  # None: no maximum (D-108)
     render_runtime: str
     min_workers: int
     max_workers: int
@@ -65,7 +67,10 @@ class CreateYouTubeJobIn(BaseModel):
     pipeline: YouTubePipeline = "animated-explainer"
     tier: YouTubeTier = "standard"
     mode: YouTubeMode = "standard"
-    target_duration_seconds: int = Field(default=30, ge=15, le=180)
+    # Over 60 s is made in parts (D-108); up to 5 minutes.
+    # No product maximum (user, 2026-12-29, D-108): the credit balance limits the length. The
+    # bound is only the database column's whole-number size.
+    target_duration_seconds: int = Field(default=30, ge=15, le=2_147_483_647)
 
     @field_validator("prompt")
     @classmethod
@@ -173,8 +178,61 @@ class YouTubeJobOut(BaseModel):
     # Scene-by-scene edits (D-106): the video this one edits, and whether this one can be edited.
     edited_from_id: str | None = None
     editable: bool = False
+    # A long video made in parts (D-108) has its part count; it has a Making-of page (D-109).
+    part_count: int | None = None
+    # A long video has a Making-of page from the moment it is queued (D-109).
+    has_making_of: bool = False
     created_at: str
     updated_at: str
+
+
+class YouTubePartPicturesOut(BaseModel):
+    first: str
+    middle: str
+    last: str
+
+
+class YouTubeMakingOfPartOut(BaseModel):
+    index: int
+    status: Literal["waiting", "making", "done", "stopped"]
+    # Where the part sits in the finished video; null until the video is joined.
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+    narration: str
+    # Null until the part is made.
+    pictures: YouTubePartPicturesOut | None = None
+
+
+class YouTubeMakingOfJoinOut(BaseModel):
+    # The join between this part and the next one.
+    after_part: int
+    # The planned frame both parts meet on; empty when none was planned.
+    moment: str
+
+
+class YouTubeDrawingOut(BaseModel):
+    id: str
+    group: Literal["world", "characters", "vehicles", "crowd"]
+    description: str
+    picture_url: str
+
+
+class YouTubeMakingOfOut(BaseModel):
+    """How a long video was made (D-109): its parts, the join moments and the drawings made
+    once for every part. Never errors, retries or instructions to Claude."""
+
+    id: str
+    prompt: str
+    status: YouTubeStatus
+    # None while the video is planned: no parts yet.
+    part_count: int | None = None
+    # While planned, the step it is on ("Writing the story"); None once it has parts.
+    planning_step: str | None = None
+    video_url: str | None = None
+    parts: list[YouTubeMakingOfPartOut]
+    joins: list[YouTubeMakingOfJoinOut]
+    # Empty for a 3D (Cinematic) video, whose world is not a set of drawings.
+    drawings: list[YouTubeDrawingOut]
 
 
 class YouTubeJobListOut(BaseModel):
@@ -195,6 +253,8 @@ YouTubeScheduleStatus = Literal["active", "completed", "failed"]
 class CreateYouTubeScheduleIn(CreateYouTubeJobIn):
     """A YouTube job request plus when to run it (D-089)."""
 
+    # Schedules keep their 3-minute limit (D-108).
+    target_duration_seconds: int = Field(default=30, ge=15, le=180)
     run_at: datetime = Field(
         description="When to run, ISO 8601 with a time zone, e.g. 2026-12-18T09:00:00+05:30."
     )

@@ -13,6 +13,7 @@ import VideoDetailPage from './features/videos/VideoDetailPage'
 import VideosPage from './features/videos/VideosPage'
 import WalletPage from './features/wallet/WalletPage'
 import YouTubeEditPage from './features/youtube/YouTubeEditPage'
+import YouTubeMakingOfPage from './features/youtube/YouTubeMakingOfPage'
 import YouTubePage from './features/youtube/YouTubePage'
 
 // /verify-email and /reset-password work logged in or out; only /login and /signup send a user on.
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
       { path: 'create/:jobId', element: <JobPage /> },
       { path: 'youtube', element: <YouTubePage /> },
       { path: 'youtube/:jobId/edit', element: <YouTubeEditPage /> },
+      { path: 'youtube/:jobId/making-of', element: <YouTubeMakingOfPage /> },
       { path: 'videos', element: <VideosPage /> },
       { path: 'videos/:jobId', element: <VideoDetailPage /> },
       { path: 'scripts', element: <ScriptsPage /> },

@@ -34,7 +34,7 @@ const baseConfig: api.YouTubeConfig = {
     { id: 'cinematic', label: 'Cinematic Story', description: 'Cinematic' },
   ],
   min_duration_seconds: 15,
-  max_duration_seconds: 180,
+  max_duration_seconds: null,
   render_runtime: 'hyperframes',
   min_workers: 1,
   max_workers: 3,
@@ -69,6 +69,7 @@ describe('YouTubePage', () => {
       const created: api.YouTubeJob = {
         id: 'yt-1',
         editable: false,
+        has_making_of: false,
         status: 'queued',
         tier: body.tier,
         pipeline: body.pipeline,
@@ -94,10 +95,28 @@ describe('YouTubePage', () => {
 
     expect(await screen.findByText('YouTube Video Studio')).not.toBeNull()
     expect(await screen.findByText('Workers: 3/3')).not.toBeNull()
-    expect(screen.getByRole('button', { name: /Generate YouTube video · 25 credits/ })).not.toBeNull()
+    // The length is typed in seconds; it starts empty, so no length is chosen by accident.
+    const length = screen.getByLabelText(/Target length/) as HTMLInputElement
+    expect(length.value).toBe('')
+    expect(screen.getByRole('button', { name: /^Generate YouTube video$/ })).not.toBeNull()
 
-    await user.selectOptions(screen.getByLabelText('Target length'), '60')
+    await user.type(length, '45')
     expect(screen.getByRole('button', { name: /Generate YouTube video · 50 credits/ })).not.toBeNull()
+
+    // D-108: up to 5 minutes, same price per 30 seconds; over a minute is made in parts.
+    await user.clear(length)
+    await user.type(length, '300')
+    expect(screen.getByRole('button', { name: /Generate YouTube video · 250 credits/ })).not.toBeNull()
+    expect(screen.getByText(/made in parts at the same time/)).not.toBeNull()
+    expect(screen.getByText(/= 5 min/)).not.toBeNull()
+    // No maximum for now (D-108): an hour is allowed and priced per 30 seconds.
+    await user.clear(length)
+    await user.type(length, '3600')
+    expect(screen.getByRole('button', { name: /Generate YouTube video · 3000 credits/ })).not.toBeNull()
+    expect(screen.getByText(/= 1 h\./)).not.toBeNull()
+    expect(screen.queryByText(/300 seconds|5 minutes = 300/)).toBeNull()
+    await user.clear(length)
+    await user.type(length, '60')
 
     await user.type(screen.getByLabelText(/Video topic or prompt/), 'How solar panels work')
     await user.click(screen.getByRole('button', { name: /Generate YouTube video · 50 credits/ }))
@@ -151,6 +170,7 @@ describe('YouTubePage', () => {
 
     await user.clear(promptInput)
     await user.type(promptInput, 'How battery storage scales')
+    await user.type(screen.getByLabelText(/Target length/), '30')
     const submitBtn = screen.getByRole('button', { name: /Generate YouTube video/ }) as HTMLButtonElement
     await user.click(submitBtn)
 
@@ -160,6 +180,7 @@ describe('YouTubePage', () => {
     resolveCreate({
       id: 'yt-2',
       editable: false,
+      has_making_of: false,
       status: 'queued',
       tier: 'standard',
       pipeline: 'animated-explainer',
@@ -202,6 +223,7 @@ describe('YouTubePage', () => {
       archived_at: null,
       editable: false,
       edited_from_id: null,
+      has_making_of: false,
       created_at: '2026-12-16T00:00:00Z',
       updated_at: '2026-12-16T00:00:00Z',
       ...over,
@@ -284,6 +306,24 @@ describe('YouTubePage', () => {
     expect(editLinks[0].getAttribute('href')).toBe('/youtube/yt-1/edit')
   })
 
+  it('offers Making of only on long videos, from the moment they are queued (D-109)', async () => {
+    mockStats()
+    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async (archived = false) => ({
+      items: archived
+        ? []
+        : [
+            ytJob({ id: 'yt-long', prompt: 'A five minute story', has_making_of: true, status: 'queued', video_url: null }),
+            ytJob({ id: 'yt-short', prompt: 'A short video' }),
+          ],
+    }))
+    renderPage()
+
+    expect(await screen.findByText('A five minute story')).not.toBeNull()
+    const links = screen.getAllByRole('link', { name: 'Making of' })
+    expect(links.length).toBe(1)
+    expect(links[0].getAttribute('href')).toBe('/youtube/yt-long/making-of')
+  })
+
   it('cancels a queued video after a confirm and shows it as Cancelled (D-105)', async () => {
     mockStats()
     let jobs: api.YouTubeJob[] = [
@@ -315,6 +355,38 @@ describe('YouTubePage', () => {
     expect(await screen.findByRole('button', { name: 'Archive' })).not.toBeNull()
   })
 
+  it('shows a paused video with its reason and continues it, or cancels it (D-110)', async () => {
+    mockStats()
+    const reason =
+      "Paused: Claude's usage limit was reached. Add Claude credits or wait for the limit to reset, then press Continue. Your credits are still held."
+    let jobs: api.YouTubeJob[] = [
+      ytJob({ id: 'yt-p', status: 'paused', error: reason, video_url: null, credits_captured: false }),
+    ]
+    vi.spyOn(api, 'listYouTubeJobs').mockImplementation(async () => ({ items: [...jobs] }))
+    const continueSpy = vi.spyOn(api, 'continueYouTubeJob').mockImplementation(async (id) => {
+      jobs = jobs.map((j) => (j.id === id ? { ...j, status: 'queued', error: null, queue_position: 1 } : j))
+      return jobs[0]
+    })
+
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByText('Paused')).not.toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe(reason)
+    expect(screen.getByRole('button', { name: 'Cancel video' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+
+    // While Cancel is being confirmed, Continue steps aside so the two are not confused.
+    await user.click(screen.getByRole('button', { name: 'Cancel video' }))
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Keep it' }))
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(continueSpy).toHaveBeenCalledWith('yt-p'))
+    expect(await screen.findByText('Queued (#1 in queue)')).not.toBeNull()
+    expect(screen.queryByText(reason)).toBeNull()
+  })
+
   it('says plainly when an archive or cancel fails (D-105)', async () => {
     mockStats()
     vi.spyOn(api, 'listYouTubeJobs').mockResolvedValue({ items: [ytJob({})] })
@@ -343,6 +415,7 @@ describe('YouTubePage', () => {
         {
           id: 'yt-long',
           editable: false,
+          has_making_of: false,
           status: 'queued',
           tier: 'standard',
           pipeline: 'animated-explainer',
@@ -412,6 +485,7 @@ describe('YouTubePage', () => {
       const created: api.YouTubeJob = {
         id: 'yt-studio',
         editable: false,
+        has_making_of: false,
         status: 'queued',
         tier: body.tier ?? 'standard',
         pipeline: body.pipeline ?? 'animated-explainer',
@@ -445,10 +519,42 @@ describe('YouTubePage', () => {
     await user.click(studio)
     expect(studio.checked).toBe(true)
     await user.type(screen.getByLabelText(/Video topic or prompt/), 'A fox tries to catch a falling star')
+    await user.type(screen.getByLabelText(/Target length/), '30')
     await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
 
     await waitFor(() => expect(createSpy).toHaveBeenCalled())
     expect(createSpy.mock.calls[0][0].mode).toBe('studio')
     expect(await screen.findByText(/Studio · English/)).not.toBeNull()
+  })
+
+  it('asks for a length and refuses one under 15 seconds (D-108)', async () => {
+    vi.spyOn(api, 'getYouTubeConfig').mockResolvedValue(baseConfig)
+    vi.spyOn(api, 'getYouTubeQueueStats').mockResolvedValue({
+      queued: 0,
+      active: 0,
+      desired_workers: 1,
+      min_workers: 1,
+      max_workers: 3,
+    })
+    vi.spyOn(api, 'listYouTubeJobs').mockResolvedValue({ items: [] })
+    const createSpy = vi.spyOn(api, 'createYouTubeJob')
+
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.type(await screen.findByLabelText(/Video topic or prompt/), 'How solar panels work')
+    await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
+    expect(await screen.findByText('Type the length in whole seconds, at least 15.')).not.toBeNull()
+    const length = screen.getByLabelText(/Target length/)
+    expect(document.activeElement).toBe(length)
+
+    await user.type(length, '10')
+    await user.click(screen.getByRole('button', { name: /Generate YouTube video/ }))
+    expect(await screen.findByText('Type the length in whole seconds, at least 15.')).not.toBeNull()
+    expect(createSpy).not.toHaveBeenCalled()
+
+    await user.clear(length)
+    await user.type(length, '90')
+    expect(screen.queryByText('Type the length in whole seconds, at least 15.')).toBeNull()
   })
 })

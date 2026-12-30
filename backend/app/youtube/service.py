@@ -25,16 +25,19 @@ from ..providers import Provider
 from ..scripts.generator import ScriptLlmClient, is_live_claude_client
 from ..scripts.policy import PolicyViolationError, check_content_policy
 from ..wallet import ledger
-from . import scene_pictures
+from . import making_of, scene_pictures
 from .atelier import (
     AtelierError,
     generate_atelier_workspace,
 )
 from .db import (
+    ASSEMBLING,
     ASSETS_READY,
     COMPLETED,
     FAILED,
+    PARTS,
     PLANNING,
+    QUEUED,
     RENDERING,
     UPLOADING,
     YouTubeJobConflict,
@@ -56,8 +59,13 @@ from .schemas import (
     CreateYouTubeJobIn,
     EditYouTubeJobIn,
     YouTubeConfigOut,
+    YouTubeDrawingOut,
     YouTubeJobOut,
+    YouTubeMakingOfJoinOut,
+    YouTubeMakingOfOut,
+    YouTubeMakingOfPartOut,
     YouTubeModeOut,
+    YouTubePartPicturesOut,
     YouTubePipelineOut,
     YouTubeProgressStepOut,
     YouTubeQueueStatsOut,
@@ -89,6 +97,9 @@ def _check_problems_from_file(path: Path) -> list[str]:
     finally:
         path.unlink(missing_ok=True)
 
+
+# A video longer than this is made in parts by the separate worker (D-108).
+LONG_VIDEO_AFTER_SECONDS = 60
 
 _RENDER_FAILED_MESSAGE = (
     "We could not render this video. Your credits were returned. Please try again."
@@ -218,7 +229,7 @@ class YouTubeService:
                 for pid, label, desc in _PIPELINES
             ],
             min_duration_seconds=15,
-            max_duration_seconds=180,
+            max_duration_seconds=None,  # no maximum for now; over 60 s is made in parts (D-108)
             render_runtime=self.settings.youtube_render_runtime,
             min_workers=self.settings.youtube_min_workers,
             max_workers=self.settings.youtube_max_workers,
@@ -248,6 +259,26 @@ class YouTubeService:
                 "This video option is not available yet. Choose Standard or Studio.",
                 "validation_error",
                 {"mode": "This option is not available yet."},
+            )
+
+    def check_long(self, tier: str, target_duration_seconds: int) -> None:
+        """A video over a minute is made in parts by the separate worker, in Standard quality
+        only (D-108). Refuse it before any credits are held where that is not possible."""
+        if target_duration_seconds <= LONG_VIDEO_AFTER_SECONDS:
+            return
+        if tier == "premium":
+            raise ApiError(
+                422,
+                "Videos longer than a minute are made in Standard quality only.",
+                "validation_error",
+                {"target_duration_seconds": "Choose 1 minute or less for this quality."},
+            )
+        if self.settings.youtube_in_process_worker and self.settings.youtube_worker_mode != "mock":
+            raise ApiError(
+                422,
+                "Videos longer than a minute aren't available on this server yet.",
+                "validation_error",
+                {"target_duration_seconds": "Choose 1 minute or less."},
             )
 
     def credit_price(self, tier: str, target_duration_seconds: int) -> int:
@@ -308,6 +339,7 @@ class YouTubeService:
             )
         self.check_prompt(payload.prompt)
         self.check_mode(payload.mode)
+        self.check_long(payload.tier, payload.target_duration_seconds)
 
         credits_held = self.credit_price(payload.tier, payload.target_duration_seconds)
         estimated_cost_usd = 2.00 if payload.tier == "premium" else 0.15
@@ -381,6 +413,17 @@ class YouTubeService:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
         return self.to_out(job)
 
+    def continue_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
+        """Continue a video paused by Claude's usage limit (D-110). If Claude is still out of
+        limit, the worker pauses it again within about a minute."""
+        try:
+            job = self.store.continue_owned(job_id, user_id)
+        except YouTubeJobConflict as exc:
+            raise ApiError(409, str(exc), "job_not_paused") from None
+        if job is None:
+            raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
+        return self.to_out(job)
+
     def _editable_job(self, user_id: str, job_id: str) -> dict[str, Any]:
         job = self.store.get_owned(job_id, user_id)
         if job is None:
@@ -431,6 +474,190 @@ class YouTubeService:
             )
         return out
 
+    # ---- the Making-of page of a long video (D-109) ------------------------------------------
+
+    @staticmethod
+    def has_making_of(job: dict[str, Any]) -> bool:
+        """A video made in parts, or a long one still waiting or being planned (D-109)."""
+        if job.get("part_count"):
+            return True
+        return (
+            not job.get("parent_id")
+            and int(job.get("target_duration_seconds") or 0) > LONG_VIDEO_AFTER_SECONDS
+            and job["status"] in (QUEUED, RENDERING)
+        )
+
+    def _long_job(self, user_id: str, job_id: str) -> dict[str, Any]:
+        job = self.store.get_owned(job_id, user_id)
+        if job is None:
+            raise ApiError(404, "We could not find that video.", "job_not_found")
+        if not self.has_making_of(job):
+            raise ApiError(
+                404, "This video was made in one piece, so it has no parts to show.",
+                "making_of_not_found",
+            )  # fmt: skip
+        return job
+
+    def _video_source(self, job: dict[str, Any]) -> str | None:
+        """The finished video for ffmpeg: the storage's signed link, or the local file."""
+        if job.get("output_key") and self.storage is not None:
+            return self.storage.url(job["output_key"])
+        if job.get("output_file"):
+            local = self.job_dir(job["id"]) / job["output_file"]
+            return str(local) if local.is_file() else None
+        return None
+
+    def _part_file(self, job_id: str, index: int) -> Path:
+        return self.job_dir(job_id) / "parts" / f"p{index:03d}.mp4"
+
+    def _part_windows(
+        self, job: dict[str, Any], parts: list[dict[str, Any]]
+    ) -> list[tuple[float, float] | None]:
+        """Where each part sits in the finished video: measured at the join, or, for videos
+        joined before that was saved, added up from the parts' planned lengths."""
+        if job["status"] != COMPLETED:
+            return [None] * len(parts)
+        plan = job.get("plan_json") or {}
+        if plan.get("part_times"):
+            return [making_of.part_window(plan, p["part_index"]) for p in parts]
+        windows: list[tuple[float, float] | None] = []
+        start = 0.0
+        for part in parts:
+            seconds = float(part.get("target_duration_seconds") or 0.0)
+            windows.append((round(start, 3), round(start + seconds, 3)))
+            start += seconds + 0.4
+        return windows
+
+    def making_of(self, user_id: str, job_id: str) -> YouTubeMakingOfOut:
+        """How a long video was made: its parts, the join moments and the drawings."""
+        job = self._long_job(user_id, job_id)
+        out = self.to_out(job)
+        if not job.get("part_count"):
+            # Still waiting or being planned: no parts, moments or drawings yet.
+            latest = out.progress_latest
+            return YouTubeMakingOfOut(
+                id=job_id,
+                prompt=job["prompt"],
+                status=out.status,
+                planning_step=latest.text if latest else "Waiting to start",
+                parts=[],
+                joins=[],
+                drawings=[],
+            )
+        parts = self.store.list_parts(job_id)
+        windows = self._part_windows(job, parts)
+        finished = job["status"] == COMPLETED and self._video_source(job) is not None
+        part_outs: list[YouTubeMakingOfPartOut] = []
+        for part, window in zip(parts, windows, strict=True):
+            index = int(part["part_index"])
+            has_pictures = (finished and window is not None) or (
+                part["status"] == COMPLETED and self._part_file(job_id, index).is_file()
+            )
+            base = f"/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures"
+            part_outs.append(
+                YouTubeMakingOfPartOut(
+                    index=index,
+                    status=making_of.part_state(part["status"]),  # type: ignore[arg-type]
+                    start_seconds=window[0] if window else None,
+                    end_seconds=window[1] if window else None,
+                    narration=" ".join(
+                        str(scene.get("narration") or "").strip()
+                        for scene in (part.get("part_plan") or {}).get("scenes") or []
+                    ).strip(),
+                    pictures=YouTubePartPicturesOut(
+                        first=f"{base}/first", middle=f"{base}/middle", last=f"{base}/last"
+                    )
+                    if has_pictures
+                    else None,
+                )
+            )
+        plan = job.get("plan_json") or {}
+        moments = making_of.join_moments(
+            str(plan.get("character_sheet") or ""), int(job["part_count"])
+        )
+        drawings = [
+            YouTubeDrawingOut(
+                id=d["id"],
+                group=group,  # type: ignore[arg-type]
+                description=making_of.caption(d["id"], d["description"]),
+                picture_url=f"/api/v1/youtube/jobs/{job_id}/drawings/{d['id']}",
+            )
+            for d in making_of.kit_drawings(str(plan.get("kit_svg") or ""))
+            if (group := making_of.drawing_group(d["id"])) is not None
+        ]
+        return YouTubeMakingOfOut(
+            id=job_id,
+            prompt=job["prompt"],
+            status=out.status,
+            part_count=int(job["part_count"]),
+            video_url=out.video_url,
+            parts=part_outs,
+            joins=[
+                YouTubeMakingOfJoinOut(after_part=n, moment=m)
+                for n, m in enumerate(moments, start=1)
+            ],
+            drawings=drawings,
+        )
+
+    def part_picture(self, user_id: str, job_id: str, index: int, which: str) -> Path:
+        """The first, middle or last picture of one part: from the finished video, or from the
+        part's own file while the video is still being made. Made once, then kept."""
+        job = self._long_job(user_id, job_id)
+        if which not in making_of.PICTURES:
+            raise ApiError(404, "That picture does not exist.", "picture_not_found")
+        parts = self.store.list_parts(job_id)
+        part = next((p for p in parts if p["part_index"] == index), None)
+        if part is None:
+            raise ApiError(404, "That part does not exist in this video.", "part_not_found")
+        unavailable = ApiError(
+            404, "The picture of this part is not available yet.", "picture_unavailable"
+        )
+        folder = self.job_dir(job_id) / "making-of"
+        if job["status"] == COMPLETED:
+            out = folder / f"p{index}-{which}.jpg"
+            if out.is_file():
+                return out
+            window = self._part_windows(job, parts)[parts.index(part)]
+            source = self._video_source(job)
+            if window is None or source is None:
+                raise unavailable
+            start, end = window
+            at = {
+                "first": start + 0.05,
+                "middle": (start + end) / 2,
+                "last": max(start, end - 0.15),
+            }
+            if not scene_pictures.make_scene_picture(source, at[which], out):
+                raise unavailable
+            return out
+        part_file = self._part_file(job_id, index)
+        if part["status"] != COMPLETED or not part_file.is_file():
+            raise unavailable
+        out = folder / f"live-p{index}-{which}.jpg"
+        if out.is_file():
+            return out
+        seconds = float(part.get("target_duration_seconds") or 1.0)
+        made = (
+            scene_pictures.make_scene_picture(str(part_file), 0.15, out, from_end=True)
+            if which == "last"
+            else scene_pictures.make_scene_picture(
+                str(part_file), 0.05 if which == "first" else seconds / 2, out
+            )
+        )
+        if not made:
+            raise unavailable
+        return out
+
+    def drawing(self, user_id: str, job_id: str, drawing_id: str) -> str:
+        """One drawing of the video's kit as a standalone SVG picture."""
+        job = self._long_job(user_id, job_id)
+        svg = making_of.drawing_svg(
+            str((job.get("plan_json") or {}).get("kit_svg") or ""), drawing_id
+        )
+        if svg is None:
+            raise ApiError(404, "That drawing does not exist in this video.", "drawing_not_found")
+        return svg
+
     def edit_job(self, user_id: str, job_id: str, payload: EditYouTubeJobIn) -> dict[str, Any]:
         """Queue a free edit of a finished video (D-106). The original stays as it is."""
         job = self._editable_job(user_id, job_id)
@@ -461,9 +688,24 @@ class YouTubeService:
             elif job.get("output_file"):
                 video_url = f"/api/v1/youtube/jobs/{job['id']}/video"
         steps = progress_steps(job.get("progress"))
+        status = job["status"]
+        if status in (PARTS, ASSEMBLING):
+            # A long video being made in parts reads as rendering (D-108), with how many parts
+            # are done while they are made.
+            if status == PARTS:
+                done = self.store.parts_done(job["id"])
+                steps.append(
+                    YouTubeProgressStepOut(
+                        at=job["updated_at"].isoformat()
+                        if hasattr(job["updated_at"], "isoformat")
+                        else str(job["updated_at"]),
+                        text=f"Making the parts: {done} of {job.get('part_count') or 0} done",
+                    )
+                )
+            status = RENDERING
         return YouTubeJobOut(
             id=job["id"],
-            status=job["status"],
+            status=status,
             tier=job["tier"],
             pipeline=job["pipeline"],
             mode=job.get("mode") or "standard",
@@ -482,6 +724,8 @@ class YouTubeService:
             archived_at=job.get("archived_at"),
             edited_from_id=job.get("edited_from_id"),
             editable=is_editable(job),
+            part_count=job.get("part_count"),
+            has_making_of=self.has_making_of(job),
             created_at=job["created_at"],
             updated_at=job["updated_at"],
         )

@@ -27,8 +27,8 @@ class YouTubeJob(Base):
     __tablename__ = "youtube_jobs"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('queued','planning','assets_ready',"
-            "'rendering','uploading','completed','failed','cancelled')",
+            "status IN ('queued','planning','assets_ready','rendering','uploading',"
+            "'parts','assembling','paused','completed','failed','cancelled')",
             name="ck_youtube_jobs_status",
         ),
         CheckConstraint("tier IN ('standard','premium')", name="ck_youtube_jobs_tier"),
@@ -37,14 +37,17 @@ class YouTubeJob(Base):
             "pipeline IN ('animated-explainer','documentary-montage','cinematic')",
             name="ck_youtube_jobs_pipeline",
         ),
-        # An edit is free (D-106): only an edit may hold 0 credits.
+        # An edit is free (D-106) and a part holds nothing (its long video does, D-108): only
+        # those may hold 0 credits.
         CheckConstraint(
-            "credits_held > 0 OR (edited_from_id IS NOT NULL AND credits_held = 0)",
+            "credits_held > 0 OR "
+            "((edited_from_id IS NOT NULL OR parent_id IS NOT NULL) AND credits_held = 0)",
             name="ck_youtube_jobs_credits_held",
         ),
         Index("ix_youtube_jobs_status_created", "status", "created_at"),
         Index("ix_youtube_jobs_user_created", "user_id", "created_at"),
         Index("ix_youtube_jobs_edited_from", "edited_from_id"),
+        Index("ix_youtube_jobs_parent", "parent_id"),
         Index(
             "ix_youtube_jobs_user_idempotency_key",
             "user_id",
@@ -86,6 +89,15 @@ class YouTubeJob(Base):
     # only the scene list.
     edit_request: Mapped[dict[str, Any] | list[dict[str, Any]] | None] = mapped_column(JSON)
     recipe_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Long videos made in parts (D-108). A part has `parent_id` (its long video) and
+    # `part_index` (1-based) and `part_plan` (its scenes, narration and continuity note); the long
+    # video has `part_count` once it is planned.
+    parent_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("youtube_jobs.id", ondelete="CASCADE")
+    )
+    part_index: Mapped[int | None] = mapped_column(Integer)
+    part_count: Mapped[int | None] = mapped_column(Integer)
+    part_plan: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     output_file: Mapped[str | None] = mapped_column(Text)
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)

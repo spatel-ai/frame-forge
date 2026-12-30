@@ -18,6 +18,7 @@ from .schemas import (
     YouTubeConfigOut,
     YouTubeJobListOut,
     YouTubeJobOut,
+    YouTubeMakingOfOut,
     YouTubeQueueStatsOut,
     YouTubeScenesOut,
     YouTubeScheduleListOut,
@@ -145,6 +146,16 @@ def cancel_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobO
     return _service(request).cancel_job(user.id, job_id)
 
 
+# D-110: a video paused by Claude's usage limit goes on when the customer presses Continue.
+@router.post(
+    "/jobs/{job_id}/continue",
+    response_model=YouTubeJobOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def continue_youtube_job(request: Request, user: User, job_id: str) -> YouTubeJobOut:
+    return _service(request).continue_job(user.id, job_id)
+
+
 # D-106: edit a finished video scene by scene. The edit is a new, free video; the original stays.
 @router.get(
     "/jobs/{job_id}/scenes",
@@ -164,6 +175,49 @@ def youtube_scene_picture(request: Request, user: User, job_id: str, index: int)
     path = _service(request).scene_picture(user.id, job_id, index)
     return FileResponse(
         path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
+# D-109: the Making-of page of a long video: its parts, their pictures and the drawings.
+@router.get(
+    "/jobs/{job_id}/making-of",
+    response_model=YouTubeMakingOfOut,
+    responses=_ERR,
+)
+def youtube_making_of(request: Request, user: User, job_id: str) -> YouTubeMakingOfOut:
+    return _service(request).making_of(user.id, job_id)
+
+
+@router.get(
+    "/jobs/{job_id}/parts/{index}/pictures/{which}",
+    response_class=FileResponse,
+    responses=_ERR,
+)
+def youtube_part_picture(
+    request: Request, user: User, job_id: str, index: int, which: str
+) -> FileResponse:
+    path = _service(request).part_picture(user.id, job_id, index, which)
+    return FileResponse(
+        path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
+@router.get(
+    "/jobs/{job_id}/drawings/{drawing_id}",
+    response_class=Response,
+    responses=_ERR,
+)
+def youtube_drawing(request: Request, user: User, job_id: str, drawing_id: str) -> Response:
+    svg = _service(request).drawing(user.id, job_id, drawing_id)
+    # Claude's drawing, shown in <img> only; the policy stops it running or loading anything.
+    return Response(
+        svg,
+        media_type="image/svg+xml",
+        headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=86400",
+        },
     )
 
 

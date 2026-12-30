@@ -138,7 +138,8 @@ def test_lease_expiry_recovery_requeues_standard_and_flags_paid_premium(database
     std_after = service.store.get(std["id"])
     prem_after = service.store.get(prem["id"])
     assert std_after is not None and std_after["status"] == QUEUED
-    assert std_after["render_attempts"] == 1
+    # D-110: a vanished worker (a shutdown) is not a failed try.
+    assert std_after["render_attempts"] == 0
     assert prem_after is not None and prem_after["status"] == FAILED
     assert prem_after["needs_review"] is True
     assert prem_after["credits_captured"] is True

@@ -31,6 +31,14 @@ UPLOADING = "uploading"
 COMPLETED = "completed"
 FAILED = "failed"
 CANCELLED = "cancelled"
+# A long video waiting on its parts, then being joined by one worker (D-108).
+PARTS = "parts"
+ASSEMBLING = "assembling"
+# Out of Claude's usage limit: waits for Continue, its credits still held (D-110).
+PAUSED = "paused"
+# A job whose worker vanished (a shutdown, a crash) is queued again until it has been started
+# this many times; a shutdown is not a failed try (D-110).
+MAX_STARTS = 4
 
 ACTIVE_STATUSES = (PLANNING, ASSETS_READY, RENDERING, UPLOADING)
 # Statuses a video can be archived in (D-105).
@@ -185,7 +193,9 @@ class YouTubeJobStore:
     def get_owned(self, job_id: str, user_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = conn.execute(
-                select(_jobs).where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                select(_jobs).where(
+                    _jobs.c.id == job_id, _jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None)
+                )
             ).first()
         return _to_dict(row) if row else None
 
@@ -196,7 +206,9 @@ class YouTubeJobStore:
         with self.engine.begin() as conn:
             row = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .where(
+                    _jobs.c.id == job_id, _jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None)
+                )
                 .with_for_update()
             ).first()
             if row is None:
@@ -208,7 +220,9 @@ class YouTubeJobStore:
                 return job
             updated = conn.execute(
                 update(_jobs)
-                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .where(
+                    _jobs.c.id == job_id, _jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None)
+                )
                 .values(archived_at=_now() if archived else None)
                 .returning(_jobs)
             ).one()
@@ -217,12 +231,15 @@ class YouTubeJobStore:
     def cancel_owned(
         self, job_id: str, user_id: str, *, release_step: LedgerStep
     ) -> dict[str, Any] | None:
-        """Cancel an owned `queued` job and return its held credits in the same transaction
-        (D-105); None when it is not found. A cancelled job is returned as it is."""
+        """Cancel an owned `queued` or `paused` (D-110) job and return its held credits in the
+        same transaction (D-105); None when it is not found. A cancelled job is returned as it
+        is."""
         with self.engine.begin() as conn:
             row = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.id == job_id, _jobs.c.user_id == user_id)
+                .where(
+                    _jobs.c.id == job_id, _jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None)
+                )
                 .with_for_update()
             ).first()
             if row is None:
@@ -230,13 +247,13 @@ class YouTubeJobStore:
             job = _to_dict(row)
             if job["status"] == CANCELLED:
                 return job
-            if job["status"] != QUEUED:
+            if job["status"] not in (QUEUED, PAUSED):
                 raise YouTubeJobConflict(
                     "This video has already started, so it can no longer be cancelled."
                 )
             updated = conn.execute(
                 update(_jobs)
-                .where(_jobs.c.id == job_id, _jobs.c.status == QUEUED)
+                .where(_jobs.c.id == job_id, _jobs.c.status == job["status"])
                 .values(status=CANCELLED, error=None, updated_at=_now())
                 .returning(_jobs)
             ).first()
@@ -244,8 +261,48 @@ class YouTubeJobStore:
                 raise YouTubeJobConflict(
                     "This video has already started, so it can no longer be cancelled."
                 )
+            # A paused long video's unfinished parts are not made (D-110).
+            conn.execute(
+                update(_jobs)
+                .where(_jobs.c.parent_id == job_id, _jobs.c.status.in_((QUEUED, PAUSED)))
+                .values(status=CANCELLED, updated_at=_now())
+            )
             if job.get("edited_from_id") is None:  # an edit holds nothing (D-106)
                 release_step(conn)
+        return _to_dict(updated)
+
+    def continue_owned(self, job_id: str, user_id: str) -> dict[str, Any] | None:
+        """Continue an owned paused job (D-110): a long video with parts waits on them again and
+        its paused parts are queued; any other job is queued. None when it is not found."""
+        now = _now()
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(_jobs)
+                .where(
+                    _jobs.c.id == job_id, _jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None)
+                )
+                .with_for_update()
+            ).first()
+            if row is None:
+                return None
+            job = _to_dict(row)
+            has_parts = job.get("part_count") is not None
+            updated = conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == job_id, _jobs.c.status == PAUSED)
+                .values(status=PARTS if has_parts else QUEUED, error=None, updated_at=now)
+                .returning(_jobs)
+            ).first()
+            if updated is None:
+                raise YouTubeJobConflict(
+                    "This video is not paused, so there is nothing to continue."
+                )
+            if has_parts:
+                conn.execute(
+                    update(_jobs)
+                    .where(_jobs.c.parent_id == job_id, _jobs.c.status == PAUSED)
+                    .values(status=QUEUED, updated_at=now)
+                )
         return _to_dict(updated)
 
     def list_for_user(
@@ -259,7 +316,7 @@ class YouTubeJobStore:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(_jobs)
-                .where(_jobs.c.user_id == user_id, archived_filter)
+                .where(_jobs.c.user_id == user_id, _jobs.c.parent_id.is_(None), archived_filter)
                 .order_by(_jobs.c.created_at.desc(), _jobs.c.id.desc())
                 .limit(limit)
             ).all()
@@ -295,9 +352,29 @@ class YouTubeJobStore:
                 select(func.count()).select_from(_jobs).where(_jobs.c.status == QUEUED)
             ).scalar_one()
             active = conn.execute(
-                select(func.count()).select_from(_jobs).where(_jobs.c.status.in_(ACTIVE_STATUSES))
+                select(func.count())
+                .select_from(_jobs)
+                .where(_jobs.c.status.in_((*ACTIVE_STATUSES, ASSEMBLING)))
             ).scalar_one()
         return int(queued), int(active)
+
+    def list_parts(self, parent_id: str) -> list[dict[str, Any]]:
+        """The parts of a long video, in order (D-109 Making-of page)."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(_jobs).where(_jobs.c.parent_id == parent_id).order_by(_jobs.c.part_index)
+            ).all()
+        return [_to_dict(r) for r in rows]
+
+    def parts_done(self, parent_id: str) -> int:
+        """How many parts of a long video are made (D-108)."""
+        with self.engine.connect() as conn:
+            done = conn.execute(
+                select(func.count())
+                .select_from(_jobs)
+                .where(_jobs.c.parent_id == parent_id, _jobs.c.status == COMPLETED)
+            ).scalar_one()
+        return int(done)
 
     def claim_next_queued(self, worker_id: str, lease_seconds: int) -> dict[str, Any] | None:
         """Atomically claim the oldest `queued` job using `FOR UPDATE SKIP LOCKED`."""
@@ -306,7 +383,8 @@ class YouTubeJobStore:
         with self.engine.begin() as conn:
             candidate = conn.execute(
                 select(_jobs.c.id)
-                .where(_jobs.c.status == QUEUED)
+                # The in-process worker never makes parts of a long video (D-108).
+                .where(_jobs.c.status == QUEUED, _jobs.c.parent_id.is_(None))
                 .order_by(_jobs.c.created_at.asc(), _jobs.c.id.asc())
                 .limit(1)
                 .with_for_update(skip_locked=True)
@@ -383,7 +461,7 @@ class YouTubeJobStore:
             expired = conn.execute(
                 select(_jobs)
                 .where(
-                    _jobs.c.status.in_(ACTIVE_STATUSES),
+                    _jobs.c.status.in_((*ACTIVE_STATUSES, ASSEMBLING)),
                     _jobs.c.lease_expires_at.is_not(None),
                     _jobs.c.lease_expires_at < now,
                 )
@@ -391,7 +469,40 @@ class YouTubeJobStore:
             ).all()
             for row in expired:
                 job = _to_dict(row)
-                is_edit = job.get("edited_from_id") is not None
+                if job["status"] == ASSEMBLING:
+                    # The worker joining a long video's parts died (D-108). Wait on the parts
+                    # again, so a worker joins it again: never back to the queue, which would
+                    # plan the video a second time. The third time it fails.
+                    if job["render_attempts"] < max_render_attempts:
+                        conn.execute(
+                            update(_jobs)
+                            .where(_jobs.c.id == job["id"], _jobs.c.status == ASSEMBLING)
+                            .values(
+                                status=PARTS,
+                                worker_id=None,
+                                lease_expires_at=None,
+                                render_attempts=job["render_attempts"] + 1,
+                                updated_at=now,
+                            )
+                        )
+                    else:
+                        conn.execute(
+                            update(_jobs)
+                            .where(_jobs.c.id == job["id"], _jobs.c.status == ASSEMBLING)
+                            .values(
+                                status=FAILED,
+                                worker_id=None,
+                                lease_expires_at=None,
+                                error="Video worker timed out repeatedly. Credits were released.",
+                                updated_at=now,
+                            )
+                        )
+                        release_step_for(job)(conn)
+                    recovered += 1
+                    continue
+                # An edit is free and a part of a long video holds nothing (its long video
+                # holds the credits): neither has a wallet step (D-106, D-108).
+                is_edit = job.get("edited_from_id") is not None or job.get("parent_id") is not None
                 # An edit makes no paid call and holds no credits (D-104, D-106).
                 paid_risk = (
                     not is_edit
@@ -415,9 +526,11 @@ class YouTubeJobStore:
                             updated_at=now,
                         )
                     )
-                    if job.get("edited_from_id") is None:  # an edit holds nothing (D-106)
+                    if not is_edit:  # an edit or a part holds nothing (D-106, D-108)
                         capture_step_for(job)(conn)
-                elif job["render_attempts"] < max_render_attempts:
+                elif job["attempts"] < MAX_STARTS:
+                    # The worker vanished (a shutdown or a crash): start it again. Not a failed
+                    # try, so `render_attempts` stays (D-110).
                     conn.execute(
                         update(_jobs)
                         .where(_jobs.c.id == job["id"])
@@ -425,7 +538,6 @@ class YouTubeJobStore:
                             status=QUEUED,
                             worker_id=None,
                             lease_expires_at=None,
-                            render_attempts=job["render_attempts"] + 1,
                             updated_at=now,
                         )
                     )
@@ -446,7 +558,7 @@ class YouTubeJobStore:
                             updated_at=now,
                         )
                     )
-                    if job.get("edited_from_id") is None:
+                    if not is_edit:  # an edit or a part holds nothing (D-106, D-108)
                         release_step_for(job)(conn)
                 recovered += 1
         return recovered

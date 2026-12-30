@@ -43,6 +43,7 @@ from .runner import (
     _invoke_openmontage_compose,
     lock_data_dir,
 )
+from .scene_changes import add_scene_fades, strip_scene_fades
 from .style_guide import atelier_style_system_text, character_page_problems, repair_request
 
 log = logging.getLogger("openmontage_worker")
@@ -201,7 +202,8 @@ def _edit_standard(
     audio_seconds = media_duration_seconds(voice)
     timed = retime(edited, audio_seconds)
     audio_rel_src = f"assets/{voice.name}"
-    old_html = page_file.read_text(encoding="utf-8")
+    # Claude edits its own page: the scene fades are taken off, then added again (D-108).
+    old_html = strip_scene_fades(page_file.read_text(encoding="utf-8"))
     problems: list[str] = []
     page = ""
     for render_try in (1, 2):
@@ -218,7 +220,7 @@ def _edit_standard(
             previous_answer=page,
             video_instruction=video_instruction,
         )
-        write_workspace(work_dir, voice, page)
+        write_workspace(work_dir, voice, add_scene_fades(page)[0])
         progress("Rendering the video")
         try:
             _invoke_openmontage_compose(

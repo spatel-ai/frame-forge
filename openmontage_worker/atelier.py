@@ -20,7 +20,9 @@ import httpx
 
 from .claude_auth import PAID_CLAUDE_ENV_KEYS
 from .claude_cli import flatten_messages, run_claude_print
+from .kit import kit_brief, kit_symbols, stage_page
 from .mithi_voice import synthesize_narration
+from .scene_changes import add_scene_fades
 from .style_guide import (
     atelier_style_system_text,
     character_page_problems,
@@ -124,6 +126,7 @@ def plan_scenes_sync(
     claude_cli: str,
     model: str,
     timeout_seconds: float = 180.0,
+    extra_instruction: str = "",
 ) -> tuple[dict[str, Any], float]:
     """Scene plan from Claude through the CLI. No offline scenes (D-092): without Claude, or if
     Claude's answer is not a usable plan, the job fails with WorkerAtelierError."""
@@ -143,7 +146,8 @@ def plan_scenes_sync(
             "(character animation, explainer, storytelling, or documentary).\n"
             f"Target duration seconds: {target_duration_seconds}\n"
             f"{reference_brief(prompt, pipeline)}\n"
-            "Return strict JSON only."
+            + (f"{extra_instruction}\n" if extra_instruction else "")
+            + "Return strict JSON only."
         ),
         max_tokens=1500,
     )
@@ -384,6 +388,8 @@ def build_atelier_workspace_sync(
     timeout_seconds: float = 180.0,
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
+    extra_context: str = "",
+    kit_svg: str = "",
 ) -> WorkerAtelierResult:
     """Claude authors the character-animated page; no template fallback (D-092). See the
     backend's generate_atelier_workspace, which this mirrors."""
@@ -411,7 +417,11 @@ def build_atelier_workspace_sync(
                 f'src="{audio_rel_src}" data-volume="1"></audio>\n'
                 "- Scenes (keep exact in/duration; stage each scene's characters and action):\n"
                 f"{json.dumps(scenes, indent=2)}\n\n"
-                "Return ONLY the complete HTML document.\n\n"
+                # A part of a long video (D-108): what it must match in the other parts.
+                + (f"{extra_context.strip()}\n\n" if extra_context.strip() else "")
+                # The long video's drawing kit (D-108): placed, never redrawn.
+                + (f"{kit_brief(kit_svg)}\n\n" if kit_svg else "")
+                + "Return ONLY the complete HTML document.\n\n"
                 + reference_brief(str(job["prompt"]), str(job.get("pipeline") or ""))
             ),
         }
@@ -462,7 +472,32 @@ def build_atelier_workspace_sync(
             {"role": "user", "content": repair_request(problems)},
         ]
 
-    workspace_dir = write_workspace(work_dir, audio_path, chosen_html)
+    if kit_svg:
+        used = sum(1 for ident, _d, _b in kit_symbols(kit_svg) if f"#{ident}" in chosen_html)
+        log.info(
+            "youtube %s | drawing kit: the page places %d of %d kit drawings",
+            job["id"],
+            used,
+            len(kit_symbols(kit_svg)),
+        )
+    # The kit goes into the saved page only, with the scene layers in their fixed order;
+    # `index_html` stays Claude's own page, so a repair round sends Claude its page without
+    # the kit's code.
+    saved_html = chosen_html
+    if kit_svg:
+        saved_html, layer_notes = stage_page(chosen_html, kit_svg)
+        if layer_notes:
+            log.warning(
+                "youtube %s | scene layers: %d note(s): %s",
+                job["id"],
+                len(layer_notes),
+                "; ".join(layer_notes[:8]),
+            )
+    # Every scene after the first fades in over the one before (no sudden jumps; D-108).
+    saved_html, fade_note = add_scene_fades(saved_html)
+    if fade_note:
+        log.info("youtube %s | scene fades left out: %s", job["id"], fade_note)
+    workspace_dir = write_workspace(work_dir, audio_path, saved_html)
     return WorkerAtelierResult(
         workspace_dir=workspace_dir,
         used_llm=True,

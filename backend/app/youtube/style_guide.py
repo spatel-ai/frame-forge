@@ -118,7 +118,12 @@ ANIMATION_RULES = """ANIMATION RULES (keep every video consistent):
 - Story beats per scene: set up the goal, escalate in threes (try, fail bigger, succeed), land the
   payoff on the caption. One clear action per scene; hold the key pose >= 0.6s so captions read.
 - Captions: short kinetic typography inside the safe area, timed to the narration of that scene.
-- Transitions follow each scene's "transition" value (cut, fade, whip)."""
+- Scene changes: a short fade into every scene is added after you write the page, so do not
+  animate the change between scenes yourself and never fade a scene to black, white or any plain
+  colour. A scene whose "transition" is "journey" IS a trip from one place to the next: keep the
+  travelling character or vehicle near the middle and moving (wheels bounce, legs walk) while the
+  background scrolls past from the first place to the next, slowing to a stop on arrival; never
+  cut inside it."""
 
 _RULES_TEXT = """REFERENCE USE RULES:
 - References are for technique only: pacing, staging, gag structure, motion and mood.

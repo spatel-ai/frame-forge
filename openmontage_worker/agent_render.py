@@ -33,6 +33,7 @@ from typing import Any
 from .claude_agent import ClaudeAgentResult, run_claude_agent
 from .claude_auth import PAID_CLAUDE_ENV_KEYS
 from .claude_cli import run_claude_print
+from .kit import kit_layer, kit_symbols, studio_kit_files
 from .progress import ProgressFn, no_progress
 
 log = logging.getLogger("openmontage_worker")
@@ -156,6 +157,51 @@ def check_three_installed(repo_dir: Path) -> None:
         )
 
 
+def kit_files(kit: str, *, cinematic: bool) -> dict[str, str]:
+    """The files a part of a long video hands its agent (D-108): Cinematic's 3D world, or the
+    drawing kit as a Remotion module."""
+    return {"world.glsl": kit} if cinematic else studio_kit_files(kit)
+
+
+def kit_section(kit: str, folder: str, *, cinematic: bool) -> str:
+    """What the agent is told about the long video's shared world or drawing kit."""
+    if cinematic:
+        return f"""
+LONG VIDEO WORLD: this video is one part of a longer film, and every part films the same
+3D world and characters. {folder}/world.glsl holds them: sdWorld (every place), one function per
+character and vehicle with pose controls, and worldMaterial (the colours); its first comment maps
+the world. Paste it unchanged into your fragment shader and build your scene only from it: never
+model your own version of a place, character or vehicle and never change its shapes or colours.
+Your work is the camera, the characters' positions and poses over time, the light (time of day,
+weather) and effects.
+"""
+    names = "\n".join(
+        f"- {ident} ({kit_layer(ident)}): {desc or ident}" for ident, desc, _box in kit_symbols(kit)
+    )
+    return f"""
+LONG VIDEO DRAWING KIT: this video is one part of a longer film, and every part uses the same
+drawings. Copy {folder}/FrameforgeKit.tsx into your composition's source and use it:
+render <KitDefs /> once at the top of the composition, build every scene's picture with
+<Stage sky=... world=... vehicles=... front=... people=... effects=... /> (it always paints the
+layers in that order, back to front), and place every character, vehicle, place, crowd person and
+prop ONLY with <Kit id="..." x={{...}} y={{...}} height={{...}} flip /> from this list, never
+as your own drawing. A world (kit-world-<name>-back and -front) is one place drawn as a wide
+strip of 1920-wide views: place both pieces at x 0 and show a view with <Stage camera={{...}}>
+set to the view's x (camera moves only the world and front layers; for people standing in the
+world, subtract camera from their x); its sky is transparent, so paint the sky in the sky layer.
+Put the scenes inside <SceneChanges scenes={{[{{ durationInFrames, content }}, ...]}} />: each
+scene fades in over the one before, so never animate the change between scenes yourself and never
+fade to black, white or a plain colour. JOURNEYS: when someone travels from one place to another
+(a bus driving from the hill road to the market), show the trip as one scene: keep the traveller
+near the middle and moving while camera moves from the first place's view to the next, starting
+gently and slowing to a stop on arrival. Never jump from one place to the next.
+Feet and wheels stand on the world's ground line or on something under them; nobody floats.
+Your work is the staging, the motion, the camera, the light and the effects.
+The drawings (id, layer, what it is):
+{names}
+"""
+
+
 def build_agent_prompt(
     *,
     project_id: str,
@@ -167,6 +213,7 @@ def build_agent_prompt(
     seconds: float,
     cinematic_gl: str = "",
     time_limit_minutes: int = 60,
+    long_video_section: str = "",
 ) -> str:
     """The task for the agent: OpenMontage's own process, with the requester's standing choices.
 
@@ -239,7 +286,7 @@ project's decision_log when the run starts.
 5. music_source: none.
 6. Use only OpenMontage's local tools. Do not call paid providers and do not look for API keys.
 {review_and_look}
-
+{long_video_section}
 Project id: {project_id} (initialize the project with exactly this id).
 Deliverable: projects/{project_id}/renders/final.mp4, 1920x1080 landscape, at least {length}
 seconds long, {deliverable_sound}.
@@ -522,6 +569,7 @@ def make_video_with_agent(
     progress: ProgressFn = no_progress,
     recipe_dir: Path | None = None,
     edit: AgentEdit | None = None,
+    long_video_kit: str = "",
 ) -> ClaudeAgentResult:
     """Run the agent and leave the finished video at output_path: with the Frameforge narration
     when there is one, else as the agent made it (the customer asked for no voice)."""
@@ -542,6 +590,18 @@ def make_video_with_agent(
             shared_audio = inbox / f"narration{audio_path.suffix or '.wav'}"
             shutil.copyfile(audio_path, shared_audio)
             shared_audio.chmod(0o644)
+        long_video_section = ""
+        if long_video_kit:
+            # A part of a long video (D-108): readable copies of the shared world or kit.
+            kit_dir = inbox / "kit"
+            kit_dir.mkdir()
+            kit_dir.chmod(0o755)
+            for name, text in kit_files(long_video_kit, cinematic=bool(cinematic_gl)).items():
+                (kit_dir / name).write_text(text, encoding="utf-8")
+                (kit_dir / name).chmod(0o644)
+            long_video_section = kit_section(
+                long_video_kit, str(kit_dir), cinematic=bool(cinematic_gl)
+            )
         edit_section = ""
         if edit is not None:
             # The agent may run as another user: hand it readable copies of the kept project.
@@ -573,6 +633,7 @@ def make_video_with_agent(
                 seconds=seconds,
                 cinematic_gl=cinematic_gl,
                 time_limit_minutes=max(1, int(timeout_seconds // 60)),
+                long_video_section=long_video_section,
             )
             + edit_section,
             cwd=repo_dir,

@@ -63,6 +63,30 @@ class ClaudeCliError(Exception):
     """The CLI could not produce a result. The message is safe to log; it never holds prompts."""
 
 
+class ClaudeLimitReached(ClaudeCliError):
+    """The Claude account is out of usage (the CLI's reason `usage_limit_reached`). The video is
+    paused, not failed, until someone presses Continue (D-110)."""
+
+
+LIMIT_REASON = "usage_limit_reached"
+
+
+def cli_error(reason: object, message: str) -> ClaudeCliError:
+    """The error for a failed CLI run: a usage limit gets its own kind (D-110)."""
+    return ClaudeLimitReached(message) if str(reason) == LIMIT_REASON else ClaudeCliError(message)
+
+
+def is_limit(exc: BaseException | None) -> bool:
+    """Whether Claude's usage limit is behind `exc`, however deeply it was wrapped."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, ClaudeLimitReached):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 @dataclass(frozen=True)
 class ClaudeCliResult:
     text: str
@@ -245,8 +269,8 @@ def run_claude_print(
         # `result` holds the CLI's own error text (for example "Not logged in"), never our prompt.
         detail = str(data.get("result") or "")[:_MAX_STDERR_LOG]
         log.error("%s | failed (exit %d, %s): %s", label, proc.returncode, reason, detail)
-        raise ClaudeCliError(
-            f"Claude CLI failed (exit {proc.returncode}, reason {reason!s}): {detail}"
+        raise cli_error(
+            reason, f"Claude CLI failed (exit {proc.returncode}, reason {reason!s}): {detail}"
         )
 
     raw_usage = data.get("usage")

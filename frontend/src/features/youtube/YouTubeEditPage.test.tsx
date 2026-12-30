@@ -24,6 +24,7 @@ const job: api.YouTubeJob = {
   archived_at: null,
   editable: true,
   edited_from_id: null,
+  has_making_of: false,
   created_at: '2026-12-16T00:00:00Z',
   updated_at: '2026-12-16T00:00:00Z',
 }

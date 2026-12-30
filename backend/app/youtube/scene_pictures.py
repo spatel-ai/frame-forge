@@ -20,8 +20,11 @@ WIDTH = 480
 TIMEOUT_SECONDS = 30
 
 
-def make_scene_picture(source: str, at_seconds: float, out: Path) -> bool:
-    """Write a JPEG of the frame at `at_seconds` to `out`. False when it could not be made."""
+def make_scene_picture(
+    source: str, at_seconds: float, out: Path, *, from_end: bool = False
+) -> bool:
+    """Write a JPEG of the frame at `at_seconds` (or that long before the end, with `from_end`)
+    to `out`. False when it could not be made."""
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         log.warning("scene picture | ffmpeg not found")
@@ -30,7 +33,9 @@ def make_scene_picture(source: str, at_seconds: float, out: Path) -> bool:
     partial = out.with_name(f".{out.stem}-{uuid.uuid4().hex}.jpg")
     cmd = [
         ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-threads", "1",
-        "-ss", f"{max(0.0, at_seconds):.3f}", "-i", source,
+        "-sseof" if from_end else "-ss",
+        f"{-max(0.05, at_seconds):.3f}" if from_end else f"{max(0.0, at_seconds):.3f}",
+        "-i", source,
         "-frames:v", "1", "-vf", f"scale={WIDTH}:-2", "-q:v", "5", str(partial),
     ]  # fmt: skip
     try:

@@ -807,6 +807,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/youtube/jobs/{job_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue Youtube Job */
+        post: operations["continue_youtube_job_api_v1_youtube_jobs__job_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/jobs/{job_id}/drawings/{drawing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Youtube Drawing */
+        get: operations["youtube_drawing_api_v1_youtube_jobs__job_id__drawings__drawing_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/youtube/jobs/{job_id}/edit": {
         parameters: {
             query?: never;
@@ -818,6 +852,40 @@ export interface paths {
         put?: never;
         /** Edit Youtube Job */
         post: operations["edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/jobs/{job_id}/making-of": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Youtube Making Of */
+        get: operations["youtube_making_of_api_v1_youtube_jobs__job_id__making_of_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures/{which}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Youtube Part Picture */
+        get: operations["youtube_part_picture_api_v1_youtube_jobs__job_id__parts__index__pictures__which__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1945,7 +2013,7 @@ export interface components {
             /** Languages */
             languages: string[];
             /** Max Duration Seconds */
-            max_duration_seconds: number;
+            max_duration_seconds?: number | null;
             /** Max Workers */
             max_workers: number;
             /** Min Duration Seconds */
@@ -1960,6 +2028,20 @@ export interface components {
             render_runtime: string;
             /** Tiers */
             tiers: components["schemas"]["YouTubeTierOut"][];
+        };
+        /** YouTubeDrawingOut */
+        YouTubeDrawingOut: {
+            /** Description */
+            description: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "world" | "characters" | "vehicles" | "crowd";
+            /** Id */
+            id: string;
+            /** Picture Url */
+            picture_url: string;
         };
         /** YouTubeJobListOut */
         YouTubeJobListOut: {
@@ -1985,6 +2067,11 @@ export interface components {
             edited_from_id?: string | null;
             /** Error */
             error?: string | null;
+            /**
+             * Has Making Of
+             * @default false
+             */
+            has_making_of: boolean;
             /** Id */
             id: string;
             /** Language */
@@ -1999,6 +2086,8 @@ export interface components {
              * @default false
              */
             needs_review: boolean;
+            /** Part Count */
+            part_count?: number | null;
             /**
              * Pipeline
              * @enum {string}
@@ -2017,7 +2106,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "planning" | "assets_ready" | "rendering" | "uploading" | "completed" | "failed" | "cancelled";
+            status: "queued" | "planning" | "assets_ready" | "rendering" | "uploading" | "completed" | "failed" | "cancelled" | "paused";
             /** Target Duration Seconds */
             target_duration_seconds: number;
             /**
@@ -2029,6 +2118,58 @@ export interface components {
             updated_at: string;
             /** Video Url */
             video_url?: string | null;
+        };
+        /** YouTubeMakingOfJoinOut */
+        YouTubeMakingOfJoinOut: {
+            /** After Part */
+            after_part: number;
+            /** Moment */
+            moment: string;
+        };
+        /**
+         * YouTubeMakingOfOut
+         * @description How a long video was made (D-109): its parts, the join moments and the drawings made
+         *     once for every part. Never errors, retries or instructions to Claude.
+         */
+        YouTubeMakingOfOut: {
+            /** Drawings */
+            drawings: components["schemas"]["YouTubeDrawingOut"][];
+            /** Id */
+            id: string;
+            /** Joins */
+            joins: components["schemas"]["YouTubeMakingOfJoinOut"][];
+            /** Part Count */
+            part_count?: number | null;
+            /** Parts */
+            parts: components["schemas"]["YouTubeMakingOfPartOut"][];
+            /** Planning Step */
+            planning_step?: string | null;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "planning" | "assets_ready" | "rendering" | "uploading" | "completed" | "failed" | "cancelled" | "paused";
+            /** Video Url */
+            video_url?: string | null;
+        };
+        /** YouTubeMakingOfPartOut */
+        YouTubeMakingOfPartOut: {
+            /** End Seconds */
+            end_seconds?: number | null;
+            /** Index */
+            index: number;
+            /** Narration */
+            narration: string;
+            pictures?: components["schemas"]["YouTubePartPicturesOut"] | null;
+            /** Start Seconds */
+            start_seconds?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "waiting" | "making" | "done" | "stopped";
         };
         /** YouTubeModeOut */
         YouTubeModeOut: {
@@ -2043,6 +2184,15 @@ export interface components {
             id: "standard" | "studio" | "cinematic";
             /** Label */
             label: string;
+        };
+        /** YouTubePartPicturesOut */
+        YouTubePartPicturesOut: {
+            /** First */
+            first: string;
+            /** Last */
+            last: string;
+            /** Middle */
+            middle: string;
         };
         /** YouTubePipelineOut */
         YouTubePipelineOut: {
@@ -4664,6 +4814,112 @@ export interface operations {
             };
         };
     };
+    continue_youtube_job_api_v1_youtube_jobs__job_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeJobOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    youtube_drawing_api_v1_youtube_jobs__job_id__drawings__drawing_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     edit_youtube_job_api_v1_youtube_jobs__job_id__edit_post: {
         parameters: {
             query?: never;
@@ -4708,6 +4964,104 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    youtube_making_of_api_v1_youtube_jobs__job_id__making_of_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeMakingOfOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    youtube_part_picture_api_v1_youtube_jobs__job_id__parts__index__pictures__which__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                index: number;
+                which: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

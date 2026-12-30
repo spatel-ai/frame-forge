@@ -16,7 +16,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .claude_cli import _MAX_STDERR_LOG, ClaudeCliError, _model_from, _parse_result
+from .claude_cli import (
+    _MAX_STDERR_LOG,
+    ClaudeCliError,
+    _model_from,
+    _parse_result,
+    cli_error,
+)
 from .live_process import run_live
 from .progress import ProgressFn, agent_step_message, no_progress
 
@@ -216,8 +222,8 @@ def run_claude_agent(
         reason = data.get("api_error") or data.get("terminal_reason") or data.get("subtype")
         detail = str(data.get("result") or "")[:_MAX_STDERR_LOG]
         log.error("%s | failed (exit %d, %s): %s", label, proc.returncode, reason, detail)
-        raise ClaudeCliError(
-            f"Claude agent failed (exit {proc.returncode}, reason {reason!s}): {detail}"
+        raise cli_error(
+            reason, f"Claude agent failed (exit {proc.returncode}, reason {reason!s}): {detail}"
         )
     raw_usage = data.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}

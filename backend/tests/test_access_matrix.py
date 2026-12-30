@@ -317,6 +317,26 @@ ROWS: list[Row] = [
     Row("POST", "/api/v1/youtube/jobs/{job_id}/archive", "owner", 200),
     Row("POST", "/api/v1/youtube/jobs/{job_id}/restore", "owner", 200),
     Row("POST", "/api/v1/youtube/jobs/{job_id}/cancel", "owner", 409, "job_not_queued"),
+    # D-110: only a paused video can be continued; the seeded one is finished.
+    Row("POST", "/api/v1/youtube/jobs/{job_id}/continue", "owner", 409, "job_not_paused"),
+    # D-109: the seeded video is short, made in one piece, so it has no Making-of page.
+    *[
+        Row("GET", path, "owner", 404, "making_of_not_found")
+        for path in (
+            "/api/v1/youtube/jobs/{job_id}/making-of",
+            "/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures/{which}",
+            "/api/v1/youtube/jobs/{job_id}/drawings/{drawing_id}",
+        )
+    ],
+    *[
+        Row("GET", path, actor, 404, "job_not_found")
+        for path in (
+            "/api/v1/youtube/jobs/{job_id}/making-of",
+            "/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures/{which}",
+            "/api/v1/youtube/jobs/{job_id}/drawings/{drawing_id}",
+        )
+        for actor in ("other", "admin")
+    ],
     # D-106: the seeded video keeps no recipe, so it has no scenes and cannot be edited.
     Row("GET", "/api/v1/youtube/jobs/{job_id}/scenes", "owner", 409, "job_not_editable"),
     Row("POST", "/api/v1/youtube/jobs/{job_id}/edit", "owner", 409, "job_not_editable"),
@@ -346,7 +366,7 @@ ROWS: list[Row] = [
     Row("GET", "/api/v1/youtube/jobs/{job_id}", "admin", 404, "job_not_found"),
     *[
         Row("POST", f"/api/v1/youtube/jobs/{{job_id}}/{action}", actor, 404, "job_not_found")
-        for action in ("archive", "restore", "cancel")
+        for action in ("archive", "restore", "cancel", "continue")
         for actor in ("other", "admin")
     ],
     *[
@@ -368,6 +388,10 @@ ROWS: list[Row] = [
             ("GET", "/api/v1/youtube/jobs/{job_id}/scenes"),
             ("POST", "/api/v1/youtube/jobs/{job_id}/edit"),
             ("GET", "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture"),
+            ("POST", "/api/v1/youtube/jobs/{job_id}/continue"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}/making-of"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}/parts/{index}/pictures/{which}"),
+            ("GET", "/api/v1/youtube/jobs/{job_id}/drawings/{drawing_id}"),
         )
     ],
     # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
@@ -709,6 +733,7 @@ def test_access_matrix(world: World, row: Row) -> None:
     if row.path.startswith("/api/v1/youtube/"):
         path = path.replace("{job_id}", world.yt_job).replace("{index}", "1")
         path = path.replace("{schedule_id}", world.yt_schedule)
+        path = path.replace("{which}", "first").replace("{drawing_id}", "kit-sky-day")
     elif row.job is not None:
         path = row.path.format(job_id=world.jobs[row.job])
     if "{order_id}" in path:
