@@ -43,7 +43,13 @@ from .runner import (
     _invoke_openmontage_compose,
     lock_data_dir,
 )
-from .style_guide import atelier_style_system_text, character_page_problems, repair_request
+from .style_guide import (
+    atelier_style_system_text,
+    character_page_problems,
+    repair_request,
+    strip_cartoon_kit,
+    uses_cartoon_kit,
+)
 
 log = logging.getLogger("openmontage_worker")
 
@@ -165,7 +171,9 @@ def edit_page_sync(
         fenced = _HTML_FENCE_RE.match(page)
         if fenced:
             page = fenced.group(1).strip()
-        found = character_page_problems(page, audio_rel_src, len(scenes))
+        found = character_page_problems(
+            page, audio_rel_src, len(scenes), kit=uses_cartoon_kit(old_html)
+        )
         if not found:
             return page
         if attempt == 2:
@@ -201,7 +209,7 @@ def _edit_standard(
     audio_seconds = media_duration_seconds(voice)
     timed = retime(edited, audio_seconds)
     audio_rel_src = f"assets/{voice.name}"
-    old_html = page_file.read_text(encoding="utf-8")
+    old_html = strip_cartoon_kit(page_file.read_text(encoding="utf-8"))
     problems: list[str] = []
     page = ""
     for render_try in (1, 2):
@@ -295,6 +303,13 @@ def render_edit(
     raise RuntimeError(f"editing a {mode} video is not available")
 
 
+def previous_project_id(original: dict[str, Any]) -> str:
+    """The OpenMontage project id in the original's kept files. Videos made before D-108 did not
+    save it; they always used the plain id, also when they were retried."""
+    saved = (original.get("plan_json") or {}).get("project_id")
+    return str(saved) if saved else project_id_for(str(original["id"]))
+
+
 def _edit_with_agent(
     job: dict[str, Any],
     original: dict[str, Any],
@@ -353,7 +368,7 @@ def _edit_with_agent(
         edit=AgentEdit(
             previous_project=project,
             previous_composer=composer if composer.is_dir() else None,
-            previous_project_id=project_id_for(str(original["id"])),
+            previous_project_id=previous_project_id(original),
             scenes=timed,
             video_instruction=video_instruction,
         ),
@@ -364,6 +379,7 @@ def _edit_with_agent(
             "narration": narration,
             "language": plan.get("language", job.get("language")),
             "author_mode": "agent",
+            "project_id": project_id_for(str(job["id"]), int(job.get("attempts") or 1)),
             "edited": True,
         },
         work_dir / RECIPE_DIR,

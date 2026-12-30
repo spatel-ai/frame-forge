@@ -17,6 +17,7 @@ from app.wallet import ledger
 from app.youtube.db import CANCELLED, QUEUED, YouTubeJobConflict
 from app.youtube.schemas import CreateYouTubeJobIn
 from app.youtube.service import YouTubeService
+from app.youtube.style_guide import strip_cartoon_kit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -403,7 +404,10 @@ def _page(count: int, marker: str = "") -> str:
     return (
         '<!DOCTYPE html><html><body><div data-composition-id="root">'
         f'{sections}<audio id="nar-0" src="assets/voiceover.wav"></audio>'
-        '<script>window.__timelines={}; tl.to(".ff-bunny .ff-ear", {rotation: 15});</script>'
+        "<script>window.__timelines={}; FF.camera(tl); FF.actor(tl)"
+        + '.pose("wave", 0)'
+        * 40
+        + ";</script>"
         "</div></body></html>"
     )
 
@@ -485,7 +489,7 @@ def test_standard_video_saves_its_page_and_timed_scenes(database_url, tmp_path, 
     assert second["start_seconds"] == first["end_seconds"]
     assert second["description"] == "a humming roof"
     recipe = tmp_path / "youtube" / job["id"] / "recipe"
-    assert (recipe / "index.html").read_text() == _page(2)
+    assert strip_cartoon_kit((recipe / "index.html").read_text()) == _page(2)
     assert (recipe / plan["voice_file"]).is_file()
     assert service.to_out(done).editable is True
 
@@ -795,7 +799,7 @@ def test_standard_edit_sends_the_old_page_and_only_the_changed_scenes(
     assert voiced == []  # the voice did not change, so it was not made again
     assert done["plan_json"]["edited"] is True and done["plan_json"]["editable"] is True
     recipe = tmp_path / "youtube" / edit["id"] / "recipe"
-    assert (recipe / "index.html").read_text() == new_page
+    assert strip_cartoon_kit((recipe / "index.html").read_text()) == new_page
     assert (recipe / done["plan_json"]["voice_file"]).is_file()
     assert _ledger_count(engine) == entries
 
@@ -899,6 +903,17 @@ def test_agent_edit_brief_starts_from_the_previous_project(tmp_path):
     assert listed[1]["instruction"] == "the star spins"
 
 
+def test_the_previous_project_id_is_the_one_the_original_was_made_with():
+    """D-108 gave retries their own project id. A video made before that has no id in its plan and
+    always used the plain one, also when it was retried."""
+    from openmontage_worker.edit_render import previous_project_id
+
+    old = {"id": "yt-1", "attempts": 2, "plan_json": {"title": "t"}}
+    assert previous_project_id(old) == "ff-yt-1"
+    new = {**old, "plan_json": {"title": "t", "project_id": "ff-yt-1-a2"}}
+    assert previous_project_id(new) == "ff-yt-1-a2"
+
+
 @needs_ffmpeg
 def test_agent_edit_hands_over_the_previous_project_and_saves_a_new_recipe(
     database_url, tmp_path, monkeypatch
@@ -935,6 +950,7 @@ def test_agent_edit_hands_over_the_previous_project_and_saves_a_new_recipe(
     handed = Path(re.search(r"(\S+/previous_project)\b", brief).group(1))
     assert "the star spins" in brief and "Change only the scenes marked" in brief
     assert len(calls) == 2 and calls[1]["had_previous"] is True
+    assert done["plan_json"]["project_id"] == f"ff-{edit['id']}"
     assert done["plan_json"]["editable"] is True and done["plan_json"]["edited"] is True
     assert (data / "youtube" / edit["id"] / "recipe" / "project" / "src" / "Scene.tsx").is_file()
     assert not handed.exists()  # the inbox is cleaned up after the run

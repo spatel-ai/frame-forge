@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from .mithi_voice import synthesize_narration
 from .style_guide import (
     atelier_style_system_text,
     character_page_problems,
+    inject_cartoon_kit,
     planner_style_system_text,
     reference_brief,
     repair_request,
@@ -344,7 +346,7 @@ def write_workspace(work_dir: Path, audio_path: Path, index_html: str) -> Path:
         ),
         encoding="utf-8",
     )
-    (workspace / "index.html").write_text(index_html, encoding="utf-8")
+    (workspace / "index.html").write_text(inject_cartoon_kit(index_html), encoding="utf-8")
     return workspace
 
 
@@ -384,9 +386,11 @@ def build_atelier_workspace_sync(
     timeout_seconds: float = 180.0,
     repair: tuple[str, list[str]] | None = None,
     max_attempts: int = 2,
+    page_check: Callable[[str], list[str]] | None = None,
 ) -> WorkerAtelierResult:
     """Claude authors the character-animated page; no template fallback (D-092). See the
-    backend's generate_atelier_workspace, which this mirrors."""
+    backend's generate_atelier_workspace, which this mirrors. `page_check` adds problems of its
+    own; `job["reference_prompt"]` chooses the style references instead of the prompt (D-111)."""
     total_duration = round(sum(float(s.get("duration_seconds") or 5.0) for s in scenes), 3)
     audio_rel_src = f"assets/{audio_path.name}"
     audio_dur = round(
@@ -412,7 +416,10 @@ def build_atelier_workspace_sync(
                 "- Scenes (keep exact in/duration; stage each scene's characters and action):\n"
                 f"{json.dumps(scenes, indent=2)}\n\n"
                 "Return ONLY the complete HTML document.\n\n"
-                + reference_brief(str(job["prompt"]), str(job.get("pipeline") or ""))
+                + reference_brief(
+                    str(job.get("reference_prompt") or job["prompt"]),
+                    str(job.get("pipeline") or ""),
+                )
             ),
         }
     ]
@@ -441,6 +448,8 @@ def build_atelier_workspace_sync(
         if m:
             candidate = m.group(1).strip()
         problems = character_page_problems(candidate, audio_rel_src, len(scenes))
+        if page_check is not None:
+            problems += page_check(candidate)
         if not problems:
             chosen_html = candidate
             break

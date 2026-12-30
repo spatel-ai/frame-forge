@@ -365,6 +365,28 @@ const youtubeJobAction = (id: string, action: 'archive' | 'restore' | 'cancel') 
 export const archiveYouTubeJob = (id: string) => youtubeJobAction(id, 'archive')
 export const restoreYouTubeJob = (id: string) => youtubeJobAction(id, 'restore')
 export const cancelYouTubeJob = (id: string) => youtubeJobAction(id, 'cancel')
+// D-111: a long video is one job in the list (`long_video` set) made of segments.
+export type LongVideo = components['schemas']['LongVideoOut']
+export type LongVideoConfig = components['schemas']['LongVideoConfigOut']
+export type LongVideoSummary = components['schemas']['LongVideoSummaryOut']
+export type LongSegment = components['schemas']['LongSegmentOut']
+export const longVideoKey = (id: string) => ['youtube', 'long-videos', id] as const
+export const getLongVideo = (id: string) =>
+  request<LongVideo>(`/api/v1/youtube/long-videos/${encodeURIComponent(id)}`)
+export const createLongVideo = (
+  body: components['schemas']['CreateLongVideoIn'],
+  idempotencyKey: string,
+) =>
+  request<LongVideo>('/api/v1/youtube/long-videos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(body),
+  })
+export const regenerateLongVideoSegment = (id: string, index: number) =>
+  request<LongVideo>(
+    `/api/v1/youtube/long-videos/${encodeURIComponent(id)}/segments/${index}/regenerate`,
+    { method: 'POST' },
+  )
 // D-106: a finished video is edited scene by scene; the edit is a new, free video.
 export type YouTubeScenes = components['schemas']['YouTubeScenesOut']
 export type YouTubeScene = components['schemas']['YouTubeSceneOut']

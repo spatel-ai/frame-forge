@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    ColumnElement,
     Connection,
     Engine,
     Row,
@@ -21,7 +24,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
-from .models import YouTubeJob
+from ..wallet.ledger import LedgerConflict, youtube_captured
+from .models import YouTubeJob, YouTubeTask
+
+log = logging.getLogger("avatar")
 
 QUEUED = "queued"
 PLANNING = "planning"
@@ -36,7 +42,12 @@ ACTIVE_STATUSES = (PLANNING, ASSETS_READY, RENDERING, UPLOADING)
 # Statuses a video can be archived in (D-105).
 FINISHED_STATUSES = (COMPLETED, FAILED, CANCELLED)
 
+# D-111: a long video's row is only the parent of its tasks; no worker claims it.
+SINGLE = "single"
+LONG = "long"
+
 _jobs: Table = YouTubeJob.__table__  # type: ignore[assignment]
+_tasks: Table = YouTubeTask.__table__  # type: ignore[assignment]
 _TIMESTAMPS = frozenset(c.name for c in _jobs.c if c.name.endswith("_at"))
 LedgerStep = Callable[[Connection], object]
 
@@ -82,8 +93,10 @@ class YouTubeJobStore:
         plan_json: dict[str, Any] | None,
         hold_step: LedgerStep,
         idempotency_key: str | None = None,
+        kind: str = SINGLE,
     ) -> dict[str, Any]:
-        """Insert a `queued` YouTube job and reserve credits in ONE transaction."""
+        """Insert a `queued` YouTube job and reserve credits in ONE transaction. A `long` job
+        (D-111) also gets its planning task there."""
         now = _now()
         try:
             with self.engine.begin() as conn:
@@ -92,6 +105,7 @@ class YouTubeJobStore:
                         id=job_id,
                         user_id=user_id,
                         status=QUEUED,
+                        kind=kind,
                         tier=tier,
                         pipeline=pipeline,
                         mode=mode,
@@ -108,6 +122,16 @@ class YouTubeJobStore:
                         updated_at=now,
                     )
                 )
+                if kind == LONG:
+                    conn.execute(
+                        insert(_tasks).values(
+                            id=uuid.uuid4().hex,
+                            job_id=job_id,
+                            kind="plan",
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
                 hold_step(conn)
                 row = conn.execute(select(_jobs).where(_jobs.c.id == job_id)).one()
             return _to_dict(row)
@@ -266,8 +290,8 @@ class YouTubeJobStore:
         return [_to_dict(r) for r in rows]
 
     def queue_position(self, job: dict[str, Any]) -> int | None:
-        """1-based queue position while `status == 'queued'`, else None."""
-        if job["status"] != QUEUED:
+        """1-based queue position of a single video while `status == 'queued'`, else None."""
+        if job["status"] != QUEUED or job.get("kind") == LONG:
             return None
         with self.engine.connect() as conn:
             created = conn.execute(
@@ -280,6 +304,7 @@ class YouTubeJobStore:
                 .select_from(_jobs)
                 .where(
                     _jobs.c.status == QUEUED,
+                    _jobs.c.kind == SINGLE,
                     or_(
                         _jobs.c.created_at < created,
                         and_(_jobs.c.created_at == created, _jobs.c.id < job["id"]),
@@ -289,24 +314,29 @@ class YouTubeJobStore:
         return int(ahead) + 1
 
     def queue_metrics(self) -> tuple[int, int]:
-        """Return `(queued_count, active_count)` for the threshold autoscaler."""
+        """Return `(queued_count, active_count)` of the work for one worker each: single videos
+        and the tasks of long ones (D-111)."""
+
+        def count(conn: Connection, table: Table, *where: ColumnElement[bool]) -> int:
+            return int(
+                conn.execute(select(func.count()).select_from(table).where(*where)).scalar_one()
+            )
+
         with self.engine.connect() as conn:
-            queued = conn.execute(
-                select(func.count()).select_from(_jobs).where(_jobs.c.status == QUEUED)
-            ).scalar_one()
-            active = conn.execute(
-                select(func.count()).select_from(_jobs).where(_jobs.c.status.in_(ACTIVE_STATUSES))
-            ).scalar_one()
-        return int(queued), int(active)
+            queued = count(conn, _jobs, _jobs.c.status == QUEUED, _jobs.c.kind == SINGLE)
+            queued += count(conn, _tasks, _tasks.c.status == "queued")
+            active = count(conn, _jobs, _jobs.c.status.in_(ACTIVE_STATUSES), _jobs.c.kind == SINGLE)
+            active += count(conn, _tasks, _tasks.c.status == "running")
+        return queued, active
 
     def claim_next_queued(self, worker_id: str, lease_seconds: int) -> dict[str, Any] | None:
-        """Atomically claim the oldest `queued` job using `FOR UPDATE SKIP LOCKED`."""
+        """Atomically claim the oldest `queued` single job using `FOR UPDATE SKIP LOCKED`."""
         now = _now()
         lease_until = now + timedelta(seconds=lease_seconds)
         with self.engine.begin() as conn:
             candidate = conn.execute(
                 select(_jobs.c.id)
-                .where(_jobs.c.status == QUEUED)
+                .where(_jobs.c.status == QUEUED, _jobs.c.kind == SINGLE)
                 .order_by(_jobs.c.created_at.asc(), _jobs.c.id.asc())
                 .limit(1)
                 .with_for_update(skip_locked=True)
@@ -327,7 +357,7 @@ class YouTubeJobStore:
             ).first()
         return _to_dict(row) if row else None
 
-    def renew_lease(self, job_id: str, worker_id: str, lease_seconds: int) -> bool:
+    def renew_lease(self, job_id: str, worker_id: str, lease_seconds: int, *, attempt: int) -> bool:
         now = _now()
         with self.engine.begin() as conn:
             res = conn.execute(
@@ -335,6 +365,7 @@ class YouTubeJobStore:
                 .where(
                     _jobs.c.id == job_id,
                     _jobs.c.worker_id == worker_id,
+                    _jobs.c.attempts == attempt,
                     _jobs.c.status.in_(ACTIVE_STATUSES),
                 )
                 .values(
@@ -350,19 +381,25 @@ class YouTubeJobStore:
         from_status: str | tuple[str, ...],
         to_status: str,
         *,
+        owner: dict[str, Any] | None = None,
         ledger_step: LedgerStep | None = None,
         **fields: Any,
     ) -> bool:
-        """Compare-and-set status update committed together with an optional ledger step."""
+        """Compare-and-set status update committed together with an optional ledger step.
+
+        `owner` is the job as claimed: the update then also needs the same worker id and attempt
+        number, so a worker whose lease was taken over changes nothing."""
         statuses = (from_status,) if isinstance(from_status, str) else from_status
         now = _now()
         values = {**fields, "status": to_status, "updated_at": now}
+        where = [_jobs.c.id == job_id, _jobs.c.status.in_(statuses)]
+        if owner is not None:
+            where += [
+                _jobs.c.worker_id == owner["worker_id"],
+                _jobs.c.attempts == owner["attempts"],
+            ]
         with self.engine.begin() as conn:
-            res = conn.execute(
-                update(_jobs)
-                .where(_jobs.c.id == job_id, _jobs.c.status.in_(statuses))
-                .values(**values)
-            )
+            res = conn.execute(update(_jobs).where(*where).values(**values))
             if res.rowcount == 0:
                 return False
             if ledger_step is not None:
@@ -416,7 +453,7 @@ class YouTubeJobStore:
                         )
                     )
                     if job.get("edited_from_id") is None:  # an edit holds nothing (D-106)
-                        capture_step_for(job)(conn)
+                        self.settle_or_flag(conn, job, capture_step_for(job))
                 elif job["render_attempts"] < max_render_attempts:
                     conn.execute(
                         update(_jobs)
@@ -447,6 +484,23 @@ class YouTubeJobStore:
                         )
                     )
                     if job.get("edited_from_id") is None:
-                        release_step_for(job)(conn)
+                        self.settle_or_flag(conn, job, release_step_for(job))
                 recovered += 1
         return recovered
+
+    def settle_or_flag(self, conn: Connection, job: dict[str, Any], step: LedgerStep) -> None:
+        """Settle a recovered job's hold. A ledger that contradicts it (already settled the other
+        way) moves nothing and flags the job for staff, so it cannot stop the other recoveries."""
+        try:
+            step(conn)
+        except LedgerConflict:
+            log.exception("youtube %s | needs review: the hold could not be settled", job["id"])
+            conn.execute(
+                update(_jobs)
+                .where(_jobs.c.id == job["id"])
+                .values(
+                    needs_review=True,
+                    credits_captured=youtube_captured(conn, job["user_id"], job["id"]),
+                    error="We could not finish this video. Our team will check your credits.",
+                )
+            )

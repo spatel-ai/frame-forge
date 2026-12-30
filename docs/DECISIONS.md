@@ -1674,3 +1674,131 @@ When a decision changes, add a new entry that supersedes the old one; do not rew
 **Trade-off:** The agent writes and checks camera paths, which may add steps, minutes and Claude usage; a camera can clip into objects or lose the character, which the agent must catch in its stills. Not measured yet.
 
 **Validation:** `backend/tests/test_youtube_agent_mode.py` (the brief names the five moves, asks for the camera from `useCurrentFrame()` as uniforms with `interpolate` and `Easing`, at least three moves, safe framing in stills, frame-driven motion, no 3D library, no three.js; Studio has none of it) — `MOCK-VERIFIED`. Not verified: videos made with it; the owner compares 5 prompts on this branch and on `feat/cinematic-threejs`.
+
+## D-108 — A YouTube claim is the worker id and the attempt number, and only the claim that holds a job may change it
+
+**Status:** Proposed (Step 0 of long-video work) · 2026-12-24 · Area: YouTube, worker, wallet
+
+**Choice:** (1) Every write a worker makes to its job (lease, progress, completed, failed) needs the same `worker_id`, the same `attempts` number and an active status; a worker whose lease was taken over changes nothing. (2) The standalone worker settles a hold like `app/wallet/ledger.py`: wallet row locked, a repeat changes nothing, the amount is the one on the hold, and a hold already settled the other way moves nothing. (3) Each attempt renders in `data/youtube/<job>/attempt-<n>/`, uploads to `youtube/<job>/attempt-<n>/final.mp4` and, from the second attempt, uses the OpenMontage project `ff-<job>-a<n>`. The winning attempt moves its video and recipe to `data/youtube/<job>/` in the transaction that completes the job. (4) Lease recovery flags a job whose ledger contradicts it for review and goes on with the others.
+
+**Alternatives:** Check the worker id only (the same worker can claim a job twice). A new fencing column (`attempts` already goes up with every claim, so no migration is needed). Keep the shared folder and key and only check before writing (a late upload can still replace the winner's video).
+
+**Why:** A worker that lost its lease could mark a completed video failed and take or return its credits a second time, which used up another video's hold; two attempts also wrote the same files and the same S3 object.
+
+**Trade-off:** A worker that lost its job still finishes its render before the result is dropped. The paid work of that render is not stopped. S3 keys of new videos have one more level; stored keys of old videos still work.
+
+**Validation:** `backend/tests/test_youtube_worker_ownership.py` (stale failure and success, same worker claiming twice, repeated and contradicting settlement, a race with lease recovery, own folder and key per attempt, the retry limit, premium never retried) — `MOCK-VERIFIED`. Not verified: a real render, real S3, or several worker containers.
+
+## D-109 — Deploys replace the video workers one at a time, each after its video
+
+**Status:** Proposed (before long-video work) · 2026-12-24 · Area: YouTube, worker, deploy
+
+**Choice:** (1) `openmontage-worker` has a stop time of 14400 s (4 hours); a stopped worker claims no more jobs and finishes the one it has. Docker's init is process 1, so a stop signal during startup is not lost. (2) `server.sh` updates the database, API and Caddy first, builds the worker image, records the deploy in `/var/lib/frameforge/workers-deployed`, and starts the systemd service `frameforge-workers`. It takes a lock (one deploy at a time) and goes on with the version of itself that it just downloaded. The workers are in the compose profile `workers`, so an `up` that does not name them, such as the one in the older `server.sh`, never touches them. (3) The service runs `update-workers.sh`: it makes the replacement of the oldest worker created before the deploy, stops that worker and waits for it, starts the replacement, and removes the old one only when the replacement is healthy (it has read the queue; compose health check on `YT_WORKER_READY_FILE`). Not healthy in 5 minutes: the replacement is removed, the old worker is started again, no other worker is touched and the script ends with exit code 3, which the service does not try again. It runs at every start of the server and 30 seconds after any other failure, and finishes what an earlier run left, also a build that was cut off. (4) The worker scaler is not supported on a server yet. Its code now stops only idle containers, by container id, and has its own image with the Docker CLI, but it stays off behind the `youtube` compose profile.
+
+**Alternatives:** One `docker compose up` for all workers (Compose stops them together and starts no replacement until the last one has finished; a reboot in between leaves no workers). A background process instead of a service (it dies with the server). Start the replacement before the old worker finishes (no wait for new videos, but two renders at once on a small server). Find old workers by Compose's config hash (it would skip unchanged workers, but depends on Compose internals).
+
+**Why:** Docker killed a stopped worker after 10 seconds: a killed Standard job starts again from the beginning, a killed Premium job is charged and flagged. Docker does not start a stopped container again after a reboot, so a replacement that takes hours has to be finished by something that survives one.
+
+**Trade-off:** With one worker, new videos wait after a deploy until its video is done, up to 4 hours in the worst case; with several workers a full replacement can take that long for each. Every deploy replaces every worker, also when nothing in the worker changed. A worker that hangs is killed only after 4 hours. The service starts at least one worker at every start of the server. A server restart still ends a running job (lease recovery then handles it). That limit does not hold when the server or Docker itself shuts down: they end a busy worker after a much shorter time. The health check proves that a worker starts and reads the queue, not that it can make a video. After a rollback the API has the new version and the workers the old one, until the next deploy.
+
+**Open before the scaler can be supported:** it does not take the deploy lock and counts containers differently from Compose; a restart forgets the workers it stopped; `server.sh` does not build or update it; its Docker socket is root access to the server.
+
+**Validation:** `backend/tests/test_update_workers_script.py` (the real script on Linux with a fake Docker: one at a time, cut off after every step, a newer deploy after every step, three kinds of broken new version, Docker commands that fail), `backend/tests/test_server_script.py` (the real `server.sh` with every system command replaced) and `backend/tests/test_youtube_worker_scaling.py` — `MOCK-VERIFIED`. Stop and recreate behaviour read in the Compose 2.29.7 and Docker 27.3.1 sources (2026-12-24). Not verified: a real deploy or reboot with Docker, and the scaler image build.
+
+## D-110 — The worker image has one HyperFrames version, installed globally
+
+**Status:** Proposed (before long-video work) · 2026-12-29 · Area: YouTube, worker
+
+**Choice:** The worker image installs `hyperframes@0.10.46` globally as root (`HYPERFRAMES_VERSION` in `openmontage_worker/Dockerfile`), and the build fails unless plain `npx --offline hyperframes --version` gives that version for the `agent` and the `worker` user. The worker logs the version when it starts. To move to another version, change `HYPERFRAMES_VERSION`, render test videos and deploy.
+
+**Alternatives:** Keep `npx --yes hyperframes@0.10.46` in the build (it fills a cache that plain `npx hyperframes` never reads). Change the command in OpenMontage (a patch to keep up to date, and the agent types the command itself from OpenMontage's skill files). Make npm offline at run time (plain `npx` then fails, because the cached copy has another name).
+
+**Why:** OpenMontage and the agent run plain `npx hyperframes`. Without a global copy, npx asks npm for the newest release on every command and installs it: 32 releases from 2026-12-18 to 2026-12-29. The prepared version was never used, one video could be checked and rendered by different versions, and an npm outage could stop renders. With a global copy, npx runs it and does not ask npm.
+
+**Trade-off:** This can be a step back from the version production used until now, so render test videos on the server image before the deploy. Fixes in newer versions arrive only when the number is changed. HyperFrames' own dependencies are not locked and can change between image builds. A render still needs the internet: Standard pages load GSAP from a CDN, and HyperFrames may download its own Chrome at the first render (read in its source, not tested).
+
+**Validation:** `backend/tests/test_youtube_hyperframes_version.py` (the Dockerfile's text and the log) and npx runs with a stub package on a local registry (npm 9.2 and 11.9: a global copy runs with 0 registry requests, also with the registry down) — `MOCK-VERIFIED`. Self-update is off without a terminal (read in the 0.10.46 source). Rendered with 0.10.46 on a Windows PC on 2026-12-29: the free test pages, by hand and through the long-video workers (D-111). Not verified: the image build, npm in the image, and a render on Linux or of a page written by Claude.
+
+## D-111 — A long video is one parent job and its tasks: plan, segments, merge
+
+**Status:** Proposed, off by default (`YT_LONG_VIDEO_ENABLED`) · 2026-12-29 · Area: YouTube, worker, credits
+
+**Choice:** (1) The customer gives a finished script. It becomes one `youtube_jobs` row with `kind = 'long'` and one hold; the work is in `youtube_tasks` (migration 0027). Workers claim tasks with `FOR UPDATE SKIP LOCKED`; worker id and attempt number are the claim, as in D-108, and every attempt has its own folder. (2) The plan task lets Claude group the numbered sentences into segments (up to 800 characters each) and write down characters, backgrounds and art direction once; code checks that every sentence is there, in order. It also makes all voices first, so the manifest fixes each segment's exact first frame and frame count and has a checksum. (3) A segment task is Standard's existing page-and-render step with the shared description of the whole story, and gives a silent file. (4) The last finished segment adds the merge task: join without encoding again, add one sound track, then check frame count, times, every picture's checksum, the sound at every boundary, and the length. (5) A task never touches credits. The parent's hold is captured once, together with the finished merge, or released once. (6) A segment gets 2 tries. After that the others go on, the hold stays, and the customer regenerates that segment (up to 6 tries in all, no extra credits) or cancels for a full refund; after 24 hours without an answer the video fails and the credits go back. (7) HyperFrames' own limits are set for each segment render: its one-render-at-a-time lock is off, and `YT_SEGMENT_CHROME_WORKERS` (default 1) is its maximum.
+
+**Alternatives:** One job per segment (credits, list and quotas would count each of them). Cut one long page by frame ranges (every worker loads the whole page, and a page of 10 minutes is too long for one Claude answer). Sound inside every segment (AAC padding is heard at the joints). Fail the whole video when one segment fails (all other renders are lost). Only `PRODUCER_MAX_WORKERS` as the limit (HyperFrames 0.10.46 still starts 2 workers from 120 frames on).
+
+**Why:** Segments can be made at the same time by all workers, a failure costs one segment, and the credits stay as simple as for a short video.
+
+**Trade-off:** The price is the normal one, for the length estimated from the script (14 characters a second, rounded up to 30 seconds), and is not corrected when the voice is faster or slower. Different Claude answers draw the segments, so a character can still look slightly different; nothing checks that. Segments join with a cut. All workers need the same `/data` folder. A worker of an older version would take a long video as a short one, so workers are updated before the setting is turned on. A finished long video cannot be edited (D-106). While a segment has failed and others are still being made, the customer can already cancel.
+
+**Validation:** `backend/tests/test_youtube_long_video.py` (real PostgreSQL and FFmpeg: migration, claims by 6 workers, lost leases, one capture or release, selective retry, wrong merges), `test_youtube_long_story.py`, `frontend/src/features/youtube/LongVideo.test.tsx` — `MOCK-VERIFIED`. On 2026-12-29 a 12-second video was made on a Windows PC over the real API by two worker processes with HyperFrames 0.10.46 and free test pages and tones: segments 1 and 3 at the same time, segment 2 failed twice, was regenerated through the API and rendered alone; all 360 frames in order, one hold and one capture — `VERIFIED` for that setup only. Not verified: Claude's story plan and pages, the Mithi voice, Docker and Linux, S3, a video of several minutes, memory with several renders on the server.
+
+## D-112 — YouTube videos are full 2D cartoons, not stick figures
+
+**Status:** Accepted (owner, 2026-12-29) · 2026-12-29 · Area: YouTube, worker
+
+**Choice:** Standard and long YouTube videos are drawn as full-colour 2D cartoons: solid outlined bodies, clothes, hair, hands, three tones, expressive faces and full settings. `style_guide.py` (both copies) has a new Pip rig as the example of finish and forbids stick figures. The long-video worker takes `--parallel`: it writes several parts at once and renders one at a time. When HyperFrames is not ready, only the render is tried again (4 tries, 20 seconds apart) and Claude's page is kept.
+
+**Alternatives:** Keep the line-drawn house cast of D-091 (the owner said the videos look like skeletons). The 3D work kept in `git stash` (another branch, and long videos do not support it). OpenMontage's full agent process (Studio; not available for long videos).
+
+**Why:** The owner wants real cartoon videos, like the 2D one made with OpenMontage on 2026-12-15, and the first real long video took 87 minutes, of which about 19 went to parts made twice.
+
+**Trade-off:** More to draw: a 12.5-second part took 576 s to write and 137 s to render on the owner's PC, for $2.46 of Claude usage. Studio and Cinematic are unchanged. The look depends on Claude following the guide; the page check does not measure it.
+
+**Validation:** `test_claude_cli_and_scheduler.py` (guide text, identical copies), `test_youtube_long_video.py` (render tries, one render at a time, parallel workers) — `MOCK-VERIFIED`. One real part made with Claude and HyperFrames on 2026-12-29 and approved by the owner — `VERIFIED` for that part only. Not verified: a full long video in this style, two parts at once with real renders, and the framing rule added after that part.
+
+## D-113 — A cartoon kit moves the characters; Claude directs them
+
+**Status:** Accepted (owner request, 2026-12-30) · 2026-12-30 · Area: YouTube, worker
+
+**Choice:** `cartoon_kit.js` (identical copies in `openmontage_worker/` and `backend/app/youtube/`) gives every generated page `window.FF`: limbs with elbows and knees, walk, run and sneak cycles whose planted feet do not slide, jumps, 21 poses, 12 feelings that change smoothly, talking, hair and clothes that trail behind, animals and birds, a camera that never shows an empty edge, and effects. Every pose is computed from the time, so any frame can be rendered in any order. The prompt describes the calls, not the code; Frameforge puts the kit into the page when it is written and takes it out before an edit goes to Claude. The page check asks for `FF.actor`, `FF.camera`, at least 4 acting calls for each scene, and only names the kit knows.
+
+**Alternatives:** Only a longer prompt (tried in D-112: Claude still wrote stiff one-piece limbs and held one pose for over 2 seconds). The motion kit in `git stash` (flying and transitions only; no joints, walking or faces). AI video models (paid for every second, and characters change between shots). The 3D work in `git stash`.
+
+**Why:** The owner said the D-112 videos move like robots. In the last one a character kept one pose for more than 2 seconds while only the camera moved.
+
+**Trade-off:** Characters must follow the rig contract, so very unusual bodies need care. The acting check counts calls; it does not judge the acting. Studio and Cinematic do not use the kit. A page made before the kit can still be edited, but keeps its old movement.
+
+**Validation:** `test_claude_cli_and_scheduler.py` (kit inserted once, never sent to Claude, still pages and unknown names rejected, identical copies), `test_youtube_edit.py`, `test_youtube_queue_and_worker.py`, `test_youtube_long_video.py` — `MOCK-VERIFIED`. On 2026-12-30 one 12-second demo written by hand and one 8.5-second part directed by Claude (50 acting calls, 445 s, $2.18 of Claude usage, 91 s to render) were rendered with HyperFrames on the owner's PC and looked at frame by frame — `VERIFIED` for those two. Not verified: a full long video, the kit with a fal voice, a render on Linux.
+
+## D-114 — A Claude usage limit pauses a long video instead of failing it
+
+**Status:** Accepted (owner asked for the fix, 2026-12-30) · 2026-12-30 · Area: YouTube, worker
+
+**Choice:** When Claude's CLI refuses a call because the login's usage limit is reached, it prints a `rate_limit_event` with status `rejected` and the reset time. `claude_cli.py` (both copies) then raises `ClaudeLimitError`. The long-video worker puts the task back in the queue without using a try, keeps the finished parts and the hold, and claims no task that needs Claude until one minute after the reset, or for one hour if that is sooner. Merges go on. A video that has no plan yet is `queued` again, so the customer can cancel it. Without a reset time the call is an ordinary failure, as before.
+
+**Alternatives:** More tries (each is refused within seconds). Fail at once with a clearer message (a video of 8 minutes needs more usage than two short ones and would lose its finished parts). Another model at the limit (contradicts D-103; the owner decides).
+
+**Why:** On 2026-12-30 two videos of about 7.5 minutes failed within 7 seconds of starting: the weekly limit for Fable was used up by the videos made before them, and both tries were spent at once.
+
+**Trade-off:** A paused video can wait for days until a weekly limit resets, and the page then shows only "Waiting" or "Rendering segments"; the reason and the time are in the worker's log. While segments are paused the customer cannot cancel. Each worker process notices the limit by itself. Short videos and scripts still fail at a limit.
+
+**Validation:** `backend/tests/test_claude_usage_limit.py` (the refusal as printed on 2026-12-30), `backend/tests/test_youtube_long_video.py` (pause in the plan and in a segment, no try used, credits held once, merge goes on) — `MOCK-VERIFIED`. The refusal itself was seen live. Not verified: a real video that continues after a reset.
+
+## D-115 — Opus 5.6 plans the stories; Fable 5.2 does the other Claude work
+
+**Status:** Accepted (owner, 2026-12-30) · 2026-12-30 · Area: backend, worker
+
+**Choice:** Two fixed models instead of one (changes the one-model rule of D-090 and D-103). `CLAUDE_PLANNER_MODEL` (`claude-opus-5-6`) plans a YouTube story and breaks it into scenes: the long-video plan and its one correction (`long_story.plan_story`), and the short-video plan in the worker and in the backend. `CLAUDE_MODEL` (`claude-fable-5-2`) keeps everything else: scripts, the Studio and Cinematic narration, the animation pages and their repairs, edits, and the agent, which reviews its own frames. Both constants are in `backend/app/core/config.py` and `openmontage_worker/config.py`; neither is read from the environment, any other value is refused, and an answer from a model that was not asked for is still rejected. A usage limit (D-114) now pauses plans and segments separately, because each model can have a limit of its own.
+
+**Alternatives:** Opus for the animation pages too (not asked for). Models from environment variables (an old value would silently win, D-090). A new Claude step that reviews continuity (a new paid step in the workflow; not built).
+
+**Why:** Owner instruction.
+
+**Trade-off:** There is no separate review of character and scene continuity between the parts of a long video; continuity comes from the shared descriptions in the plan, which Opus now writes. The pages still need Fable, so a used-up Fable limit still stops videos after the plan, and a long video paused there cannot be cancelled by the customer.
+
+**Validation:** `test_claude_cli_and_scheduler.py` (each model pinned, neither accepted for the other's work), `test_youtube_long_video.py` and `test_youtube_queue_and_worker.py` (which model each call gets; one model's limit does not stop the other) — `MOCK-VERIFIED`. `claude-opus-5-6` answered a one-word call through the CLI on this login on 2026-12-30. Not verified: a real plan written by Opus 5.6.
+
+## D-116 — Opus 5.6 stands in while Fable is at its limit; a long video can be cancelled at any time
+
+**Status:** Accepted (owner, 2026-12-30) · 2026-12-30 · Area: backend, worker, frontend
+
+**Choice:** (1) When `claude-fable-5-2` refuses a call because of its usage limit (D-114), the same call is made once with `claude-opus-5-6` (`LIMIT_FALLBACK` in both `claude_cli.py`). This covers scripts, narration, animation pages, repairs and edits; the agent too, but only when it was refused before its first step. Every call asks Fable first, so Fable is used again by itself after its reset. Opus is never replaced. When both are at their limit, D-114's pause holds until the sooner reset. (2) A long video can be cancelled until it is finished, also while its parts are made or it is paused (changes D-105 and D-111 for long videos). All credits go back. The worker sees the cancel within about 10 seconds and kills the running Claude call; a render that is running ends by itself and is thrown away.
+
+**Alternatives:** Opus for everything until a fixed date (someone must remember to change it back). Remember the refusal and skip Fable until its reset (a refusal takes seconds and is free, and the owner may get more usage earlier). Keep part of the credits of a cancelled video (needs a price per part; the owner has not asked for it).
+
+**Why:** Fable's weekly limit is used up until 2027-01-01 01:30 IST; the owner wants videos before that and a way to stop one.
+
+**Trade-off:** Parts of one video can be drawn by different models when the limit starts or ends in the middle of it, so their look can differ. A cancel returns all credits although Claude usage was spent. Short videos can still be cancelled only while they are queued.
+
+**Validation:** `backend/tests/test_claude_usage_limit.py`, `backend/tests/test_youtube_long_video.py`, `frontend/src/features/youtube/LongVideo.test.tsx` — `MOCK-VERIFIED`.

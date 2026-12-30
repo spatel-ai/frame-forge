@@ -84,8 +84,14 @@ RUN useradd --system --uid 10001 --home-dir /worker worker \
     && chmod 440 /etc/sudoers.d/ff-agent \
     && visudo -cf /etc/sudoers.d/ff-agent
 
-# Remotion, the renderer the local OpenMontage runs used, and its headless browser; plus the
-# HyperFrames CLI. Installed as agent, the user that renders. three.js for Cinematic (D-100),
+# HyperFrames, one exact version for every render (D-110). OpenMontage and the agent run plain
+# `npx hyperframes`, which downloads the newest release unless a global copy exists. Installed as
+# root, so no render can replace it.
+ARG HYPERFRAMES_VERSION=0.10.46
+RUN npm install -g --no-audit --no-fund "hyperframes@$HYPERFRAMES_VERSION"
+
+# Remotion, the renderer the local OpenMontage runs used, and its headless browser. Installed as
+# agent, the user that renders. three.js for Cinematic (D-100),
 # pinned, added next to OpenMontage's own packages without changing its package files.
 USER agent
 RUN cd /openmontage/remotion-composer \
@@ -93,11 +99,12 @@ RUN cd /openmontage/remotion-composer \
     && npm install --no-save --no-audit --no-fund \
         three@0.180.0 @react-three/fiber@8.18.0 @remotion/three@4.0.484 \
     && npx remotion browser ensure
-RUN npx --yes hyperframes@0.10.46 --version
+# Fail the build unless plain npx runs that version, for the agent (Studio, Cinematic) and for the
+# worker (Standard).
+RUN test "$(npx --offline hyperframes --version)" = "$HYPERFRAMES_VERSION"
 
-# The worker's own HyperFrames cache, for Standard videos (the single-call page, D-098).
 USER worker
-RUN npx --yes hyperframes@0.10.46 --version
+RUN test "$(npx --offline hyperframes --version)" = "$HYPERFRAMES_VERSION"
 # The worker code last, so a code change rebuilds only this layer.
 COPY --chown=worker:worker openmontage_worker /worker/openmontage_worker
 # Prove the Mithi voice loads and speaks as the worker user (fails the build if it cannot).

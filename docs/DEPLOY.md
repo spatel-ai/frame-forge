@@ -25,6 +25,51 @@ Frontend: Vercel. Three files do it: `server.sh`, `docker-compose.server.yml`, `
 Database migrations run when the API starts. `backend/.env` and the database password are never
 overwritten.
 
+**Video workers during an update:** the API is updated first. The `frameforge-workers` service then
+replaces the YouTube workers in the background, one at a time. A worker that is making a video finishes
+it first (up to 4 hours); the other workers go on taking new videos. With one worker (the default), new
+videos wait in the queue until its video is ready.
+
+An old worker is removed only when its replacement is healthy (it has read the queue). If the new
+version does not get healthy within 5 minutes, it is removed, the old worker is started again and the
+other workers are not touched. The API keeps the new version; fix the worker and deploy again.
+
+- **Check it:** `sudo journalctl -u frameforge-workers -n 20`. The last line says that all workers are up
+  to date, that one is being replaced, or `FAILED` with the reason. `server.sh` prints DONE before this
+  is finished.
+- **One deploy at a time:** a second `server.sh` waits until the first is done.
+- **After a reboot** the service runs by itself and finishes a build or a replacement that was cut off.
+  A reboot does not wait for a video: Docker or the system ends a busy worker after a short time, and
+  its video starts again from the beginning (a Premium video that fails is charged and flagged). Reboot
+  when no video is being made.
+- **To keep the workers off on purpose:**
+  `sudo systemctl disable --now frameforge-workers`, then stop them; the next `server.sh` turns them on.
+- **More workers:** a deploy keeps the number of workers that the server has.
+- **HyperFrames version:** fixed in the worker image (`HYPERFRAMES_VERSION` in
+  `openmontage_worker/Dockerfile`, D-110). Each worker logs `HyperFrames version: ...` when it starts.
+  Render test videos before a deploy that changes it.
+- Always update with `server.sh`, never with one `docker compose up` for every service: Compose starts
+  nothing until all old containers have stopped, so the API would be down until the video is ready. The
+  workers are in the compose profile `workers`: add `--profile workers` to see them in `ps` or `logs`.
+
+**Long videos (D-111) are off.** `YT_LONG_VIDEO_ENABLED=true` in `backend/.env` turns them on for every
+customer. Before that:
+
+1. Deploy with the setting off and wait until `journalctl -u frameforge-workers` says that all workers
+   are up to date. An older worker does not know long videos and would make one as a short video.
+2. All workers must use the same `/data` folder (they do on one server). Segments are not shared
+   through S3, so workers on a second server cannot help.
+3. Make a real long video in a test environment first; see the open points in D-111.
+
+Turning it off again stops new long videos only. Going back to a version without them: turn it off, wait
+until none is unfinished, then downgrade (the migration refuses while one is unfinished).
+
+**Automatic scaling is not supported yet.** Do not start the `youtube` compose profile (the
+`worker-scaler` service) on a server. Open points: it can remove workers while a deploy is replacing
+them, it forgets which workers it stopped when it restarts, `server.sh` does not update it, and its
+Docker socket gives it root access to the server, including `backend/.env`. `YT_MIN_WORKERS`,
+`YT_MAX_WORKERS` and `YT_SCALE_DOWN_IDLE_SECONDS` do nothing without it.
+
 **Logs:** `cd ~/frameforge && sudo docker compose --env-file server.env -f docker-compose.server.yml logs -f backend`
 (use `caddy` instead of `backend` for the certificate).
 

@@ -370,6 +370,20 @@ def youtube_release(conn: Connection, user_id: str, job_id: str, attempt: int = 
     return _settle_for(conn, user_id, YOUTUBE_JOB, job_id, attempt, "release", "capture")
 
 
+def youtube_captured(conn: Connection, user_id: str, job_id: str, attempt: int = 1) -> bool:
+    """Whether this user's credits were taken for the job. Never raises LedgerConflict: it is asked
+    after one."""
+    row = conn.execute(
+        select(_entries.c.id).where(
+            _entries.c.user_id == user_id,
+            _entries.c.kind == "capture",
+            _entries.c.ref_type == YOUTUBE_JOB,
+            _entries.c.ref_id == _attempt_ref(job_id, attempt),
+        )
+    ).first()
+    return row is not None
+
+
 # ---- reads -------------------------------------------------------------------------------
 
 

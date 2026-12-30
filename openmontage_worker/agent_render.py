@@ -80,12 +80,13 @@ class AgentRenderError(RuntimeError):
     """The agent run did not produce a usable video. The message is for logs, not customers."""
 
 
-def project_id_for(job_id: str) -> str:
-    """OpenMontage project id for a job: kebab-case, unique, and matched by the image's sudoers."""
+def project_id_for(job_id: str, attempt: int = 1) -> str:
+    """OpenMontage project id for a job: kebab-case, unique, and matched by the image's sudoers.
+    A retry has its own id, so it never shares a project folder with an attempt still running."""
     safe = re.sub(r"[^a-z0-9-]", "-", str(job_id).lower()).strip("-")
     if not safe:
         raise AgentRenderError("job has no id")
-    return f"ff-{safe}"
+    return f"ff-{safe}" if attempt <= 1 else f"ff-{safe}-a{attempt}"
 
 
 def write_narration_sync(
@@ -527,7 +528,7 @@ def make_video_with_agent(
     when there is one, else as the agent made it (the customer asked for no voice)."""
     if not claude_cli:
         raise AgentRenderError("Claude is off, so this video cannot be made")
-    project_id = project_id_for(str(job.get("id") or ""))
+    project_id = project_id_for(str(job.get("id") or ""), int(job.get("attempts") or 1))
     # A job retried after a worker crash starts clean.
     _remove_project(repo_dir, project_id, run_as_user)
     trim_remotion_cache(repo_dir, run_as_user, remotion_cache_max_gb)

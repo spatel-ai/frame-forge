@@ -12,9 +12,11 @@ from ..core.errors import ApiError, ErrorOut
 from ..jobs.routes import _require_confirmed_email as require_confirmed_email
 from .scheduler import YouTubeScheduler
 from .schemas import (
+    CreateLongVideoIn,
     CreateYouTubeJobIn,
     CreateYouTubeScheduleIn,
     EditYouTubeJobIn,
+    LongVideoOut,
     YouTubeConfigOut,
     YouTubeJobListOut,
     YouTubeJobOut,
@@ -38,6 +40,20 @@ _MAX_IDEMPOTENCY_KEY = 64
 
 def _service(request: Request) -> YouTubeService:
     return request.app.state.youtube
+
+
+def _clean_key(idempotency_key: str | None) -> str | None:
+    if idempotency_key is None:
+        return None
+    clean_key = idempotency_key.strip()
+    if not 1 <= len(clean_key) <= _MAX_IDEMPOTENCY_KEY:
+        raise ApiError(
+            422,
+            f"Idempotency-Key must be 1 to {_MAX_IDEMPOTENCY_KEY} characters.",
+            "validation_error",
+            {"idempotency_key": f"Must be 1 to {_MAX_IDEMPOTENCY_KEY} characters."},
+        )
+    return clean_key
 
 
 @router.get("/config", response_model=YouTubeConfigOut, responses={401: _ERR[401]})
@@ -70,16 +86,7 @@ def create_youtube_job(
     payload: CreateYouTubeJobIn,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> YouTubeJobOut:
-    clean_key: str | None = None
-    if idempotency_key is not None:
-        clean_key = idempotency_key.strip()
-        if not 1 <= len(clean_key) <= _MAX_IDEMPOTENCY_KEY:
-            raise ApiError(
-                422,
-                f"Idempotency-Key must be 1 to {_MAX_IDEMPOTENCY_KEY} characters.",
-                "validation_error",
-                {"idempotency_key": f"Must be 1 to {_MAX_IDEMPOTENCY_KEY} characters."},
-            )
+    clean_key = _clean_key(idempotency_key)
     service = _service(request)
     if service.settings.environment == "production":
         require_confirmed_email(user)
@@ -178,6 +185,51 @@ def edit_youtube_job(
 ) -> YouTubeJobOut:
     service = _service(request)
     return service.to_out(service.edit_job(user.id, job_id, payload))
+
+
+# ---- Long videos (D-111): one video, made of separately rendered segments. Listing, download,
+# archive, restore and cancel use the job routes above, with the parent's id. ----------------------
+
+
+@router.post(
+    "/long-videos",
+    status_code=202,
+    response_model=LongVideoOut,
+    responses={
+        **_ERR,
+        402: {"model": ErrorOut},
+        403: {"model": ErrorOut},
+    },
+)
+def create_long_video(
+    request: Request,
+    user: User,
+    payload: CreateLongVideoIn,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> LongVideoOut:
+    clean_key = _clean_key(idempotency_key)
+    service = _service(request)
+    if service.settings.environment == "production":
+        require_confirmed_email(user)
+    return service.enqueue_long(user.id, payload, idempotency_key=clean_key)
+
+
+@router.get("/long-videos/{job_id}", response_model=LongVideoOut, responses=_ERR)
+def get_long_video(request: Request, user: User, job_id: str) -> LongVideoOut:
+    return _service(request).long_video(user.id, job_id)
+
+
+@router.post(
+    "/long-videos/{job_id}/segments/{index}/regenerate",
+    status_code=202,
+    response_model=LongVideoOut,
+    responses={**_ERR, 409: {"model": ErrorOut}},
+)
+def regenerate_long_video_segment(
+    request: Request, user: User, job_id: str, index: int
+) -> LongVideoOut:
+    """Make one failed segment again. Free: the video's credits are already held."""
+    return _service(request).regenerate_segment(user.id, job_id, index)
 
 
 # ---- Scheduled prompts (D-089): run a YouTube prompt at a set time, once or repeating ---------

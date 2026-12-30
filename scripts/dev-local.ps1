@@ -1237,6 +1237,7 @@ function Invoke-StartAction {
             AVATAR_ENV             = 'development'
             AVATAR_APP_URL         = $FrontendUrl
             AVATAR_ALLOWED_ORIGINS = "http://localhost:${FrontendPort},${FrontendUrl}"
+            YT_LONG_VIDEO_ENABLED  = 'true'
         }
 
         Write-SafeInfo "Starting FastAPI backend on $BackendUrl..."

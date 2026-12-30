@@ -31,8 +31,11 @@ def _load_dotenv_if_not_testing() -> None:
 _load_dotenv_if_not_testing()
 
 
-# The only Claude model Frameforge runs (owner, 2026-12-23, D-103): Claude Fable 5.2.
+# Frameforge's two Claude models, one for each kind of work (owner, D-103, D-115). Keep equal to
+# openmontage_worker/config.py. Fable writes the scripts and animates the pages; Opus plans a
+# YouTube story and breaks it into scenes.
 CLAUDE_MODEL = "claude-fable-5-2"
+CLAUDE_PLANNER_MODEL = "claude-opus-5-6"
 
 
 def _pinned_claude_model(env_name: str) -> str:
@@ -40,7 +43,7 @@ def _pinned_claude_model(env_name: str) -> str:
     requested = os.getenv(env_name, "").strip()
     if requested and requested != CLAUDE_MODEL:
         logging.getLogger("avatar").warning(
-            "%s=%s is ignored: Frameforge uses %s only (D-090).", env_name, requested, CLAUDE_MODEL
+            "%s=%s is ignored: scripts use %s only (D-090).", env_name, requested, CLAUDE_MODEL
         )
     return CLAUDE_MODEL
 
@@ -171,7 +174,9 @@ class Settings:
     anthropic_api_key: str = field(
         default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", "").strip(), repr=False
     )
-    # Every Claude call uses CLAUDE_MODEL (owner, 2026-12-17, D-090). The old
+    # Fixed (D-115); not read from the environment.
+    youtube_planner_model: str = CLAUDE_PLANNER_MODEL
+    # Every script call uses CLAUDE_MODEL (owner, 2026-12-17, D-090). The old
     # AVATAR_SCRIPT_*_MODEL variables are ignored with a warning if they name another model.
     script_draft_model: str = field(
         default_factory=lambda: _pinned_claude_model("AVATAR_SCRIPT_DRAFT_MODEL")
@@ -234,6 +239,22 @@ class Settings:
         default_factory=lambda: os.getenv("YT_CINEMATIC_ENABLED", "false").strip().lower() == "true"
     )
     # Scheduled YouTube prompts (D-089): a backend loop enqueues due schedules.
+    # Long videos made of separately rendered segments (D-111). Off until the workers that know
+    # their tasks are deployed and tested with Docker: an older worker would take a long video's
+    # row for a single video.
+    youtube_long_enabled: bool = field(
+        default_factory=lambda: (
+            os.getenv("YT_LONG_VIDEO_ENABLED", "false").strip().lower() == "true"
+        )
+    )
+    youtube_long_max_seconds: int = field(
+        default_factory=lambda: int(os.getenv("YT_LONG_VIDEO_MAX_SECONDS", "600"))
+    )
+    # A long video with a failed segment nobody regenerates ends, and returns its credits, after
+    # this many hours.
+    youtube_long_wait_hours: float = field(
+        default_factory=lambda: float(os.getenv("YT_LONG_VIDEO_WAIT_HOURS", "24"))
+    )
     youtube_scheduler_enabled: bool = field(
         default_factory=lambda: os.getenv("YT_SCHEDULER_ENABLED", "true").strip().lower() != "false"
     )
@@ -511,6 +532,8 @@ class Settings:
         for name in ("script_draft_model", "script_final_model"):
             if getattr(self, name) != CLAUDE_MODEL:
                 raise ValueError(f"{name} must be {CLAUDE_MODEL!r} (D-090).")
+        if self.youtube_planner_model != CLAUDE_PLANNER_MODEL:
+            raise ValueError(f"youtube_planner_model must be {CLAUDE_PLANNER_MODEL!r} (D-115).")
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"Unknown AVATAR_CLAUDE_MODE {self.claude_mode_setting!r}; use 'cli' or 'mock'."

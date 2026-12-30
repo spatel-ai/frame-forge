@@ -19,6 +19,7 @@ from ..scripts.generator import LlmCallResult, ScriptLlmClient
 from .style_guide import (
     atelier_style_system_text,
     character_page_problems,
+    inject_cartoon_kit,
     reference_brief,
     repair_request,
 )
@@ -133,7 +134,7 @@ def write_atelier_workspace_files(
         ),
         encoding="utf-8",
     )
-    (workspace / "index.html").write_text(index_html, encoding="utf-8")
+    (workspace / "index.html").write_text(inject_cartoon_kit(index_html), encoding="utf-8")
     return workspace
 
 

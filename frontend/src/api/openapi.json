@@ -652,6 +652,30 @@
         "title": "ConfigOut",
         "type": "object"
       },
+      "CreateLongVideoIn": {
+        "additionalProperties": false,
+        "description": "A long video from a finished script (D-111). The script is spoken as it is written; its\nlength decides the video's. Line breaks are kept: they tell the planner where a part ends.",
+        "properties": {
+          "language": {
+            "default": "English",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "script": {
+            "maxLength": 60000,
+            "minLength": 1,
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "title": "CreateLongVideoIn",
+        "type": "object"
+      },
       "CreateOrderIn": {
         "properties": {
           "credits": {
@@ -1631,6 +1655,161 @@
           "password"
         ],
         "title": "LoginIn",
+        "type": "object"
+      },
+      "LongSegmentOut": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "can_regenerate": {
+            "title": "Can Regenerate",
+            "type": "boolean"
+          },
+          "duration_seconds": {
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "start_seconds": {
+            "title": "Start Seconds",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "rendering",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "status",
+          "attempts",
+          "start_seconds",
+          "duration_seconds",
+          "can_regenerate"
+        ],
+        "title": "LongSegmentOut",
+        "type": "object"
+      },
+      "LongVideoConfigOut": {
+        "description": "What the form needs to check a script and show its price before sending it.",
+        "properties": {
+          "chars_per_second": {
+            "title": "Chars Per Second",
+            "type": "integer"
+          },
+          "max_script_chars": {
+            "title": "Max Script Chars",
+            "type": "integer"
+          },
+          "min_script_chars": {
+            "title": "Min Script Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_script_chars",
+          "max_script_chars",
+          "chars_per_second"
+        ],
+        "title": "LongVideoConfigOut",
+        "type": "object"
+      },
+      "LongVideoOut": {
+        "description": "One long video with its segments, in the story's order (empty until it is planned).",
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/YouTubeJobOut"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/LongSegmentOut"
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job",
+          "segments"
+        ],
+        "title": "LongVideoOut",
+        "type": "object"
+      },
+      "LongVideoSummaryOut": {
+        "description": "How far a long video is (D-111). `needs_attention`: a segment failed for good and waits\nto be regenerated; the other segments go on.",
+        "properties": {
+          "can_cancel": {
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "progress_percent": {
+            "title": "Progress Percent",
+            "type": "integer"
+          },
+          "segments_completed": {
+            "title": "Segments Completed",
+            "type": "integer"
+          },
+          "segments_failed": {
+            "title": "Segments Failed",
+            "type": "integer"
+          },
+          "segments_total": {
+            "title": "Segments Total",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "waiting",
+              "planning",
+              "rendering",
+              "needs_attention",
+              "merging",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "segments_total",
+          "segments_completed",
+          "segments_failed",
+          "progress_percent",
+          "can_cancel"
+        ],
+        "title": "LongVideoSummaryOut",
         "type": "object"
       },
       "MockCompleteIn": {
@@ -2737,6 +2916,16 @@
             "title": "Languages",
             "type": "array"
           },
+          "long_video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LongVideoConfigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "max_duration_seconds": {
             "title": "Max Duration Seconds",
             "type": "integer"
@@ -2869,6 +3058,16 @@
           "language": {
             "title": "Language",
             "type": "string"
+          },
+          "long_video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LongVideoSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mode": {
             "enum": [
@@ -6738,6 +6937,249 @@
           }
         },
         "summary": "Download Youtube Video",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/long-videos": {
+      "post": {
+        "operationId": "create_long_video_api_v1_youtube_long_videos_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLongVideoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LongVideoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create Long Video",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/long-videos/{job_id}": {
+      "get": {
+        "operationId": "get_long_video_api_v1_youtube_long_videos__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LongVideoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Get Long Video",
+        "tags": [
+          "youtube"
+        ]
+      }
+    },
+    "/api/v1/youtube/long-videos/{job_id}/segments/{index}/regenerate": {
+      "post": {
+        "description": "Make one failed segment again. Free: the video's credits are already held.",
+        "operationId": "regenerate_long_video_segment_api_v1_youtube_long_videos__job_id__segments__index__regenerate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LongVideoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Regenerate Long Video Segment",
         "tags": [
           "youtube"
         ]

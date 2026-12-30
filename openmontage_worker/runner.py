@@ -13,11 +13,14 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .agent_render import make_video_with_agent, write_narration_sync
+from .agent_render import make_video_with_agent, project_id_for, write_narration_sync
 from .atelier import (
     build_atelier_workspace_sync,
     media_duration_seconds,
@@ -184,10 +187,25 @@ def _render_mock_video(output_path: Path, duration_seconds: float) -> None:
         output_path.write_bytes(_FALLBACK_MP4_BYTES)
 
 
+# OpenMontage checks that HyperFrames starts before it renders, with limits of 5 to 20 seconds. A
+# machine short of memory can miss them once and pass a moment later (seen 2026-12-29). Nothing is
+# rendered by then, so only the check is tried again and Claude's page is kept.
+_RUNTIME_NOT_READY = "HyperFrames runtime is not available"
+_RUNTIME_TRIES = 4
+_RUNTIME_WAIT_SECONDS = 20.0
+
+# A worker may write several pages at once (`--parallel`), but a render needs a browser and most of
+# a small machine's memory, so one process renders one video at a time.
+_RENDER_TURN = threading.Lock()
+
+
 def _openmontage_python(repo_dir: Path) -> str:
-    venv_py = repo_dir / ".venv" / "bin" / "python"
-    if venv_py.is_file():
-        return str(venv_py)
+    for venv_py in (
+        repo_dir / ".venv" / "bin" / "python",
+        repo_dir / ".venv" / "Scripts" / "python.exe",  # a developer's Windows machine
+    ):
+        if venv_py.is_file():
+            return str(venv_py)
     return shutil.which("python3") or "python3"
 
 
@@ -229,6 +247,7 @@ def _invoke_openmontage_compose(
     audio_path: Path | None,
     budget_cap_usd: float,
     cache_max_gb: int,
+    extra_env: dict[str, str] | None = None,
 ) -> float:
     """Run OpenMontage `VideoCompose` + `CostTracker` inside OpenMontage's isolated process."""
     if not repo_dir.is_dir():
@@ -280,18 +299,30 @@ def _invoke_openmontage_compose(
             **os.environ,
             "PYTHONPATH": str(repo_dir),
             "OPENMONTAGE_CACHE_MAX_GB": str(cache_max_gb),
+            **(extra_env or {}),
         }
     )
-    # Streamed live to the terminal (D-091); stdout is still parsed for the cost line below.
-    proc = run_live(
-        [_openmontage_python(repo_dir), "-c", inline_script, str(manifest_file)],
-        label=f"youtube {work_dir.name} | openmontage",
-        logger=log,
-        cwd=repo_dir,
-        env=env,
-        timeout_seconds=900,
-        heartbeat_seconds=15,
-    )
+    for attempt in range(1, _RUNTIME_TRIES + 1):
+        # Streamed live to the terminal (D-091); stdout is still parsed for the cost line below.
+        with _RENDER_TURN:
+            proc = run_live(
+                [_openmontage_python(repo_dir), "-c", inline_script, str(manifest_file)],
+                label=f"youtube {work_dir.parent.name} {work_dir.name} | openmontage",
+                logger=log,
+                cwd=repo_dir,
+                env=env,
+                timeout_seconds=900,
+                heartbeat_seconds=15,
+            )
+        not_ready = proc.returncode != 0 and _RUNTIME_NOT_READY in f"{proc.stderr}{proc.stdout}"
+        if not not_ready or attempt == _RUNTIME_TRIES:
+            break
+        log.warning(
+            "HyperFrames did not answer in time (try %d of %d); trying the render again",
+            attempt,
+            _RUNTIME_TRIES,
+        )
+        time.sleep(_RUNTIME_WAIT_SECONDS)
     if proc.returncode != 0:
         report_file = manifest_file.with_name("check_report.json")
         if report_file.is_file():
@@ -312,6 +343,92 @@ def _invoke_openmontage_compose(
             data = json.loads(line)
             return float(data.get("actual_cost_usd", 0.0))
     return 0.0
+
+
+def author_and_render_page(
+    *,
+    job: dict[str, Any],
+    plan: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    audio_path: Path,
+    audio_duration: float,
+    work_dir: Path,
+    output_path: Path,
+    settings: WorkerSettings,
+    tag: str,
+    progress: ProgressFn = no_progress,
+    page_check: Callable[[str], list[str]] | None = None,
+    extra_env: dict[str, str] | None = None,
+    costs: list[float] | None = None,
+) -> tuple[float, float]:
+    """Standard's animation step, for a whole short video or one segment of a long one (D-111):
+    (Claude's cost, the render's cost). `costs` gets each Claude cost as it is spent,
+    so that a failed render still counts."""
+    # Claude authors the character animation; a page the quality check rejects goes back to
+    # Claude once with the findings. No template fallback (D-092).
+    llm_cost = 0.0
+    repair: tuple[str, list[str]] | None = None
+    for render_try in (1, 2):
+        log.info(
+            "%s | animation: Claude is %s the character animation",
+            tag,
+            "writing" if repair is None else "fixing",
+        )
+        progress("Animating the scenes" if repair is None else "Improving the animation")
+        atelier = build_atelier_workspace_sync(
+            job=job,
+            plan=plan,
+            scenes=scenes,
+            audio_path=audio_path,
+            audio_duration=audio_duration,
+            work_dir=work_dir,
+            claude_cli=settings.claude_cli,
+            model=settings.claude_model,
+            timeout_seconds=settings.claude_atelier_timeout_seconds,
+            repair=repair,
+            max_attempts=2 if repair is None else 1,
+            page_check=page_check,
+        )
+        llm_cost += atelier.llm_cost_usd
+        if costs is not None:
+            costs.append(atelier.llm_cost_usd)
+        ed = {
+            "version": "1.0",
+            "project_id": job["id"],
+            "render_runtime": "hyperframes",
+            "composition_mode": "atelier",
+            "renderer_family": (
+                "CinematicRenderer" if job.get("pipeline") == "cinematic" else "Explainer"
+            ),
+            "cuts": atelier.cuts,
+            "metadata": {"proposal_render_runtime": "hyperframes"},
+        }
+        manifest = {"version": "1.0", "assets": atelier.assets}
+        progress("Rendering the video")
+        try:
+            spent = _invoke_openmontage_compose(
+                repo_dir=settings.openmontage_repo_dir,
+                work_dir=work_dir,
+                edit_decisions=ed,
+                asset_manifest=manifest,
+                output_path=output_path,
+                audio_path=audio_path,
+                budget_cap_usd=float(job.get("estimated_cost_usd") or 1.0),
+                cache_max_gb=settings.cache_max_gb,
+                **({"extra_env": extra_env} if extra_env else {}),
+            )
+            return llm_cost, spent
+        except RenderCheckFailed as exc:
+            if render_try == 2:
+                raise
+            log.warning(
+                "%s | quality check rejected Claude's page (%d problems); sending it back: %s",
+                tag,
+                len(exc.problems),
+                "; ".join(exc.problems[:3]),
+            )
+            repair = (atelier.index_html, exc.problems)
+    raise AssertionError("unreachable")
 
 
 def render_youtube_job(
@@ -386,7 +503,7 @@ def render_youtube_job(
             tier=str(job.get("tier") or "standard"),
             target_duration_seconds=int(target_duration),
             claude_cli=settings.claude_cli,
-            model=settings.claude_model,
+            model=settings.claude_planner_model,
             timeout_seconds=settings.claude_cli_timeout_seconds,
         )
     )
@@ -418,67 +535,18 @@ def render_youtube_job(
     budget_cap = float(job.get("estimated_cost_usd") or 1.0)
 
     if settings.render_runtime == "hyperframes":
-        # Claude authors the character animation; a page the quality check rejects goes back to
-        # Claude once with the findings. No template fallback (D-092).
-        llm_cost = 0.0
-        repair: tuple[str, list[str]] | None = None
-        spent = 0.0
-        for render_try in (1, 2):
-            log.info(
-                "%s | animation: Claude is %s the character animation",
-                tag,
-                "writing" if repair is None else "fixing",
-            )
-            progress("Animating the scenes" if repair is None else "Improving the animation")
-            atelier = build_atelier_workspace_sync(
-                job=job,
-                plan=plan,
-                scenes=scenes,
-                audio_path=audio_path,
-                audio_duration=audio_dur,
-                work_dir=work_dir,
-                claude_cli=settings.claude_cli,
-                model=settings.claude_model,
-                timeout_seconds=settings.claude_atelier_timeout_seconds,
-                repair=repair,
-                max_attempts=2 if repair is None else 1,
-            )
-            llm_cost += atelier.llm_cost_usd
-            ed = {
-                "version": "1.0",
-                "project_id": job["id"],
-                "render_runtime": "hyperframes",
-                "composition_mode": "atelier",
-                "renderer_family": (
-                    "CinematicRenderer" if job.get("pipeline") == "cinematic" else "Explainer"
-                ),
-                "cuts": atelier.cuts,
-                "metadata": {"proposal_render_runtime": "hyperframes"},
-            }
-            manifest = {"version": "1.0", "assets": atelier.assets}
-            progress("Rendering the video")
-            try:
-                spent = _invoke_openmontage_compose(
-                    repo_dir=settings.openmontage_repo_dir,
-                    work_dir=work_dir,
-                    edit_decisions=ed,
-                    asset_manifest=manifest,
-                    output_path=output_path,
-                    audio_path=audio_path,
-                    budget_cap_usd=budget_cap,
-                    cache_max_gb=settings.cache_max_gb,
-                )
-                break
-            except RenderCheckFailed as exc:
-                if render_try == 2:
-                    raise
-                log.warning(
-                    "%s | quality check rejected Claude's page (%d problems); sending it back: %s",
-                    tag,
-                    len(exc.problems),
-                    "; ".join(exc.problems[:3]),
-                )
-                repair = (atelier.index_html, exc.problems)
+        llm_cost, spent = author_and_render_page(
+            job=job,
+            plan=plan,
+            scenes=scenes,
+            audio_path=audio_path,
+            audio_duration=audio_dur,
+            work_dir=work_dir,
+            output_path=output_path,
+            settings=settings,
+            tag=tag,
+            progress=progress,
+        )
         total_cost = round(plan_cost + llm_cost + tts_cost + spent, 4)
         # Keep the page and its voice as the recipe for later edits (D-106).
         shutil.rmtree(work_dir / RECIPE_DIR, ignore_errors=True)
@@ -623,7 +691,14 @@ def _render_with_agent(
         progress=progress,
         recipe_dir=work_dir / RECIPE_DIR,
     )
-    plan, recipe_saved = _checked_agent_recipe(plan, work_dir / RECIPE_DIR, narration, seconds, tag)
+    plan, recipe_saved = _checked_agent_recipe(
+        # The kept project's files use this id; an edit has to replace it (D-108).
+        {**plan, "project_id": project_id_for(str(job["id"]), int(job.get("attempts") or 1))},
+        work_dir / RECIPE_DIR,
+        narration,
+        seconds,
+        tag,
+    )
     return RenderOutcome(
         output_path=output_path,
         actual_cost_usd=round(narration_cost + tts_cost + agent.cost_usd, 4),

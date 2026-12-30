@@ -892,6 +892,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/youtube/long-videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Long Video */
+        post: operations["create_long_video_api_v1_youtube_long_videos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/long-videos/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Long Video */
+        get: operations["get_long_video_api_v1_youtube_long_videos__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/youtube/long-videos/{job_id}/segments/{index}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Long Video Segment
+         * @description Make one failed segment again. Free: the video's credits are already held.
+         */
+        post: operations["regenerate_long_video_segment_api_v1_youtube_long_videos__job_id__segments__index__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/youtube/queue-stats": {
         parameters: {
             query?: never;
@@ -1174,6 +1228,20 @@ export interface components {
             voice_options?: components["schemas"]["VoiceOptionsOut"] | null;
             /** Voice Price Credits */
             voice_price_credits: number;
+        };
+        /**
+         * CreateLongVideoIn
+         * @description A long video from a finished script (D-111). The script is spoken as it is written; its
+         *     length decides the video's. Line breaks are kept: they tell the planner where a part ends.
+         */
+        CreateLongVideoIn: {
+            /**
+             * Language
+             * @default English
+             */
+            language: string;
+            /** Script */
+            script: string;
         };
         /** CreateOrderIn */
         CreateOrderIn: {
@@ -1506,6 +1574,71 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** LongSegmentOut */
+        LongSegmentOut: {
+            /** Attempts */
+            attempts: number;
+            /** Can Regenerate */
+            can_regenerate: boolean;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Error */
+            error?: string | null;
+            /** Index */
+            index: number;
+            /** Start Seconds */
+            start_seconds: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "waiting" | "rendering" | "completed" | "failed" | "cancelled";
+            /** Title */
+            title: string;
+        };
+        /**
+         * LongVideoConfigOut
+         * @description What the form needs to check a script and show its price before sending it.
+         */
+        LongVideoConfigOut: {
+            /** Chars Per Second */
+            chars_per_second: number;
+            /** Max Script Chars */
+            max_script_chars: number;
+            /** Min Script Chars */
+            min_script_chars: number;
+        };
+        /**
+         * LongVideoOut
+         * @description One long video with its segments, in the story's order (empty until it is planned).
+         */
+        LongVideoOut: {
+            job: components["schemas"]["YouTubeJobOut"];
+            /** Segments */
+            segments: components["schemas"]["LongSegmentOut"][];
+        };
+        /**
+         * LongVideoSummaryOut
+         * @description How far a long video is (D-111). `needs_attention`: a segment failed for good and waits
+         *     to be regenerated; the other segments go on.
+         */
+        LongVideoSummaryOut: {
+            /** Can Cancel */
+            can_cancel: boolean;
+            /** Progress Percent */
+            progress_percent: number;
+            /** Segments Completed */
+            segments_completed: number;
+            /** Segments Failed */
+            segments_failed: number;
+            /** Segments Total */
+            segments_total: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "waiting" | "planning" | "rendering" | "needs_attention" | "merging" | "completed" | "failed" | "cancelled";
         };
         /** MockCompleteIn */
         MockCompleteIn: {
@@ -1944,6 +2077,7 @@ export interface components {
             enabled: boolean;
             /** Languages */
             languages: string[];
+            long_video?: components["schemas"]["LongVideoConfigOut"] | null;
             /** Max Duration Seconds */
             max_duration_seconds: number;
             /** Max Workers */
@@ -1989,6 +2123,7 @@ export interface components {
             id: string;
             /** Language */
             language: string;
+            long_video?: components["schemas"]["LongVideoSummaryOut"] | null;
             /**
              * Mode
              * @enum {string}
@@ -4928,6 +5063,185 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    create_long_video_api_v1_youtube_long_videos_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLongVideoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongVideoOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_long_video_api_v1_youtube_long_videos__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongVideoOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    regenerate_long_video_segment_api_v1_youtube_long_videos__job_id__segments__index__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongVideoOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
