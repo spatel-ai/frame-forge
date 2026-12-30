@@ -30,8 +30,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +45,14 @@ log = logging.getLogger("openmontage_worker")
 _MAX_STDERR_LOG = 300
 _PROGRESS_EVERY_SECONDS = 3.0
 _THINKING_EVERY_SECONDS = 10.0
+
+# While the first model's usage limit is reached, the second one does its calls (owner, D-116).
+# Every call asks the first model again (a refusal takes seconds and is free), so it takes over
+# by itself after its reset.
+LIMIT_FALLBACK = {"claude-fable-5-2": "claude-opus-5-6"}
+
+# Set by a caller whose work can be cancelled: a running call is stopped once the event is set.
+STOP_CALLS: ContextVar[threading.Event | None] = ContextVar("stop_claude_calls", default=None)
 
 # Leads every system prompt (D-091). Frameforge runs Claude unattended: nobody can answer.
 AUTONOMOUS_PREAMBLE = """OPERATING MODE: AUTONOMOUS, NON-INTERACTIVE.
@@ -61,6 +72,14 @@ next step runs, and nobody can answer questions or approve anything.
 
 class ClaudeCliError(Exception):
     """The CLI could not produce a result. The message is safe to log; it never holds prompts."""
+
+
+class ClaudeLimitError(ClaudeCliError):
+    """The login's usage limit is reached (D-114). Trying again before `resets_at` is useless."""
+
+    def __init__(self, message: str, resets_at: datetime) -> None:
+        super().__init__(message)
+        self.resets_at = resets_at
 
 
 @dataclass(frozen=True)
@@ -130,6 +149,23 @@ def _parse_result(stdout: str) -> dict[str, Any] | None:
     return None
 
 
+def _limit_reset(stdout: str) -> datetime | None:
+    """When the limit that refused this call resets, or None when no limit refused it. The CLI
+    prints a `rate_limit_event` with status "rejected" and `resetsAt` in Unix seconds (seen live
+    with Claude Code 2.1.296 on 2026-12-30)."""
+    for line in reversed(stdout.splitlines()):
+        if '"rate_limit_event"' not in line:
+            continue
+        try:
+            info = json.loads(line)["rate_limit_info"]
+            if info["status"] != "rejected":
+                return None
+            return datetime.fromtimestamp(info["resetsAt"], timezone.utc)
+        except (ValueError, KeyError, TypeError, OverflowError, OSError):
+            continue
+    return None
+
+
 def _model_from(data: dict[str, Any], requested: str) -> str:
     """The model that answered. Raises if the CLI answered with a different model than requested
     (seen live on 2026-12-17: `--model claude-opus-4-1` was answered by claude-opus-5-5)."""
@@ -190,6 +226,14 @@ class _Progress:
             )
 
 
+def fallback_after_limit(model: str, label: str) -> str | None:
+    """The model that does a call `model` refused because of its usage limit, if there is one."""
+    fallback = LIMIT_FALLBACK.get(model)
+    if fallback:
+        log.warning("%s | %s reached its usage limit; %s does this call", label, model, fallback)
+    return fallback
+
+
 def run_claude_print(
     *,
     cli: str,
@@ -201,12 +245,51 @@ def run_claude_print(
     drop_env: tuple[str, ...] = (),
     label: str = "claude",
 ) -> ClaudeCliResult:
-    """Run `claude -p` once and return its text and usage. Blocking; call it from a thread.
+    """Run `claude -p` and return its text and usage. Blocking; call it from a thread.
 
     `drop_env` names variables removed from the CLI's environment (the YouTube worker removes
     every paid credential, D-104). Progress (start, characters written, heartbeat, finish,
-    warnings, errors) is logged live.
+    warnings, errors) is logged live. A model at its usage limit is replaced for this call
+    (LIMIT_FALLBACK); ClaudeLimitError means that no model could answer.
     """
+
+    def run(name: str) -> ClaudeCliResult:
+        return _run_print(
+            cli=cli,
+            model=name,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            timeout_seconds=timeout_seconds,
+            extra_env=extra_env,
+            drop_env=drop_env,
+            label=label,
+        )
+
+    try:
+        return run(model)
+    except ClaudeLimitError as first:
+        fallback = fallback_after_limit(model, label)
+        if fallback is None:
+            raise
+        try:
+            return run(fallback)
+        except ClaudeLimitError as second:
+            # Work can go on as soon as either model answers again.
+            raise ClaudeLimitError(str(second), min(first.resets_at, second.resets_at)) from first
+
+
+def _run_print(
+    *,
+    cli: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    timeout_seconds: float,
+    extra_env: dict[str, str] | None,
+    drop_env: tuple[str, ...],
+    label: str,
+) -> ClaudeCliResult:
+    """One call of one model."""
     env = {k: v for k, v in os.environ.items() if k not in drop_env}
     if extra_env:
         env.update({k: v for k, v in extra_env.items() if v and k not in drop_env})
@@ -226,6 +309,7 @@ def run_claude_print(
                 env=env,
                 input_text=user_prompt,
                 on_stdout_line=_Progress(label),
+                stop=STOP_CALLS.get(),
             )
         except FileNotFoundError as exc:
             log.error("%s | Claude CLI not found at %r", label, cli)
@@ -245,9 +329,11 @@ def run_claude_print(
         # `result` holds the CLI's own error text (for example "Not logged in"), never our prompt.
         detail = str(data.get("result") or "")[:_MAX_STDERR_LOG]
         log.error("%s | failed (exit %d, %s): %s", label, proc.returncode, reason, detail)
-        raise ClaudeCliError(
-            f"Claude CLI failed (exit {proc.returncode}, reason {reason!s}): {detail}"
-        )
+        message = f"Claude CLI failed (exit {proc.returncode}, reason {reason!s}): {detail}"
+        resets_at = _limit_reset(proc.stdout or "")
+        if resets_at is not None:
+            raise ClaudeLimitError(message, resets_at)
+        raise ClaudeCliError(message)
 
     raw_usage = data.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}

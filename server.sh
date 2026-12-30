@@ -11,7 +11,9 @@
 #   3. writes server.env (API domain + a generated database password, kept on this server)
 #   4. stops with instructions if backend/.env (your secrets) is not filled in yet
 #   5. starts PostgreSQL, the API and Caddy (free Let's Encrypt certificate) with Docker
-#   6. waits for the API and prints how to check it
+#   6. waits for the API
+#   7. builds the video workers and starts the frameforge-workers service, which replaces them one
+#      at a time, each after its current video, and finishes that after a reboot
 #
 # It never prints or uploads a secret. Open ports 80 and 443 in the firewall; the domain's A record
 # must point to this server for the certificate to be issued.
@@ -34,6 +36,13 @@ esac
 [ "$(id -u)" -ne 0 ] || die "run this as your normal user (it uses sudo where needed), not as root"
 
 # ---- 1. packages -------------------------------------------------------------------------
+# One deploy at a time. The lock belongs to the open file, so it also covers the newer version of
+# this script that step 2 goes on with, and it ends with the script, whatever ends it.
+if [ -z "${FRAMEFORGE_DEPLOY_LOCKED:-}" ]; then
+  exec 8>"$APP_DIR.lock"
+  flock -n 8 || { say "Another deploy is running; waiting until it is done"; flock 8; }
+fi
+
 say "Installing Docker and git (skipped if present)"
 if ! command -v docker >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
   if command -v dnf >/dev/null 2>&1; then
@@ -71,7 +80,9 @@ if [ "$MEM_MB" -le 2200 ] && [ "$(swapon --noheadings | wc -l)" -eq 0 ]; then
 fi
 
 # ---- 2. code -----------------------------------------------------------------------------
-if [ -d "$APP_DIR/.git" ]; then
+if [ -n "${FRAMEFORGE_DEPLOY_LOCKED:-}" ]; then
+  say "Going on with the version of this script that was just downloaded"
+elif [ -d "$APP_DIR/.git" ]; then
   say "Updating the code in $APP_DIR ($BRANCH)"
   git -C "$APP_DIR" fetch --quiet origin "$BRANCH"
   git -C "$APP_DIR" checkout --quiet "$BRANCH"
@@ -81,6 +92,10 @@ else
   git clone --quiet --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
 fi
 cd "$APP_DIR"
+if [ -z "${FRAMEFORGE_DEPLOY_LOCKED:-}" ] && [ -f server.sh ]; then
+  # bash goes on reading the old file, so a new way to deploy would be used one deploy too late.
+  exec env FRAMEFORGE_DEPLOY_LOCKED=1 APP_DIR="$APP_DIR" bash "$APP_DIR/server.sh" "$@"
+fi
 [ -f docker-compose.server.yml ] || die "docker-compose.server.yml is not in this branch ($BRANCH)"
 
 # Older layout: the server's settings lived in deploy/server.env. Keep them (the database
@@ -144,7 +159,9 @@ done
 # ---- 5. run ------------------------------------------------------------------------------
 COMPOSE=(sudo docker compose --env-file server.env -f docker-compose.server.yml)
 say "Building and starting PostgreSQL, the API and Caddy (the first build takes several minutes)"
-"${COMPOSE[@]}" up -d --build
+# Not the video workers: Compose starts nothing until every old container has stopped, and a worker
+# stops only when its video is ready, so the API would be down until then (step 7, D-109).
+"${COMPOSE[@]}" up -d --build db backend caddy
 
 # ---- 6. check ----------------------------------------------------------------------------
 say "Waiting for the API to answer"
@@ -161,9 +178,51 @@ if [ "$OK" -ne 1 ]; then
   die "the backend did not start. The lines above say why (a missing setting is the usual cause)."
 fi
 
+# ---- 7. video workers ----------------------------------------------------------------------
+# A service, not a background process: replacing a busy worker can take hours, and Docker does not
+# start a stopped worker again after a reboot. It also runs at every start of the server, where it
+# finishes what was cut off, and again 30 seconds after a failure, but not after exit code 3: this
+# version was rolled back or cannot be built.
+sudo tee /etc/systemd/system/frameforge-workers.service >/dev/null <<EOF
+[Unit]
+Description=Frameforge: replace the video workers one at a time
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/env bash "$APP_DIR/update-workers.sh"
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --quiet frameforge-workers
+sudo mkdir -p /var/lib/frameforge
+say "Building the video workers (the API is already running; the first build takes several minutes)"
+# If the server goes down during the build, the service finishes it at the next start.
+sudo touch /var/lib/frameforge/workers-pending
+if ! "${COMPOSE[@]}" --profile workers build openmontage-worker; then
+  sudo rm -f /var/lib/frameforge/workers-pending
+  die "the video workers could not be built (the lines above say why). The API was updated; the
+running video workers were not changed."
+fi
+# Every worker created before this moment is replaced. A restart also takes over from a run of an
+# earlier deploy; a worker that is already finishing its video goes on.
+sudo touch /var/lib/frameforge/workers-deployed
+sudo rm -f /var/lib/frameforge/workers-pending
+sudo systemctl restart --no-block frameforge-workers
+
 cat <<EOF
 
 DONE. The API is running on this server.
+
+  Video workers:    NOT replaced yet. That goes on in the background, one worker at a time, each
+                    after its current video. A version that does not start is rolled back.
+                    Check it: sudo journalctl -u frameforge-workers -n 20
 
   On this server:   curl http://127.0.0.1:8000/healthz
   From anywhere:    curl https://$API_DOMAIN/healthz

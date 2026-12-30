@@ -41,11 +41,13 @@ class JobProgress:
         job_id: str,
         worker_id: str,
         *,
+        attempt: int | None = None,
         min_interval_seconds: float = 3.0,
     ) -> None:
         self._engine = engine
         self._job_id = job_id
         self._worker_id = worker_id
+        self._attempt = attempt
         self._interval = min_interval_seconds
         self._events: list[dict[str, str]] = []
         self._lock = threading.Lock()
@@ -102,12 +104,14 @@ class JobProgress:
                         """
                         UPDATE youtube_jobs SET progress = CAST(:progress AS JSON)
                         WHERE id = :job_id AND worker_id = :worker_id
+                          AND attempts = COALESCE(CAST(:attempt AS INTEGER), attempts)
                         """
                     ),
                     {
                         "progress": json.dumps(self._events),
                         "job_id": self._job_id,
                         "worker_id": self._worker_id,
+                        "attempt": self._attempt,
                     },
                 )
         except Exception:

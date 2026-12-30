@@ -42,6 +42,7 @@ class YouTubeJob(Base):
             "credits_held > 0 OR (edited_from_id IS NOT NULL AND credits_held = 0)",
             name="ck_youtube_jobs_credits_held",
         ),
+        CheckConstraint("kind IN ('single','long')", name="ck_youtube_jobs_kind"),
         Index("ix_youtube_jobs_status_created", "status", "created_at"),
         Index("ix_youtube_jobs_user_created", "user_id", "created_at"),
         Index("ix_youtube_jobs_edited_from", "edited_from_id"),
@@ -57,6 +58,8 @@ class YouTubeJob(Base):
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"))
     status: Mapped[str] = mapped_column(Text, server_default="queued")
+    # D-111: a `long` video is a group. Its work is in `youtube_tasks`; no worker claims this row.
+    kind: Mapped[str] = mapped_column(Text, server_default="single")
     tier: Mapped[str] = mapped_column(Text, server_default="standard")
     pipeline: Mapped[str] = mapped_column(Text, server_default="animated-explainer")
     mode: Mapped[str] = mapped_column(Text, server_default="standard")
@@ -90,6 +93,79 @@ class YouTubeJob(Base):
     output_key: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class YouTubeTask(Base):
+    """One piece of a long video (D-111): its planning, one segment, or the merge.
+
+    The parent `youtube_jobs` row holds the credits; a task never touches the wallet. A claim is
+    the worker id and the attempt number, as for jobs (D-108).
+    """
+
+    __tablename__ = "youtube_tasks"
+    __table_args__ = (
+        CheckConstraint("kind IN ('plan','segment','merge')", name="ck_youtube_tasks_kind"),
+        CheckConstraint(
+            "status IN ('queued','running','completed','failed','cancelled')",
+            name="ck_youtube_tasks_status",
+        ),
+        CheckConstraint(
+            "(kind = 'segment') = (segment_index IS NOT NULL) "
+            "AND (segment_index IS NULL OR segment_index >= 1)",
+            name="ck_youtube_tasks_segment_index",
+        ),
+        CheckConstraint(
+            "status <> 'running' OR (worker_id IS NOT NULL AND lease_expires_at IS NOT NULL)",
+            name="ck_youtube_tasks_running_has_owner",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR kind <> 'segment' "
+            "OR (output_path IS NOT NULL AND checksum IS NOT NULL)",
+            name="ck_youtube_tasks_segment_has_output",
+        ),
+        Index(
+            "ix_youtube_tasks_one_per_segment",
+            "job_id",
+            "kind",
+            text("coalesce(segment_index, 0)"),
+            unique=True,
+        ),
+        Index(
+            "ix_youtube_tasks_queued",
+            "created_at",
+            "segment_index",
+            "id",
+            postgresql_where=text("status = 'queued'"),
+        ),
+        Index(
+            "ix_youtube_tasks_lease",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    job_id: Mapped[str] = mapped_column(Text, ForeignKey("youtube_jobs.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(Text)
+    segment_index: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text, server_default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Automatic tries end here; each regeneration by the customer allows one more.
+    max_attempts: Mapped[int] = mapped_column(Integer, server_default="2")
+    worker_id: Mapped[str | None] = mapped_column(Text)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Relative to the job's folder; every attempt has its own.
+    output_path: Mapped[str | None] = mapped_column(Text)
+    checksum: Mapped[str | None] = mapped_column(Text)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # `error` is written for the customer; `error_detail` is for staff and never leaves the API.
+    error: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 4), server_default="0")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

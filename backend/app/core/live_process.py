@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -21,6 +22,10 @@ from pathlib import Path
 _MAX_LINE = 400
 _ERROR_WORDS = re.compile(r"\b(error|exception|traceback|fatal|failed)\b", re.IGNORECASE)
 _WARN_WORDS = re.compile(r"\bwarn(ing)?\b", re.IGNORECASE)
+
+
+class ProcessStopped(Exception):
+    """The caller's `stop` was set, so the process was killed."""
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,18 @@ def _level_for(line: str, default: int) -> int:
     return default
 
 
+def _kill(proc: subprocess.Popen[str]) -> None:
+    """Kill the process. On Windows also its children: npm's `claude.cmd` is only a shell around
+    the real program, which would go on using Claude."""
+    if sys.platform == "win32":
+        subprocess.run(  # noqa: S603 - fixed arguments, no shell
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],  # noqa: S607
+            capture_output=True,
+            check=False,
+        )
+    proc.kill()
+
+
 def run_live(
     args: Sequence[str],
     *,
@@ -51,14 +68,17 @@ def run_live(
     on_stdout_line: Callable[[str], None] | None = None,
     log_stdout: bool = True,
     heartbeat_seconds: float = 10.0,
+    stop: threading.Event | None = None,
 ) -> LiveResult:
     """Run `args`, streaming output to `logger` as `<label> | <line>`.
 
     stdout lines go to `on_stdout_line` when given (the caller decides what is safe to log),
     otherwise they are logged at INFO when `log_stdout`. stderr lines are always logged: ERROR or
     WARNING when they say so, else INFO. Raises FileNotFoundError if the program is missing and
-    subprocess.TimeoutExpired (after killing it) on timeout.
+    subprocess.TimeoutExpired (after killing it) on timeout, or ProcessStopped once `stop` is set.
     """
+    if stop is not None and stop.is_set():
+        raise ProcessStopped(label)
     started = time.monotonic()
     proc = subprocess.Popen(  # noqa: S603 - argument list, no shell
         list(args),
@@ -125,12 +145,19 @@ def run_live(
     while proc.poll() is None:
         now = time.monotonic()
         if now >= deadline:
-            proc.kill()
+            _kill(proc)
             proc.wait()
             for t in threads:
                 t.join(timeout=2)
             logger.error("%s | stopped after %.0fs (time limit)", label, now - started)
             raise subprocess.TimeoutExpired(list(args), timeout_seconds)
+        if stop is not None and stop.is_set():
+            _kill(proc)
+            proc.wait()
+            for t in threads:
+                t.join(timeout=2)
+            logger.info("%s | stopped after %.0fs (no longer needed)", label, now - started)
+            raise ProcessStopped(label)
         if heartbeat_seconds > 0 and now >= next_beat:
             if now - last_output[0] >= heartbeat_seconds:
                 logger.info("%s | still running (%.0fs)", label, now - started)

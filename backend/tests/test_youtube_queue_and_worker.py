@@ -16,6 +16,7 @@ from app.wallet import ledger
 from app.youtube.db import ASSETS_READY, COMPLETED, FAILED, QUEUED, RENDERING
 from app.youtube.schemas import CreateYouTubeJobIn
 from app.youtube.service import YouTubeService
+from app.youtube.style_guide import strip_cartoon_kit
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
@@ -152,14 +153,18 @@ def test_threshold_scaler_caps_at_max_and_respects_cooldown():
     class FakeBackend:
         def __init__(self) -> None:
             self.count = 1
-            self.history: list[int] = []
 
-        def current_workers(self) -> int:
-            return self.count
+        def current_workers(self) -> list[str]:
+            return [f"container-{i}" for i in range(self.count)]
+
+        def draining(self) -> int:
+            return 0
 
         def scale_to(self, count: int) -> None:
             self.count = count
-            self.history.append(count)
+
+        def stop(self, container_ids: list[str]) -> None:
+            self.count -= len(container_ids)
 
     backend = FakeBackend()
     scaler = ThresholdScaler(backend, min_workers=1, max_workers=3, scale_down_idle_seconds=300)
@@ -334,7 +339,10 @@ def _character_page(scene_bodies: list[str]) -> str:
     return (
         '<!DOCTYPE html><html><body><div data-composition-id="root">'
         f'{sections}<audio id="nar-0" src="assets/voiceover.wav"></audio>'
-        '<script>window.__timelines={}; tl.to(".ff-bunny .ff-ear", {rotation: 15});</script>'
+        "<script>window.__timelines={}; FF.camera(tl); FF.actor(tl)"
+        + '.pose("wave", 0)'
+        * 40
+        + ";</script>"
         "</div></body></html>"
     )
 
@@ -397,7 +405,8 @@ def test_atelier_uses_claude_page_repairs_rejected_pages_and_never_uses_a_templa
     res = run(ok, "good")
     assert res.used_llm is True and len(ok.calls) == 1
     assert res.llm_cost_usd == pytest.approx(0.05)
-    assert (res.workspace_dir / "index.html").read_text(encoding="utf-8") == good
+    page = (res.workspace_dir / "index.html").read_text(encoding="utf-8")
+    assert "window.FF = " in page and strip_cartoon_kit(page) == good
     payload = build_openmontage_atelier_payload(
         job_id="yt-at-1", pipeline="animated-explainer", workspace_dir=res.workspace_dir,
         cuts=res.cuts, assets=res.assets, audio_path=wav, output_path=tmp_path / "out.mp4",
@@ -477,7 +486,7 @@ def test_standalone_worker_openmontage_pipeline_builds_atelier_and_saves_plan(
     def fake_compose(**kwargs):
         composes.append(kwargs)
         index_html = Path(str(kwargs["work_dir"])) / "hyperframes" / "index.html"
-        rendered_pages.append(index_html.read_text(encoding="utf-8"))
+        rendered_pages.append(strip_cartoon_kit(index_html.read_text(encoding="utf-8")))
         voice_in_assets.append((index_html.parent / "assets" / "voiceover.wav").is_file())
         if len(composes) == 1:
             raise worker_runner.RenderCheckFailed(["[layout/text_occluded] #scene-1 text: hidden"])
@@ -604,11 +613,13 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     }  # fmt: skip
     page = _character_page([_RIG, _RIG])
     prompts: list[str] = []
+    models: list[str] = []
 
     def fake_cli(**kwargs):
         prompts.append(kwargs["user_prompt"])
+        models.append(kwargs["model"])
         text = _json.dumps(plan) if len(prompts) == 1 else page
-        return ClaudeCliResult(text, "claude-fable-5-2", 10, 20, 0, 0, 0.1)
+        return ClaudeCliResult(text, kwargs["model"], 10, 20, 0, 0, 0.1)
 
     claude = ClaudeCliScriptClient("claude", runner=fake_cli)
     service = YouTubeService(settings, engine, MockProvider(settings), script_client=claude)
@@ -617,7 +628,8 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
     renders: list[str] = []
 
     def fake_compose(self, work_dir, payload, output_path):
-        renders.append((work_dir / "hyperframes" / "index.html").read_text(encoding="utf-8"))
+        page = (work_dir / "hyperframes" / "index.html").read_text(encoding="utf-8")
+        renders.append(strip_cartoon_kit(page))
         if len(renders) == 1:
             raise service_mod.RenderCheckFailed(["[layout/text_occluded] #scene-1 text: hidden"])
         output_path.write_bytes(b"ftypmp42")
@@ -628,6 +640,8 @@ def test_backend_job_uses_claude_repairs_check_failures_and_refuses_when_claude_
 
     done = service.store.get(job["id"])
     assert done is not None and done["status"] == COMPLETED, done.get("error")
+    # D-115: Opus plans the scenes, Fable writes and repairs the page.
+    assert models[0] == "claude-opus-5-6" and set(models[1:]) == {"claude-fable-5-2"}
     assert len(prompts) == 3  # plan, page, page fixed after the quality check
     assert "[layout/text_occluded]" in prompts[2]
     assert renders == [page, page]
@@ -743,11 +757,24 @@ def test_worker_keeps_only_the_video_and_cleans_up_after_failure_or_s3(
     assert not (tmp_path / "youtube" / job_id).exists()
     with_recipe.clear()
 
-    # 6. Lease taken over by another worker: this worker leaves the folder alone.
-    monkeypatch.setattr(StandaloneWorker, "_owns", lambda _self, _job_id: False)
-    fail_next.append(True)
+    # 6. Lease taken over by another worker: this worker deletes only its own attempt's folder.
+    def taken_over(job, work_dir, _settings, _progress=None):
+        work_dir.mkdir(parents=True)
+        (work_dir.parent / "attempt-2").mkdir()
+        (work_dir.parent / "attempt-2" / "voiceover.wav").write_bytes(b"theirs")
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE youtube_jobs SET worker_id = 'other', attempts = 2 WHERE id = :id"),
+                {"id": job["id"]},
+            )
+        raise RuntimeError("render broke")
+
+    monkeypatch.setattr(worker_mod, "render_youtube_job", taken_over)
     job_id = run(local)
-    assert (tmp_path / "youtube" / job_id / "voiceover.wav").is_file()
+    assert service.store.get(job_id)["status"] == "rendering"
+    folder = tmp_path / "youtube" / job_id
+    assert [p.name for p in folder.iterdir()] == ["attempt-2"]
+    assert (folder / "attempt-2" / "voiceover.wav").read_bytes() == b"theirs"
 
 
 def test_mode_migration_adds_column_with_standard_for_old_rows(empty_schema, admin_engine):
@@ -859,7 +886,8 @@ def test_worker_makes_standard_jobs_the_single_call_way_and_cinematic_needs_a_gp
         calls.append(f"agent:{job['id']}")
         raise RuntimeError("stop here")
 
-    def fake_plan(**_kwargs):
+    def fake_plan(**kwargs):
+        assert kwargs["model"] == "claude-opus-5-6"  # D-115: scene breakdown
         calls.append("single-call")
         raise RuntimeError("stop here")
 

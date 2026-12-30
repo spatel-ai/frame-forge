@@ -2,6 +2,7 @@
 
 Usage:
   python -m openmontage_worker.worker            # Run PostgreSQL job queue consumer
+  python -m openmontage_worker.worker --long-only # Only the tasks of long videos (local use)
   python -m openmontage_worker.worker --scaler   # Run MIN..MAX container threshold autoscaler
 """
 
@@ -11,8 +12,10 @@ import argparse
 import json
 import logging
 import os
+import platform
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -21,16 +24,34 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 
 from .claude_auth import claude_credential_note
 from .config import WorkerSettings
+from .long_tasks import LongVideoTasks
 from .progress import JobProgress
 from .recipe import RECIPE_DIR, RecipeMissing, sweep_recipes
 from .runner import render_youtube_job
-from .scaler import DockerComposeBackend, ThresholdScaler
+from .scaler import DockerComposeBackend, ThresholdScaler, worker_host
 
 log = logging.getLogger("openmontage_worker")
+
+# A claim is the worker id AND the attempt number: `attempts` goes up with every claim, so a worker
+# whose lease was taken over (even by itself) can no longer change the job. Every write a claim
+# makes to its job uses this condition.
+_HELD_BY_CLAIM = """
+    id = :job_id AND worker_id = :worker_id AND attempts = :attempt
+    AND status IN ('planning', 'assets_ready', 'rendering', 'uploading')
+"""
+
+
+class SettlementConflict(RuntimeError):
+    """The job's hold cannot be settled this way: it was already settled the other way, or there
+    is no hold. `settled` is the settlement that exists, if any."""
+
+    def __init__(self, message: str, settled: str | None) -> None:
+        super().__init__(message)
+        self.settled = settled
 
 
 def _build_s3_client(region: str) -> Any:
@@ -48,11 +69,23 @@ def _build_s3_client(region: str) -> Any:
 class StandaloneWorker:
     """Claims queued `youtube_jobs` via `FOR UPDATE SKIP LOCKED` and renders via OpenMontage."""
 
-    def __init__(self, settings: WorkerSettings) -> None:
+    def __init__(self, settings: WorkerSettings, *, long_only: bool = False) -> None:
         self.settings = settings
-        self.worker_id = f"om-{os.uname().nodename}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+        # Next to a backend that makes single videos itself (YT_IN_PROCESS_WORKER), this worker
+        # must leave those alone.
+        self.long_only = long_only
+        self.worker_id = f"om-{platform.node()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.engine = create_engine(settings.database_url, pool_pre_ping=True)
         self._stop = threading.Event()
+        self.long = LongVideoTasks(
+            self.engine,
+            settings,
+            self.worker_id,
+            settle=self._settle_or_flag,
+            store=self._store_video,
+            discard=self._delete_upload,
+        )
+        self._long_first = False
 
     def request_stop(self) -> None:
         self._stop.set()
@@ -67,7 +100,7 @@ class StandaloneWorker:
                         """
                     WITH next_job AS (
                         SELECT id FROM youtube_jobs
-                        WHERE status = 'queued'
+                        WHERE status = 'queued' AND kind = 'single'
                         ORDER BY created_at ASC, id ASC
                         LIMIT 1
                         FOR UPDATE SKIP LOCKED
@@ -99,25 +132,118 @@ class StandaloneWorker:
             )
         return dict(row) if row else None
 
-    def _renew_lease(self, job_id: str) -> None:
+    def _claim_params(self, job: dict[str, Any]) -> dict[str, Any]:
+        """The values `_HELD_BY_CLAIM` needs."""
+        return {"job_id": job["id"], "worker_id": self.worker_id, "attempt": job["attempts"]}
+
+    def _renew_lease(self, job: dict[str, Any]) -> bool:
+        """Extend the lease. False when this claim no longer holds the job."""
         now = datetime.now(timezone.utc)
         lease_until = now + timedelta(seconds=self.settings.lease_seconds)
         with self.engine.begin() as conn:
-            conn.execute(
+            res = conn.execute(
                 text(
-                    """
+                    f"""
                     UPDATE youtube_jobs
                     SET lease_expires_at = :lease_until, updated_at = :now
-                    WHERE id = :job_id AND worker_id = :worker_id
+                    WHERE {_HELD_BY_CLAIM}
                     """
                 ),
-                {
-                    "lease_until": lease_until,
-                    "now": now,
-                    "job_id": job_id,
-                    "worker_id": self.worker_id,
-                },
+                {"lease_until": lease_until, "now": now, **self._claim_params(job)},
             )
+        return bool(res.rowcount)
+
+    def _settle(self, conn: Connection, job: dict[str, Any], kind: str) -> None:
+        """Capture or release the job's hold once, in the caller's transaction. The same rules as
+        `app/wallet/ledger.py` (this package cannot import it): the wallet row is locked first, a
+        repeat changes nothing, the amount is the one on the hold, and a hold settled the other
+        way raises SettlementConflict before anything is written."""
+        user_id, ref_id = job["user_id"], f"{job['id']}#1"
+        conn.execute(
+            text("SELECT 1 FROM wallets WHERE user_id = :user_id FOR UPDATE"), {"user_id": user_id}
+        )
+        entries: dict[str, int] = {
+            row.kind: int(row.reserved_delta)
+            for row in conn.execute(
+                text(
+                    "SELECT kind, reserved_delta FROM ledger_entries WHERE user_id = :user_id "
+                    "AND ref_type = 'youtube_job' AND ref_id = :ref_id"
+                ),
+                {"user_id": user_id, "ref_id": ref_id},
+            )
+        }
+        if kind in entries:
+            return
+        other = "release" if kind == "capture" else "capture"
+        if other in entries:
+            raise SettlementConflict(f"the hold for {ref_id} was already {other}d", other)
+        if "hold" not in entries:
+            raise SettlementConflict(f"no hold to {kind} for {ref_id}", None)
+        amount = entries["hold"]
+        params = {
+            "credits": -amount if kind == "capture" else 0,
+            "reserved": -amount,
+            "now": datetime.now(timezone.utc),
+            "user_id": user_id,
+        }
+        conn.execute(
+            text(
+                """
+                UPDATE wallets
+                SET balance_credits = balance_credits + :credits,
+                    reserved_credits = reserved_credits + :reserved,
+                    updated_at = :now
+                WHERE user_id = :user_id
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO ledger_entries
+                    (id, user_id, kind, credits, reserved_delta, balance_after,
+                     reserved_after, ref_type, ref_id, created_at)
+                SELECT :eid, w.user_id, :kind, :credits, :reserved, w.balance_credits,
+                       w.reserved_credits, 'youtube_job', :ref_id, :now
+                FROM wallets w WHERE w.user_id = :user_id
+                """
+            ),
+            {**params, "eid": uuid.uuid4().hex, "kind": kind, "ref_id": ref_id},
+        )
+
+    def _settle_or_flag(self, conn: Connection, job: dict[str, Any], kind: str) -> None:
+        """Settle the hold of a job this transaction ends. A ledger that contradicts it moves
+        nothing and flags the job for staff."""
+        try:
+            self._settle(conn, job, kind)
+        except SettlementConflict as exc:
+            log.error("youtube %s | needs review: %s", job["id"], exc)
+            conn.execute(
+                text(
+                    "UPDATE youtube_jobs SET needs_review = true, credits_captured = :captured "
+                    "WHERE id = :job_id"
+                ),
+                {"captured": exc.settled == "capture", "job_id": job["id"]},
+            )
+
+    def _store_video(
+        self, job: dict[str, Any], output_path: Path, attempt_dir: str
+    ) -> tuple[str | None, str | None]:
+        """Upload the video when there is a bucket: (file name on this disk, S3 key), one of
+        them set. Each attempt has its own key, so a late upload never replaces the winner's."""
+        if not self.settings.s3_bucket:
+            return output_path.name, None
+        prefix = self.settings.s3_prefix
+        name = f"youtube/{job['id']}/{attempt_dir}/final.mp4"
+        output_key = f"{prefix}/{name}" if prefix else name
+        _build_s3_client(self.settings.s3_region).upload_file(
+            str(output_path),
+            self.settings.s3_bucket,
+            output_key,
+            ExtraArgs={"ContentType": "video/mp4"},
+        )
+        return None, output_key
 
     def _complete_job(
         self,
@@ -128,30 +254,19 @@ class StandaloneWorker:
         *,
         recipe_saved: bool = False,
     ) -> bool:
-        """Save the video and mark the job completed. True when this worker completed it."""
+        """Save the video and mark the job completed. False when this claim no longer holds the
+        job: then the job, its files and the wallet are left as they are."""
+        if not self._owns(job):
+            return False
         now = datetime.now(timezone.utc)
-        output_key: str | None = None
-        output_file: str | None = output_path.name
-        if self.settings.s3_bucket:
-            prefix = self.settings.s3_prefix
-            output_key = (
-                f"{prefix}/youtube/{job['id']}/final.mp4"
-                if prefix
-                else f"youtube/{job['id']}/final.mp4"
-            )
-            _build_s3_client(self.settings.s3_region).upload_file(
-                str(output_path),
-                self.settings.s3_bucket,
-                output_key,
-                ExtraArgs={"ContentType": "video/mp4"},
-            )
-            output_file = None
-
-        ref_id = f"{job['id']}#1"
+        output_file, output_key = self._store_video(job, output_path, _attempt_dir_name(job))
+        publish = [output_path.name] if output_file else []
+        if recipe_saved:
+            publish.append(RECIPE_DIR)
         with self.engine.begin() as conn:
             res = conn.execute(
                 text(
-                    """
+                    f"""
                     UPDATE youtube_jobs
                     SET status = 'completed',
                         credits_captured = true,
@@ -163,7 +278,7 @@ class StandaloneWorker:
                         worker_id = NULL,
                         lease_expires_at = NULL,
                         updated_at = :now
-                    WHERE id = :job_id AND worker_id = :worker_id
+                    WHERE {_HELD_BY_CLAIM}
                     """
                 ),
                 {
@@ -175,61 +290,49 @@ class StandaloneWorker:
                         now + timedelta(days=self.settings.recipe_days) if recipe_saved else None
                     ),
                     "now": now,
-                    "job_id": job["id"],
-                    "worker_id": self.worker_id,
+                    **self._claim_params(job),
                 },
             )
+            won = bool(res.rowcount)
             # An edit holds no credits and never touches the wallet (D-106).
-            if res.rowcount and not job.get("edited_from_id"):
-                conn.execute(
-                    text(
-                        """
-                        UPDATE wallets
-                        SET balance_credits = balance_credits - :amt,
-                            reserved_credits = reserved_credits - :amt,
-                            updated_at = :now
-                        WHERE user_id = :user_id
-                        """
-                    ),
-                    {"amt": job["credits_held"], "now": now, "user_id": job["user_id"]},
-                )
-                conn.execute(
-                    text(
-                        """
-                        INSERT INTO ledger_entries
-                            (id, user_id, kind, credits, reserved_delta, balance_after,
-                             reserved_after, ref_type, ref_id, created_at)
-                        SELECT :eid, w.user_id, 'capture', -:amt, -:amt, w.balance_credits,
-                               w.reserved_credits, 'youtube_job', :ref_id, :now
-                        FROM wallets w WHERE w.user_id = :user_id
-                        ON CONFLICT (kind, ref_type, ref_id) DO NOTHING
-                        """
-                    ),
-                    {
-                        "eid": uuid.uuid4().hex,
-                        "amt": job["credits_held"],
-                        "ref_id": ref_id,
-                        "now": now,
-                        "user_id": job["user_id"],
-                    },
-                )
-        return bool(res.rowcount)
+            if won and not job.get("edited_from_id"):
+                self._settle(conn, job, "capture")
+            if won:
+                # Last, while the job row is still locked: no other attempt can publish now, and
+                # an error here undoes the completion and the charge.
+                _publish(output_path.parent, self.settings.youtube_dir / job["id"], publish)
+        if not won:
+            self._delete_upload(output_key)
+        return won
 
-    def _owns(self, job_id: str) -> bool:
-        """Whether this worker still holds the job (its lease was not taken over)."""
+    def _delete_upload(self, key: str | None) -> None:
+        """Remove this attempt's own upload after it lost the job. A leftover is only storage."""
+        if key is None:
+            return
+        try:
+            _build_s3_client(self.settings.s3_region).delete_object(
+                Bucket=self.settings.s3_bucket, Key=key
+            )
+        except Exception:
+            log.exception("Could not delete the unused upload %s", key)
+
+    def _owns(self, job: dict[str, Any]) -> bool:
+        """Whether this claim still holds the job (its lease was not taken over)."""
         with self.engine.connect() as conn:
-            holder = conn.execute(
-                text("SELECT worker_id FROM youtube_jobs WHERE id = :job_id"), {"job_id": job_id}
-            ).scalar()
-        return holder == self.worker_id
+            held = conn.execute(
+                text(f"SELECT 1 FROM youtube_jobs WHERE {_HELD_BY_CLAIM}"),
+                self._claim_params(job),
+            ).first()
+        return held is not None
 
-    def _fail_job(self, job: dict[str, Any], error: str, *, capture_charge: bool) -> None:
+    def _fail_job(self, job: dict[str, Any], error: str, *, capture_charge: bool) -> bool:
+        """Mark the job failed and settle its hold in one transaction. False, with nothing
+        changed, when this claim no longer holds the job."""
         now = datetime.now(timezone.utc)
-        ref_id = f"{job['id']}#1"
         with self.engine.begin() as conn:
-            conn.execute(
+            res = conn.execute(
                 text(
-                    """
+                    f"""
                     UPDATE youtube_jobs
                     SET status = 'failed',
                         credits_captured = :captured,
@@ -238,7 +341,7 @@ class StandaloneWorker:
                         lease_expires_at = NULL,
                         error = :error,
                         updated_at = :now
-                    WHERE id = :job_id
+                    WHERE {_HELD_BY_CLAIM}
                     """
                 ),
                 {
@@ -246,66 +349,40 @@ class StandaloneWorker:
                     "needs_review": capture_charge,
                     "error": error[:1000],
                     "now": now,
-                    "job_id": job["id"],
+                    **self._claim_params(job),
                 },
             )
+            if not res.rowcount:
+                return False
             if job.get("edited_from_id"):
-                return  # an edit holds no credits and never touches the wallet (D-106)
-            if capture_charge:
-                conn.execute(
-                    text(
-                        """
-                        UPDATE wallets
-                        SET balance_credits = balance_credits - :amt,
-                            reserved_credits = reserved_credits - :amt,
-                            updated_at = :now
-                        WHERE user_id = :user_id
-                        """
-                    ),
-                    {"amt": job["credits_held"], "now": now, "user_id": job["user_id"]},
-                )
-                kind, credits_delta = "capture", -int(job["credits_held"])
-            else:
-                conn.execute(
-                    text(
-                        """
-                        UPDATE wallets
-                        SET reserved_credits = reserved_credits - :amt,
-                            updated_at = :now
-                        WHERE user_id = :user_id
-                        """
-                    ),
-                    {"amt": job["credits_held"], "now": now, "user_id": job["user_id"]},
-                )
-                kind, credits_delta = "release", 0
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO ledger_entries
-                        (id, user_id, kind, credits, reserved_delta, balance_after,
-                         reserved_after, ref_type, ref_id, created_at)
-                    SELECT :eid, w.user_id, :kind, :cdelta, -:amt, w.balance_credits,
-                           w.reserved_credits, 'youtube_job', :ref_id, :now
-                    FROM wallets w WHERE w.user_id = :user_id
-                    ON CONFLICT (kind, ref_type, ref_id) DO NOTHING
-                    """
-                ),
-                {
-                    "eid": uuid.uuid4().hex,
-                    "kind": kind,
-                    "cdelta": credits_delta,
-                    "amt": job["credits_held"],
-                    "ref_id": ref_id,
-                    "now": now,
-                    "user_id": job["user_id"],
-                },
-            )
+                return True  # an edit holds no credits and never touches the wallet (D-106)
+            self._settle_or_flag(conn, job, "capture" if capture_charge else "release")
+        return True
 
     def run_once(self) -> bool:
+        """Do one piece of work: a single video or one task of a long one (D-111). They take
+        turns, so that neither kind waits until the other has none left."""
+        if self.long_only:
+            return self.long.run_once()
+        turns = [self._run_single, self.long.run_once]
+        if self._long_first:
+            turns.reverse()
+        for turn in turns:
+            if turn():
+                self._long_first = turn == self._run_single
+                return True
+        return False
+
+    def _run_single(self) -> bool:
         job = self.claim_next()
+        if self.settings.ready_file is not None:
+            self.settings.ready_file.touch()  # it can read the queue (D-109)
         if job is None:
             return False
-        work_dir = self.settings.youtube_dir / job["id"]
+        # Each attempt works in its own folder; the one that completes the job moves its video and
+        # recipe up to the job's folder, where the backend and later edits read them.
+        job_dir = self.settings.youtube_dir / job["id"]
+        work_dir = job_dir / _attempt_dir_name(job)
         if job.get("edited_from_id"):
             # An edit starts from the original video's recipe (D-106).
             job["edit_source"] = self._load_job(str(job["edited_from_id"]))
@@ -315,14 +392,21 @@ class StandaloneWorker:
             interval = max(10.0, self.settings.lease_seconds / 3.0)
             while not done.wait(interval):
                 try:
-                    self._renew_lease(job["id"])
+                    if not self._renew_lease(job):
+                        log.warning(
+                            "youtube %s | attempt %s no longer holds this job; its result will "
+                            "not be used",
+                            job["id"],
+                            job["attempts"],
+                        )
+                        return
                 except Exception:
                     log.exception("Failed to renew lease for %s", job["id"])
 
         hb = threading.Thread(target=heartbeat, daemon=True)
         hb.start()
         started = time.monotonic()
-        progress = JobProgress(self.engine, job["id"], self.worker_id)
+        progress = JobProgress(self.engine, job["id"], self.worker_id, attempt=int(job["attempts"]))
         # A job taken over after a crash or a restart starts again from the beginning.
         progress(
             "Restarted after an interruption"
@@ -346,23 +430,22 @@ class StandaloneWorker:
                 keep = set() if self.settings.s3_bucket else {outcome.output_path.name}
                 if outcome.recipe_saved:
                     keep.add(RECIPE_DIR)
-                _clean_work_dir(work_dir, keep=keep)
-            log.info(
-                "youtube %s | [5/5] completed in %.0fs, cost $%.4f",
-                job["id"],
-                time.monotonic() - started,
-                outcome.actual_cost_usd,
-            )
+                _clean_work_dir(job_dir, keep=keep)
+                log.info(
+                    "youtube %s | [5/5] completed in %.0fs, cost $%.4f",
+                    job["id"],
+                    time.monotonic() - started,
+                    outcome.actual_cost_usd,
+                )
+            else:
+                self._discard_attempt(job, work_dir)
         except Exception as exc:
             progress.close()
             log.exception(
                 "youtube %s | FAILED after %.0fs: %s", job["id"], time.monotonic() - started, exc
             )
-            # Only the worker that still holds the job may delete its folder: after a lost lease
-            # another worker may be making the same video in it.
-            owned = self._owns(job["id"])
             # The reason is in the FAILED log line; never store raw render output for customers.
-            self._fail_job(
+            failed = self._fail_job(
                 job,
                 str(exc)
                 if isinstance(exc, RecipeMissing)
@@ -370,12 +453,25 @@ class StandaloneWorker:
                 # An edit is free and makes no paid call (D-104, D-106).
                 capture_charge=(job.get("tier") == "premium" and not job.get("edited_from_id")),
             )
-            if owned:
-                _clean_work_dir(work_dir, keep=set())
+            # Only the claim that failed the job may delete its folder: the job may already be
+            # completed, or another worker may be making the same video.
+            if failed:
+                _clean_work_dir(job_dir, keep=set())
+            else:
+                self._discard_attempt(job, work_dir)
         finally:
             done.set()
             hb.join(timeout=2)
         return True
+
+    def _discard_attempt(self, job: dict[str, Any], work_dir: Path) -> None:
+        """This attempt's result is not used: delete its own folder and nothing else."""
+        log.warning(
+            "youtube %s | attempt %s no longer holds this job; nothing was changed",
+            job["id"],
+            job["attempts"],
+        )
+        _clean_work_dir(work_dir, keep=set())
 
     def sweep(self) -> int:
         """Delete expired recipes and keep all of them under the size limit (D-106)."""
@@ -388,10 +484,15 @@ class StandaloneWorker:
 
     def run_forever(self) -> None:
         next_sweep = 0.0
+        if self.settings.ready_file is not None:
+            # A container that restarts keeps its files.
+            self.settings.ready_file.unlink(missing_ok=True)
         while not self._stop.is_set():
             if time.monotonic() >= next_sweep:
                 self.sweep()
                 next_sweep = time.monotonic() + 3600
+                if self._stop.is_set():
+                    break  # told to stop during the cleanup: claim nothing more
             try:
                 worked = self.run_once()
             except Exception:
@@ -399,6 +500,20 @@ class StandaloneWorker:
                 worked = False
             if not worked:
                 self._stop.wait(self.settings.poll_interval_seconds)
+
+
+def _attempt_dir_name(job: dict[str, Any]) -> str:
+    return f"attempt-{int(job['attempts'])}"
+
+
+def _publish(source: Path, target: Path, names: list[str]) -> None:
+    """Move an attempt's finished files into the job's folder, replacing leftovers there."""
+    target.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        destination = target / name
+        if destination.is_dir():
+            shutil.rmtree(destination)
+        (source / name).replace(destination)
 
 
 def _clean_work_dir(work_dir: Path, *, keep: set[str]) -> None:
@@ -423,6 +538,23 @@ def _clean_work_dir(work_dir: Path, *, keep: set[str]) -> None:
         log.warning("Could not clean the working folder %s", work_dir)
 
 
+def queue_state(engine: Engine) -> tuple[int, int, set[str]]:
+    """(queued jobs, active jobs, host names of the workers holding a job)."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                # A long video is its tasks, not its own row (D-111).
+                "SELECT status, worker_id FROM youtube_jobs WHERE kind = 'single' AND status IN "
+                "('queued','planning','assets_ready','rendering','uploading') "
+                "UNION ALL SELECT status, worker_id FROM youtube_tasks "
+                "WHERE status IN ('queued','running')"
+            )
+        ).all()
+    active = [row.worker_id for row in rows if row.status != "queued"]
+    hosts = {host for host in map(worker_host, active) if host}
+    return len(rows) - len(active), len(active), hosts
+
+
 def run_scaler(settings: WorkerSettings, *, stop_event: threading.Event) -> None:
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     backend = DockerComposeBackend(
@@ -439,20 +571,36 @@ def run_scaler(settings: WorkerSettings, *, stop_event: threading.Event) -> None
     )
     while not stop_event.is_set():
         try:
-            with engine.connect() as conn:
-                queued = conn.execute(
-                    text("SELECT count(*) FROM youtube_jobs WHERE status = 'queued'")
-                ).scalar_one()
-                active = conn.execute(
-                    text(
-                        "SELECT count(*) FROM youtube_jobs "
-                        "WHERE status IN ('planning','assets_ready','rendering','uploading')"
-                    )
-                ).scalar_one()
-            scaler.reconcile(queued_jobs=int(queued), active_jobs=int(active))
+            queued, active, busy_hosts = queue_state(engine)
+            scaler.reconcile(queued_jobs=queued, active_jobs=active, busy_hosts=busy_hosts)
         except Exception:
             log.exception("Scaler reconciliation tick failed")
         stop_event.wait(5.0)
+
+
+def log_hyperframes_version() -> None:
+    """Log the version that OpenMontage's plain `npx hyperframes` runs (D-110). `--offline`: a look
+    at the version must never download one. Never stops the worker."""
+    try:
+        npx = shutil.which("npx")
+        if npx is None:
+            raise OSError("npx not found")
+        proc = subprocess.run(
+            [npx, "--offline", "hyperframes", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("HyperFrames version: unknown (%s)", exc)
+        return
+    version = proc.stdout.strip()
+    if proc.returncode != 0 or not version:
+        reason = proc.stderr.strip()[:200] or "no output"
+        log.warning("HyperFrames version: unknown (exit %d: %s)", proc.returncode, reason)
+        return
+    log.info("HyperFrames version: %s", version)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -465,6 +613,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.captureWarnings(True)
     parser = argparse.ArgumentParser(description="OpenMontage worker & threshold scaler")
     parser.add_argument("--scaler", action="store_true", help="Run threshold container scaler")
+    parser.add_argument("--long-only", action="store_true", help="Do only the tasks of long videos")
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=1,
+        choices=range(1, 5),
+        help="Pieces of work done at the same time; renders still take turns",
+    )
     args = parser.parse_args(argv)
     settings = WorkerSettings()
     stop_event = threading.Event()
@@ -475,11 +631,20 @@ def main(argv: list[str] | None = None) -> int:
         run_scaler(settings, stop_event=stop_event)
         return 0
 
-    worker = StandaloneWorker(settings)
+    # Each has its own worker id, so they claim work like separate workers do.
+    workers = [StandaloneWorker(settings, long_only=args.long_only) for _ in range(args.parallel)]
+
+    def stop(*_: Any) -> None:
+        for worker in workers:
+            worker.request_stop()
+
     log.info("%s", claude_credential_note(os.environ))
-    signal.signal(signal.SIGTERM, lambda *_: worker.request_stop())
-    signal.signal(signal.SIGINT, lambda *_: worker.request_stop())
-    worker.run_forever()
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log_hyperframes_version()
+    for worker in workers[1:]:
+        threading.Thread(target=worker.run_forever, name=worker.worker_id).start()
+    workers[0].run_forever()
     return 0
 
 

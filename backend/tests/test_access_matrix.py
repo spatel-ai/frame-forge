@@ -370,6 +370,28 @@ ROWS: list[Row] = [
             ("GET", "/api/v1/youtube/jobs/{job_id}/scenes/{index}/picture"),
         )
     ],
+    # D-111: long videos are off by default, and the seeded video is not one.
+    *[
+        Row("POST", "/api/v1/youtube/long-videos", actor, 404, "long_video_disabled")
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row("GET", "/api/v1/youtube/long-videos/{job_id}", actor, 404, "job_not_found")
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row("POST", path, actor, 404, "segment_not_found")
+        for path in ("/api/v1/youtube/long-videos/{job_id}/segments/{index}/regenerate",)
+        for actor in ("owner", "other", "admin")
+    ],
+    *[
+        Row(method, path, "anonymous", 401, "not_authenticated")
+        for method, path in (
+            ("POST", "/api/v1/youtube/long-videos"),
+            ("GET", "/api/v1/youtube/long-videos/{job_id}"),
+            ("POST", "/api/v1/youtube/long-videos/{job_id}/segments/{index}/regenerate"),
+        )
+    ],
     # Scheduled YouTube prompts (D-089): caller-owned, another user's schedule is a 404.
     *[Row("GET", "/api/v1/youtube/schedules", actor, 200) for actor in ("owner", "other", "admin")],
     *[
@@ -510,6 +532,8 @@ def send(client: TestClient, method: str, path: str, order_id: str = "") -> http
         )
     if method == "POST" and path.endswith("/edit"):
         return client.post(path, json={"scenes": [{"source_index": 1, "instruction": "jump"}]})
+    if method == "POST" and path == "/api/v1/youtube/long-videos":
+        return client.post(path, json={"script": "The fox walks on. " * 60})
     if method == "POST" and path == "/api/v1/youtube/jobs":
         return client.post(
             path,

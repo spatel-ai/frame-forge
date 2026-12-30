@@ -22,7 +22,7 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
-from app.core.config import CLAUDE_MODEL, Settings
+from app.core.config import CLAUDE_MODEL, CLAUDE_PLANNER_MODEL, Settings
 from app.providers import MockProvider
 from app.scripts import claude_cli as claude_cli_mod
 from app.scripts.claude_cli import (
@@ -212,9 +212,10 @@ def test_answer_from_another_model_is_rejected(fake_claude, monkeypatch) -> None
         )  # fmt: skip
 
 
-def test_every_claude_call_is_pinned_to_one_model(fake_claude, monkeypatch, tmp_path) -> None:
-    """D-090: old model variables are ignored; other models cannot be configured."""
-    assert CLAUDE_MODEL == "claude-fable-5-2"
+def test_each_kind_of_claude_call_is_pinned_to_its_model(monkeypatch, tmp_path) -> None:
+    """D-090, D-115: Opus plans, Fable does the rest; other models cannot be configured, and one
+    kind's model is refused for the other."""
+    assert (CLAUDE_MODEL, CLAUDE_PLANNER_MODEL) == ("claude-fable-5-2", "claude-opus-5-6")
     monkeypatch.setenv("AVATAR_SCRIPT_DRAFT_MODEL", "claude-sonnet-4-5")
     monkeypatch.setenv("AVATAR_SCRIPT_FINAL_MODEL", "claude-opus-4-1")
     settings = Settings(data_dir=tmp_path / "d")
@@ -224,6 +225,16 @@ def test_every_claude_call_is_pinned_to_one_model(fake_claude, monkeypatch, tmp_
     assert WorkerSettings().claude_model == CLAUDE_MODEL
     with pytest.raises(ValueError, match="claude-fable-5-2"):
         WorkerSettings(claude_model="claude-sonnet-4-5")
+    assert settings.youtube_planner_model == CLAUDE_PLANNER_MODEL
+    assert WorkerSettings().claude_planner_model == CLAUDE_PLANNER_MODEL
+    for build in (
+        lambda: Settings(data_dir=tmp_path / "d", youtube_planner_model=CLAUDE_MODEL),
+        lambda: WorkerSettings(claude_planner_model=CLAUDE_MODEL),
+    ):
+        with pytest.raises(ValueError, match="claude-opus-5-6"):
+            build()
+    with pytest.raises(ValueError, match="claude-fable-5-2"):
+        WorkerSettings(claude_model=CLAUDE_PLANNER_MODEL)
 
 
 def test_resolve_claude_cli_by_name_on_path_or_full_path(fake_claude, monkeypatch) -> None:
@@ -628,6 +639,8 @@ def test_reference_library_snapshot_matches_sheet_and_brief_is_technique_only() 
         assert banned not in brief
     system = atelier_style_system_text()
     assert "HOUSE CAST" in system and 'class="ff-char ff-pip"' in system
+    # Full cartoon characters (owner, 2026-12-29), no line-limbed stick figures.
+    assert "NEVER stick figures" in system and "tall stick figure" not in system
     assert "Never reproduce a referenced character" in system
 
 
@@ -641,6 +654,7 @@ def test_worker_copies_match_backend_files() -> None:
             backend / "youtube" / "reference" / "reference_library.csv",
             worker / "reference" / "reference_library.csv",
         ),
+        (backend / "youtube" / "cartoon_kit.js", worker / "cartoon_kit.js"),
         (backend / "core" / "live_process.py", worker / "live_process.py"),
     ]
     for a, b in pairs:
@@ -666,7 +680,10 @@ def _scene(i: int, body: str) -> str:
     return f"<section {attrs}>{body}</section>"
 
 
-def _page(*bodies: str, script: str = 'tl.to(".ff-fox .ff-tail", {rotation: 20});') -> str:
+_ACTING = 'FF.camera(tl, "#s"); FF.actor(tl, "#fox")' + '.pose("wave", 1)' * 8
+
+
+def _page(*bodies: str, script: str = _ACTING) -> str:
     sections = "".join(_scene(i, b) for i, b in enumerate(bodies, start=1))
     return (
         '<!DOCTYPE html><html><body><div data-composition-id="root">'
@@ -690,8 +707,34 @@ def test_character_page_problems_require_a_moving_character_in_every_scene() -> 
     still = character_page_problems(
         _page(rig, rig, script="tl.to('.cap', {x: 1});"), "assets/voiceover.wav", 2
     )
-    assert any("No GSAP tween moves a character part" in p for p in still)
+    assert any("No character is directed" in p for p in still)
+    few = 'FF.camera(tl, "#s"); FF.actor(tl, "#fox").pose("fly", 1).feel("happy", 1)'
+    problems = character_page_problems(_page(rig, rig, script=few), "assets/voiceover.wav", 2)
+    assert any("2 acting calls for 2 scenes" in p for p in problems)
+    assert any('.pose("fly") does not exist' in p for p in problems)
+    # A page made before the kit can still be edited.
+    old = _page(rig, rig, script='tl.to(".ff-fox .ff-tail", {rotation: 20});')
+    assert character_page_problems(old, "assets/voiceover.wav", 2, kit=False) == []
     assert len(character_page_problems("not html", "assets/voiceover.wav", 1)) >= 4
+
+
+def test_the_cartoon_kit_goes_into_pages_that_use_it_and_never_to_claude() -> None:
+    from app.youtube.style_guide import (
+        atelier_style_system_text,
+        inject_cartoon_kit,
+        strip_cartoon_kit,
+    )
+
+    page = _page('<g class="ff-char"></g>').replace(
+        "<body>", '<script src="gsap.js"></script><body>'
+    )
+    ready = inject_cartoon_kit(page)
+    assert ready.index("gsap.js") < ready.index("window.FF =") < ready.index("window.__timelines =")
+    assert inject_cartoon_kit(ready) == ready and strip_cartoon_kit(ready) == page
+    old = _page("<g></g>", script="tl.to('.ff-x', {x: 1});")
+    assert inject_cartoon_kit(old) == old
+    assert "CARTOON KIT" in atelier_style_system_text()
+    assert "window.FF = (function" not in atelier_style_system_text()
 
 
 def test_check_report_problems_keep_errors_and_drop_page_text() -> None:

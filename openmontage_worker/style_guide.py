@@ -44,81 +44,170 @@ _PIPELINE_HINTS: dict[str, tuple[str, ...]] = {
 
 # --- The house cast: original Frameforge characters, reused in every video ------------------
 
-HOUSE_PALETTE = {
-    "background": "#0F172A",
-    "panel": "#1E293B",
-    "line": "#F8FAFC",
-    "accent": "#F97316",
-    "primary": "#6366F1",
-    "success": "#10B981",
-    "warning": "#F59E0B",
-}
+HOUSE_CAST_TEXT = """LOOK: a real 2D cartoon, like a modern animated TV series. Every character has a full, solid body:
+filled shapes with a dark outline, clothes, hair or fur, hands and feet. NEVER stick figures, line
+limbs, wireframes or white-line drawings on a dark page.
 
-HOUSE_CAST_TEXT = """HOUSE CAST (original Frameforge characters; reuse them, do not redesign them):
-- PIP, the guide (main narrator/host): tall stick figure; round head r=38 filled #F8FAFC with a
-  #0F172A outline; body and limbs 8px #F8FAFC strokes with round caps; signature #F97316 scarf;
-  dot eyes, expressive brows, arc mouth. Calm, confident, explains with open-hand gestures.
+HOUSE CAST (original Frameforge characters; reuse them, do not redesign them):
+- PIP, the guide (main narrator/host): a friendly kid with a big round head, warm skin, messy
+  chestnut hair, large eyes with highlights, rosy cheeks, orange scarf, teal jacket, navy trousers
+  and brown boots. Calm, confident, explains with open-hand gestures.
 - NOVA, the sidekick (asks the viewer's question, reacts, gets things wrong first): shorter and
-  rounder; same line style; #6366F1 beanie; bigger eyes; bouncier timing than Pip.
+  rounder, darker skin, black curly hair under an indigo beanie, yellow dungarees over a white
+  shirt, red shoes; bigger eyes; bouncier timing than Pip.
 - Together they are a contrasting duo (calm/curious). Use Pip alone for simple explainers, both for
-  dialogue, comparisons, mistakes and reveals. Props, environments and any extra non-human subject
-  the topic needs (a cell, a planet, a machine) are drawn in the same flat line style and palette.
-- Palette: background #0F172A, panels #1E293B, lines #F8FAFC, accent #F97316, primary #6366F1,
-  success #10B981, warning #F59E0B. System-ui sans-serif captions with high contrast."""
+  dialogue, comparisons, mistakes and reveals.
+
+DRAWING RULES (characters, props and settings alike):
+- Outline: one dark tint (#2B1B2E) 5px on characters and main props, thinner or none far away.
+- Three tones on every main shape: base colour, a darker shadow shape on the side away from the
+  light, a small highlight. Use gradients for sky, water, ground and glows.
+- Proportions: head about a third of a person's height, thick rounded limbs, readable hands.
+- Faces act: brows, eyelids, pupils with highlights and several mouth shapes (smile, open, "o",
+  worried) shown and hidden by opacity as the feeling changes.
+- Every character stands on a soft ground shadow and is large: a lead is 35 to 60% of the frame
+  height in most shots; mix wide, medium and close shots.
+- Settings are full-colour places filled edge to edge, wider than the frame so that no camera move
+  shows an empty edge: sky with clouds or stars, far, middle and near layers, textured ground,
+  plants, buildings with doors, windows and warm light, foreground pieces framing the shot.
+- Choose a rich palette for the story's place, time of day and mood, and change light and colour as
+  the story turns. Captions: rounded, bold, high contrast, never over a face or a key prop, with
+  their lower edge at least 70px above the bottom of the frame.
+- Framing holds to the end of every camera move: a full-body shot keeps the feet and their shadow
+  in frame; a closer shot cuts at the waist or chest, never at the ankles or knees."""
 
 STORY_CAST_TEXT = """STORY CHARACTERS: when the prompt names its own characters (for example a fox and a
 star), those characters are the cast, not Pip and Nova. Build each one as its own rig,
 <g class="ff-char ff-<name>">, with jointed part groups (ff-body, ff-head and the limbs, ears, tail
-or rays it needs) that carry data-origin pivots, drawn in the same flat line style, 8px stroke
-weight and palette as the house cast. Keep each character's design identical in every scene. Pip
-and Nova appear only if a narrator or guide suits the story. With no named characters, use the
-house cast."""
+or rays it needs) as the rig contract says, with the same solid shapes, outline, three tones
+and expressive face as the rig below. Animals get real anatomy: a filled body, muzzle or beak,
+paws or wings, tail, fur or feather marks. Give each one a clear silhouette and its own colours and
+clothes, and keep its design identical in every scene. Pip and Nova appear only if a narrator or
+guide suits the story. With no named characters, use the house cast."""
 
 SCENE_REQUIREMENTS = """REQUIRED IN EVERY SCENE (a page that misses any of these is rejected and sent back):
-- At least one character rig (an element with class "ff-char") inside that scene's <section>, moved
-  by GSAP tweens (walk, gesture, blink, react). Never a still character.
-- A drawn SVG background for the setting (sky, forest, mountain, room ...) with depth: 2-3 layers
-  moving at different speeds.
+- At least one character rig (an element with class "ff-char") inside that scene's <section>, directed
+  with FF.actor, and FF.camera on the scene's svg. At least 4 acting calls (.walk .run .jump .pose
+  .feel .look .talk ...) for every scene of the page, with only the pose and feeling names listed.
+- A drawn, full-colour setting with depth: layers with data-depth for sky, far, middle and near.
 - The story is told through staging and action. Captions are short (about 8 words at most); no
   paragraphs, no bullet lists, no text-only or title-card scenes."""
 
-# The rig Claude copies: one <g> per character with jointed limb groups GSAP can rotate.
-HOUSE_CAST_RIG_SVG = """<!-- PIP rig: place with transform="translate(x,y)"; scale via an outer <g>. -->
-<g class="ff-char ff-pip">
-  <g class="ff-body">
-    <line class="ff-torso" x1="0" y1="-120" x2="0" y2="0" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/>
-    <path class="ff-scarf" d="M-22,-126 Q0,-112 22,-126 L18,-104 Q30,-80 14,-70 L6,-104 Q0,-100 -6,-104 Z" fill="#F97316"/>
-    <g class="ff-arm-l" data-origin="100% 0%"><line x1="0" y1="-110" x2="-46" y2="-60" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/></g>
-    <g class="ff-arm-r" data-origin="0% 0%"><line x1="0" y1="-110" x2="46" y2="-60" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/></g>
-    <g class="ff-leg-l" data-origin="100% 0%"><line x1="0" y1="0" x2="-30" y2="80" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/></g>
-    <g class="ff-leg-r" data-origin="0% 0%"><line x1="0" y1="0" x2="30" y2="80" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/></g>
-  </g>
-  <g class="ff-head" data-origin="50% 100%">
-    <circle cx="0" cy="-166" r="38" fill="#F8FAFC" stroke="#0F172A" stroke-width="5"/>
-    <g class="ff-eyes"><circle cx="-13" cy="-170" r="5" fill="#0F172A"/><circle cx="13" cy="-170" r="5" fill="#0F172A"/></g>
-    <path class="ff-brows" d="M-22,-184 L-6,-181 M6,-181 L22,-184" stroke="#0F172A" stroke-width="4" stroke-linecap="round"/>
-    <path class="ff-mouth" d="M-12,-150 Q0,-140 12,-150" stroke="#0F172A" stroke-width="4" fill="none" stroke-linecap="round"/>
+# The rig Claude copies: one <g> per character, moved by the cartoon kit.
+HOUSE_CAST_RIG_SVG = """<!-- PIP rig: feet at y=0, about 305 units tall, x=0 in the middle. Place it with
+     <g id="s1-pip" transform="translate(x,y) scale(s)">rig</g>, s 1.2 to 2. The kit draws arms and legs from data-*; you draw
+     hands and feet around 0,0 (the wrist or ankle), pointing down. -->
+<g class="ff-char ff-pip" data-rig="biped">
+  <ellipse class="ff-shadow" cx="0" cy="2" rx="66" ry="11" fill="#1B1026"/>
+  <g class="ff-leg-l" data-from="-17 -96" data-len="44 44" data-w="25" data-color="#2F3E63"/>
+  <g class="ff-foot-l"><path d="M-14,-12 L13,-12 L13,14 L-34,14 Q-38,-1 -14,-4 Z" fill="#8A4B2A" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/></g>
+  <g class="ff-leg-r" data-from="17 -96" data-len="44 44" data-w="25" data-color="#3B4D7A"/>
+  <g class="ff-foot-r"><path d="M14,-12 L-13,-12 L-13,14 L34,14 Q38,-1 14,-4 Z" fill="#A35B33" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/></g>
+  <g class="ff-body" data-joint="0 -92">
+    <g class="ff-arm-l" data-from="-31 -164" data-len="40 38" data-w="21" data-color="#157F7A"/>
+    <g class="ff-hand-l"><path d="M-10,-5 L10,-5 Q15,14 5,20 Q-6,23 -12,15 Q-15,6 -10,-5 Z M9,3 Q19,5 16,13" fill="#F2B48C" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></g>
+    <path d="M-33,-176 Q0,-188 33,-176 Q46,-130 41,-84 Q0,-72 -41,-84 Q-46,-130 -33,-176 Z" fill="#1FA39B" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M-31,-173 Q-20,-130 -26,-81 L-38,-85 Q-43,-130 -31,-173 Z" fill="#157F7A"/>
+    <path d="M2,-180 L3,-79" stroke="#0E5F5B" stroke-width="4"/><circle cx="12" cy="-140" r="4" fill="#FFD58A"/><circle cx="12" cy="-112" r="4" fill="#FFD58A"/>
+    <g class="ff-lag" data-joint="10 -166" data-amount="1.3"><path d="M2,-168 L20,-168 L30,-112 L8,-108 Z" fill="#E8722A" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/></g>
+    <g class="ff-head" data-joint="0 -182">
+      <g class="ff-lag" data-joint="0 -290" data-amount="0.9"><path d="M-14,-292 L-26,-330 L2,-308 L20,-334 L20,-292 Z" fill="#7A4326" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/></g>
+      <ellipse cx="-60" cy="-240" rx="11" ry="14" fill="#F2B48C" stroke="#2B1B2E" stroke-width="5"/><ellipse cx="60" cy="-240" rx="11" ry="14" fill="#FFC9A3" stroke="#2B1B2E" stroke-width="5"/>
+      <path d="M0,-302 Q62,-300 60,-240 Q56,-182 0,-180 Q-56,-182 -60,-240 Q-62,-300 0,-302 Z" fill="#FFC9A3" stroke="#2B1B2E" stroke-width="5"/>
+      <path d="M-57,-252 Q-60,-188 -6,-183 Q-40,-200 -44,-252 Z" fill="#F2B48C"/>
+      <g class="ff-face">
+        <ellipse cx="-38" cy="-210" rx="9" ry="6" fill="#FF8F7A" opacity="0.55"/><ellipse cx="38" cy="-210" rx="9" ry="6" fill="#FF8F7A" opacity="0.55"/>
+        <g class="ff-eyes" data-y="-232"><ellipse cx="-23" cy="-232" rx="14" ry="17" fill="#FFFFFF" stroke="#2B1B2E" stroke-width="4"/><ellipse cx="23" cy="-232" rx="14" ry="17" fill="#FFFFFF" stroke="#2B1B2E" stroke-width="4"/>
+          <g class="ff-pupils"><circle cx="-22" cy="-231" r="8" fill="#3A2416"/><circle cx="22" cy="-231" r="8" fill="#3A2416"/><circle cx="-19" cy="-235" r="3" fill="#FFFFFF"/><circle cx="25" cy="-235" r="3" fill="#FFFFFF"/></g></g>
+        <g class="ff-brows"><path data-joint="-24 -258" d="M-36,-256 Q-24,-264 -12,-257" stroke="#5B2F19" stroke-width="6" fill="none" stroke-linecap="round"/><path data-joint="24 -258" d="M12,-257 Q24,-264 36,-256" stroke="#5B2F19" stroke-width="6" fill="none" stroke-linecap="round"/></g>
+        <path d="M-3,-218 Q4,-212 8,-218" stroke="#C9764F" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <g class="ff-mouth" data-at="0 -200" data-w="17"/>
+      </g>
+      <path d="M-63,-246 Q-74,-316 0,-318 Q74,-316 63,-246 Q56,-272 38,-278 L30,-264 L16,-282 L0,-264 L-14,-282 L-32,-262 Q-52,-270 -63,-246 Z" fill="#7A4326" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/>
+      <path d="M-34,-302 Q-10,-312 14,-307" stroke="#A8653B" stroke-width="6" fill="none" stroke-linecap="round"/>
+    </g>
+    <path d="M-38,-184 Q0,-162 38,-184 L36,-168 Q0,-146 -37,-168 Z" fill="#FF8A3D" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round"/>
+    <g class="ff-arm-r" data-from="31 -164" data-len="40 38" data-w="21" data-color="#1FA39B"/>
+    <g class="ff-hand-r"><path d="M10,-5 L-10,-5 Q-15,14 -5,20 Q6,23 12,15 Q15,6 10,-5 Z M-9,3 Q-19,5 -16,13" fill="#FFC9A3" stroke="#2B1B2E" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></g>
   </g>
 </g>
-<!-- NOVA rig: same structure, class ff-nova; body 30% shorter (torso y1=-84), head r=34,
-     eyes r=7, add a beanie: <path class="ff-beanie" d="M-34,-150 Q0,-196 34,-150 Z" fill="#6366F1"/>
-     drawn after the head circle (adjust its y to sit on the head). -->"""
+<!-- NOVA rig: the same groups and finish, class ff-nova, 80% of Pip's height with a rounder body, in
+     her own colours; her beanie is a filled dome with a folded band, drawn after the hair. -->"""
 
-ANIMATION_RULES = """ANIMATION RULES (keep every video consistent):
-- Idle: every visible character breathes (ff-body y +-4px, 1.6s sine yoyo) and blinks (ff-eyes
-  scaleY 1->0.1->1 over 0.15s) every 2.5-4s.
-- Acting: anticipation before big moves (small opposite move first), overshoot then settle
-  (ease "back.out(1.7)"), squash/stretch on landings. Walk = legs +-25deg alternating every
-  0.25s with a 6px body bob.
-- Joints: GSAP ignores CSS transform-origin on SVG, so EVERY rotation of a rig part must pass
-  that part's data-origin as transformOrigin, e.g.
-  gsap.to(".ff-pip .ff-arm-r", {rotation: -60, transformOrigin: "0% 0%"}) (shoulder);
-  ff-arm-l "100% 0%", ff-leg-l "100% 0%", ff-leg-r "0% 0%", ff-head "50% 100%" (neck).
-  Without it the limb detaches from the body.
-- Story beats per scene: set up the goal, escalate in threes (try, fail bigger, succeed), land the
-  payoff on the caption. One clear action per scene; hold the key pose >= 0.6s so captions read.
-- Captions: short kinetic typography inside the safe area, timed to the narration of that scene.
-- Transitions follow each scene's "transition" value (cut, fade, whip)."""
+# A four-legged animal, seen from the side. Its legs sit in front of and behind the body.
+ANIMAL_RIG_SVG = """<g class="ff-char ff-fox" data-rig="quad"><ellipse class="ff-shadow" cx="0" cy="2" rx="95" ry="11" fill="#1B1026"/>
+<g class="ff-leg-r" data-from="52 -66" data-len="29 29" data-w="17" data-color="#C75B1E" data-color2="#3A2320"/><g class="ff-foot-r"><path d="M-9,-4 L9,-4 Q22,4 18,14 L-10,14 Z" fill="#3A2320" stroke="#2B1B2E" stroke-width="5"/></g>
+<g class="ff-leg-br" data-from="-46 -66" data-len="29 29" data-w="19" data-color="#C75B1E" data-color2="#3A2320"/><g class="ff-foot-br"><path d="M-9,-4 L9,-4 Q22,4 18,14 L-10,14 Z" fill="#3A2320" stroke="#2B1B2E" stroke-width="5"/></g>
+<g class="ff-body" data-joint="0 -80"><g class="ff-tail" data-joint="-70 -92"><path d="M-68,-100 Q-130,-150 -168,-112 Q-150,-66 -68,-80 Z" fill="#F07F2E" stroke="#2B1B2E" stroke-width="5"/><path d="M-138,-126 Q-164,-124 -168,-112 Q-160,-92 -140,-86 Q-150,-106 -138,-126 Z" fill="#FFF3E0"/></g>
+<path d="M-78,-92 Q-70,-126 0,-122 Q66,-130 74,-96 Q72,-56 30,-54 L-46,-54 Q-80,-58 -78,-92 Z" fill="#F07F2E" stroke="#2B1B2E" stroke-width="5"/><path d="M-50,-60 Q0,-40 48,-62 Q30,-54 -46,-54 Z" fill="#FFF3E0"/>
+<g class="ff-head" data-joint="62 -112"><g class="ff-lag" data-joint="62 -186" data-amount="0.5"><path d="M46,-180 L50,-222 L78,-190 Z" fill="#F07F2E" stroke="#2B1B2E" stroke-width="5"/></g><g class="ff-lag" data-joint="96 -188" data-amount="0.5"><path d="M84,-190 L104,-226 L116,-184 Z" fill="#F07F2E" stroke="#2B1B2E" stroke-width="5"/></g>
+<path d="M38,-146 Q40,-196 86,-196 Q122,-192 126,-158 L156,-138 Q152,-116 112,-112 Q44,-104 38,-146 Z" fill="#F07F2E" stroke="#2B1B2E" stroke-width="5"/><path d="M96,-132 Q126,-150 154,-136 Q150,-116 112,-112 Q80,-110 74,-118 Q84,-124 96,-132 Z" fill="#FFF3E0"/><ellipse cx="154" cy="-140" rx="9" ry="7" fill="#2B1B2E"/>
+<g class="ff-face"><g class="ff-eyes" data-y="-160"><ellipse cx="100" cy="-160" rx="11" ry="14" fill="#fff" stroke="#2B1B2E" stroke-width="4"/><g class="ff-pupils"><circle cx="102" cy="-159" r="7" fill="#2B1B2E"/><circle cx="105" cy="-162" r="2.5" fill="#fff"/></g></g><g class="ff-brows"><path data-joint="100 -182" d="M88,-181 Q100,-188 112,-181" stroke="#7A3510" stroke-width="5" fill="none" stroke-linecap="round"/></g><g class="ff-mouth" data-at="126 -126" data-w="13"/></g></g></g>
+<g class="ff-leg-l" data-from="42 -66" data-len="29 29" data-w="18" data-color="#F07F2E" data-color2="#3A2320"/><g class="ff-foot-l"><path d="M-9,-4 L9,-4 Q22,4 18,14 L-10,14 Z" fill="#4A2D28" stroke="#2B1B2E" stroke-width="5"/></g>
+<g class="ff-leg-bl" data-from="-56 -66" data-len="29 29" data-w="21" data-color="#F07F2E" data-color2="#3A2320"/><g class="ff-foot-bl"><path d="M-9,-4 L9,-4 Q22,4 18,14 L-10,14 Z" fill="#4A2D28" stroke="#2B1B2E" stroke-width="5"/></g></g>"""
+
+ANIMATION_RULES = """CARTOON KIT (Frameforge puts window.FF into your page before your script; call it, never write or
+copy it). It moves characters like a real cartoon: elbows and knees bend, planted feet never slide,
+moves start with a wind-up, overshoot and settle, hair and scarves trail behind, faces change
+smoothly, and nobody is ever frozen (breathing, blinking and small shifts are automatic). You are the
+DIRECTOR: you give the acting, the camera and the effects. Never tween a rig part (.ff-*) yourself.
+
+RIG CONTRACT
+- <g id="sN-leo" transform="translate(x,y) scale(s)"><g class="ff-char ff-leo" data-rig="biped">...
+  Feet stand at y=0. data-rig: biped (seen from the front, like PIP), quad or bird (seen from the
+  side, drawn facing RIGHT; the kit turns them round).
+- Limbs are EMPTY groups the kit draws as bending tubes: <g class="ff-arm-r" data-from="shoulder x y"
+  data-len="upper lower" data-w="thickness" data-color="sleeve" data-color2="bare lower half
+  (optional)"/>, the same for ff-arm-l, ff-leg-l, ff-leg-r and, on a quad, the hind legs ff-leg-bl and
+  ff-leg-br. Leg lengths add up to about the hip height minus 8. Right after each limb draw its end
+  around 0,0: ff-hand-l/r (pointing down) and ff-foot-l/r/bl/br (sole at y=14). A held prop is drawn
+  inside ff-hand-r.
+- ff-body (data-joint = hips) holds the arms, the torso and ff-head (data-joint = neck). ff-face holds
+  ff-eyes (data-y = eye centre) with ff-pupils inside, ff-brows (two paths, left then right, each with
+  data-joint) and an EMPTY ff-mouth (data-at="x y" data-w="half width"; the kit draws it).
+- Everything soft goes in <g class="ff-lag" data-joint="where it hangs from" data-amount="0.5-1.5">:
+  pigtails, ponytails, scarf ends, skirts, ears, bag flaps. Two or more per character.
+- ff-tail, ff-wing-l and ff-wing-r take data-joint too. Put no transform on any of these groups.
+
+DIRECTING (tl = your paused timeline; all times are seconds on the page; places are scene x, y)
+- const leo = FF.actor(tl, "#s1-leo"); then chain, in time order:
+  .walk(x, t0, t1) .run(x, t0, t1) .sneak(x, t0, t1) (add {y} to change depth) .jump(t, {height, to})
+  .fly([[x,y],...], t0, t1) for birds and anything airborne
+  .pose(name, t, {dur, mirror}) names: stand relaxed hips wave point pointUp cheer think shrug present
+  explain hold show crouch peek scared recoil sad proud hug lookOut
+  .feel(name, t) names: calm happy excited laugh surprised scared sad angry curious determined
+  worried sleepy
+  .look("left"|"right"|"up"|"down"|"front" | [x, y] | otherActor, t)
+  .talk(t0, t1) .waveHand(t0, t1) .laugh(t0, t1) .nod(t) .shakeHead(t) .shiver(t0, t1) .dance(t0, t1)
+- FF.camera(tl, "#sN-cam", [{x, y, zoom}, {t, x, y, zoom, dur, ease}, ...], {follow: leo, followFrom,
+  followTo, shake: [{t, power}]}): x, y is the point in the middle of the picture, zoom 1 to 2.6. A
+  dur of 0.01 is a cut to a new shot.
+- FF.prop(tl, "#box", [{t, x, y, rotate, scale, opacity, dur, ease}]) moves things with weight (changes
+  from how it is drawn; ease: act pop bounce in out inOut linear). FF.sway(tl, ".s1-grass", {amount,
+  period}) for plants, flags, lamps and boats (each has data-joint).
+- FF.puff(tl, "#sN-fx", x, y, t) dust; FF.sparkle(...) magic; FF.pops(...) a surprise or a hit;
+  FF.weather(tl, "#sN-fx", "leaves"|"petals"|"snow"|"rain"|"dust"|"fireflies", t0, t1, {width}).
+- FF.caption(tl, "#cN", t0, t1). Use plain tl.to only for what the kit has no word for (doors, light,
+  the sun, a fade between scenes).
+
+SCENE SKELETON
+<section id="scene-N" class="clip" ...><svg id="sN-cam" data-world="2880 1080" width="1920" height="1080"
+ viewBox="0 0 1920 1080"><g data-depth="0.15">sky</g><g data-depth="0.45">far</g><g data-depth="1">ground,
+ buildings, props, characters, <g id="sN-fx"></g></g><g data-depth="1.3">a few leaves or posts at the very
+ edges</g></svg><div class="cap" id="cN">...</div></section>
+Every layer is drawn over the full data-world width. Ids start with sN-, also in <defs>.
+
+ACTING RULES (what makes it a cartoon and not a puppet)
+- Something new happens every 1 to 1.5 seconds: a move, a pose, a look, a feeling. Never let a
+  character keep one pose for more than 2 seconds; never rely on the camera alone for movement.
+- Characters GO somewhere: they enter, cross, run, climb, hide, reach, pick up and react.
+- Think first, then act: look at the thing, change feeling, then move. Big feelings use the whole
+  body (surprised + recoil + jump + pops; happy + cheer + jump).
+- Everybody in the shot acts: the others look, nod, react a beat later, never stand and wait.
+- Two or three shots in every scene (wide, then close on a face, then follow the action) with cuts
+  or quick moves; the setting is alive (sway, weather, birds, smoke, water).
+- One clear story beat per scene: want, try, surprise, result. Captions are short, timed to the
+  narration. Transitions follow each scene's "transition" value (cut, fade, whip)."""
 
 _RULES_TEXT = """REFERENCE USE RULES:
 - References are for technique only: pacing, staging, gag structure, motion and mood.
@@ -239,6 +328,8 @@ def atelier_style_system_text() -> str:
             HOUSE_CAST_TEXT,
             STORY_CAST_TEXT,
             "RIG TO COPY:\n" + HOUSE_CAST_RIG_SVG,
+            "ANIMAL RIG (an example of a quad; give every animal its own shapes):\n"
+            + ANIMAL_RIG_SVG,
             ANIMATION_RULES,
             SCENE_REQUIREMENTS,
             _RULES_TEXT,
@@ -259,6 +350,66 @@ def planner_style_system_text() -> str:
     )
 
 
+# ---- The cartoon kit (D-113) -----------------------------------------------------------------
+
+CARTOON_KIT_JS = Path(__file__).resolve().parent / "cartoon_kit.js"
+_KIT_RE = re.compile(r'<script id="ff-cartoon-kit">.*?</script>\n?', re.S)
+_ACT_RE = re.compile(
+    r"\.(?:walk|run|sneak|go|jump|fly|pose|feel|look|talk|waveHand|laugh|nod|shakeHead|shiver|dance)\("
+)
+MIN_ACTS_PER_SCENE = 4
+
+
+def uses_cartoon_kit(doc: str) -> bool:
+    return "FF.actor(" in _KIT_RE.sub("", doc)
+
+
+def strip_cartoon_kit(doc: str) -> str:
+    """The page as Claude wrote it."""
+    return _KIT_RE.sub("", doc)
+
+
+def inject_cartoon_kit(doc: str) -> str:
+    """Put the kit before the page's first script that is written in the page itself."""
+    doc = strip_cartoon_kit(doc)
+    if not uses_cartoon_kit(doc):
+        return doc
+    kit = f'<script id="ff-cartoon-kit">{CARTOON_KIT_JS.read_text(encoding="utf-8")}</script>\n'
+    for m in re.finditer(r"<script\b[^>]*>", doc, re.I):
+        if "src=" not in m.group(0).lower():
+            return doc[: m.start()] + kit + doc[m.start() :]
+    return doc
+
+
+@lru_cache(maxsize=1)
+def _kit_names() -> dict[str, frozenset[str]]:
+    """The pose and feeling names, read from the kit so that the two cannot differ."""
+    kit = CARTOON_KIT_JS.read_text(encoding="utf-8")
+    out = {}
+    for call, table in (("pose", "POSES"), ("feel", "FEELINGS")):
+        body = kit.split(f"var {table} = {{", 1)[1].split("\n  };", 1)[0]
+        out[call] = frozenset(re.findall(r"^\s+(\w+): \{", body, re.M))
+    return out
+
+
+def _acting_problems(scripts: str, scene_count: int) -> list[str]:
+    problems: list[str] = []
+    if "FF.actor(" not in scripts:
+        return ["No character is directed: call FF.actor for every character of every scene."]
+    if "FF.camera(" not in scripts:
+        problems.append("No camera: call FF.camera on every scene's svg.")
+    acts, least = len(_ACT_RE.findall(scripts)), MIN_ACTS_PER_SCENE * scene_count
+    if acts < least:
+        problems.append(
+            f"The characters stand still too much: {acts} acting calls for {scene_count} scenes; "
+            f"give at least {least}, with something new every 1 to 1.5 seconds."
+        )
+    for call, known in _kit_names().items():
+        for name in sorted(set(re.findall(rf"\.{call}\(\s*[\"'](\w+)[\"']", scripts)) - known):
+            problems.append(f'.{call}("{name}") does not exist; use {", ".join(sorted(known))}.')
+    return problems
+
+
 # ---- Checking an authored page (D-092) ------------------------------------------------------
 
 _SECTION_RE = re.compile(r"<section\b([^>]*)>(.*?)</section>", re.S | re.I)
@@ -266,8 +417,11 @@ _SCENE_ID_RE = re.compile(r'id="scene-(\d+)"')
 _SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S | re.I)
 
 
-def character_page_problems(doc: str, audio_rel_src: str, scene_count: int) -> list[str]:
-    """What stops `doc` from being a character animation the pipeline accepts; empty if none."""
+def character_page_problems(
+    doc: str, audio_rel_src: str, scene_count: int, *, kit: bool = True
+) -> list[str]:
+    """What stops `doc` from being a character animation the pipeline accepts; empty if none.
+    `kit=False` is for editing a page made before the cartoon kit."""
     problems: list[str] = []
     lower = doc.lower()
     for ok, msg in (
@@ -298,7 +452,9 @@ def character_page_problems(doc: str, audio_rel_src: str, scene_count: int) -> l
         elif "ff-char" not in scenes[i]:
             problems.append(f'Scene {i}: no character rig (an element with class "ff-char").')
     scripts = " ".join(_SCRIPT_RE.findall(doc))
-    if ".ff-" not in scripts:
+    if kit:
+        problems += _acting_problems(scripts, scene_count)
+    elif ".ff-" not in scripts:
         problems.append("No GSAP tween moves a character part (no .ff- selector in the timeline).")
     return problems
 

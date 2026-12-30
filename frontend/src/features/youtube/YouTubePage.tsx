@@ -23,6 +23,8 @@ import { Card, ExpandableText, Tabs } from '../../components/layout'
 import { errMsg } from '../../lib/util'
 import { invalidateWallet, useWallet } from '../../lib/wallet'
 import { JobProgress } from './JobProgress'
+import { LongVideoForm } from './LongVideoForm'
+import { LongVideoGroup, longStage } from './LongVideoGroup'
 import styles from './YouTubePage.module.css'
 
 const ACTIVE_STATUSES = new Set(['queued', 'planning', 'assets_ready', 'rendering', 'uploading'])
@@ -125,6 +127,7 @@ export default function YouTubePage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null)
+  const [formTab, setFormTab] = useState<'short' | 'long'>('short')
   const [listTab, setListTab] = useState<'current' | 'archived'>('current')
   const [submitting, setSubmitting] = useState(false)
   const sentRef = useRef(false)
@@ -210,7 +213,8 @@ export default function YouTubePage() {
         </Button>
       )
     }
-    if (job.status === 'queued') {
+    // A long video can be cancelled until it is finished, also while it is being made (D-116).
+    if (job.status === 'queued' || job.long_video?.can_cancel) {
       return confirmCancelId === job.id ? (
         <>
           <Button
@@ -280,19 +284,29 @@ export default function YouTubePage() {
             <div className={styles.jobMeta}>
               <ExpandableText as="h3" text={job.prompt} textClassName={styles.jobPrompt} />
               <p className={styles.jobSub}>
-                {modeLabel(cfg?.modes, job.mode)} · {job.language} · {job.target_duration_seconds}s ·{' '}
+                {job.long_video ? 'Long video' : modeLabel(cfg?.modes, job.mode)} · {job.language} ·{' '}
+                {job.long_video ? 'about ' : ''}
+                {job.target_duration_seconds}s ·{' '}
                 {job.edited_from_id ? 'free edit' : `${job.credits_held} credits`}
               </p>
               {editLine && <p className={styles.jobSub}>{editLine}</p>}
             </div>
             <div className={styles.jobHeaderActions}>
               {job.edited_from_id && <Pill tone="info">Edited</Pill>}
-              <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
+              {job.long_video ? (
+                <Pill tone={longStage(job.long_video).tone}>{longStage(job.long_video).label}</Pill>
+              ) : (
+                <Pill tone={STATUS_TONE[job.status]}>{statusLabel(job)}</Pill>
+              )}
               {jobActions(job)}
             </div>
           </div>
 
-          <JobProgress job={job} />
+          {job.long_video ? (
+            <LongVideoGroup job={job} summary={job.long_video} />
+          ) : (
+            <JobProgress job={job} />
+          )}
 
           {job.error && (
             <p className={styles.errorText} role="alert">
@@ -366,6 +380,43 @@ export default function YouTubePage() {
         </Banner>
       ) : (
         <Card padding="lg">
+          {/* Only while long videos are switched on (D-111). */}
+          {cfg.long_video && (
+            <Tabs
+              label="Which video to make"
+              idPrefix="yt-form"
+              items={[
+                { id: 'short', label: 'Short video' },
+                { id: 'long', label: 'Long video' },
+              ]}
+              value={formTab}
+              onChange={(id) => setFormTab(id === 'long' ? 'long' : 'short')}
+            />
+          )}
+          {cfg.long_video && (
+            // Hidden, not removed: changing the tab must not lose a pasted script.
+            <div
+              role="tabpanel"
+              id="yt-form-panel-long"
+              aria-labelledby="yt-form-tab-long"
+              className={styles.formPanel}
+              hidden={formTab !== 'long'}
+            >
+              <LongVideoForm
+                limits={cfg.long_video}
+                languages={cfg.languages}
+                creditsPer30s={activeTier?.credits_per_30s ?? 25}
+                makeKey={makeIdempotencyKey}
+              />
+            </div>
+          )}
+          <div
+            className={cfg.long_video ? styles.formPanel : undefined}
+            hidden={!!cfg.long_video && formTab === 'long'}
+            {...(cfg.long_video
+              ? { role: 'tabpanel', id: 'yt-form-panel-short', 'aria-labelledby': 'yt-form-tab-short' }
+              : {})}
+          >
           <form className={styles.form} onSubmit={handleSubmit} noValidate>
             <SelectableCardGroup legend="How to make it" error={modeError}>
               {cfg.modes.map((m) => (
@@ -452,6 +503,7 @@ export default function YouTubePage() {
               </Button>
             </div>
           </form>
+          </div>
         </Card>
       )}
 

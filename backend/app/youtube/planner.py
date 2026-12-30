@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any
 
-from ..core.config import CLAUDE_MODEL
+from ..core.config import CLAUDE_PLANNER_MODEL
 from ..scripts.generator import ScriptLlmClient
 from .atelier import estimate_claude_call_cost_usd
 from .style_guide import planner_style_system_text, reference_brief
@@ -91,7 +91,7 @@ async def build_youtube_plan(
     tier: str,
     target_duration_seconds: int,
     llm_client: ScriptLlmClient | None = None,
-    model: str = CLAUDE_MODEL,
+    model: str = CLAUDE_PLANNER_MODEL,
 ) -> dict[str, Any]:
     """Produce a single-pass scene plan for `openmontage_worker`."""
     if llm_client is None:

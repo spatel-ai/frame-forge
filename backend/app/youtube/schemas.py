@@ -44,6 +44,16 @@ class YouTubeModeOut(BaseModel):
     available: bool
 
 
+class LongVideoConfigOut(BaseModel):
+    """What the form needs to check a script and show its price before sending it."""
+
+    min_script_chars: int
+    max_script_chars: int
+    # The price is for the script's estimated speaking time: characters / this, in seconds,
+    # rounded up to 30.
+    chars_per_second: int
+
+
 class YouTubeConfigOut(BaseModel):
     enabled: bool
     languages: list[str]
@@ -55,6 +65,8 @@ class YouTubeConfigOut(BaseModel):
     render_runtime: str
     min_workers: int
     max_workers: int
+    # Long videos (D-111); None while the feature is off.
+    long_video: LongVideoConfigOut | None = None
 
 
 class CreateYouTubeJobIn(BaseModel):
@@ -84,6 +96,27 @@ class CreateYouTubeJobIn(BaseModel):
         if not cleaned:
             raise ValueError("Field must not be blank.")
         return cleaned
+
+
+class CreateLongVideoIn(BaseModel):
+    """A long video from a finished script (D-111). The script is spoken as it is written; its
+    length decides the video's. Line breaks are kept: they tell the planner where a part ends."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    script: str = Field(min_length=1, max_length=60_000)
+    language: str = Field(default="English", min_length=1, max_length=32)
+
+    @field_validator("script")
+    @classmethod
+    def _clean_script(cls, value: str) -> str:
+        lines = (" ".join(line.split()) for line in value.splitlines())
+        return "\n".join(line for line in lines if line)
+
+    @field_validator("language")
+    @classmethod
+    def _strip_language(cls, value: str) -> str:
+        return value.strip()
 
 
 def _clean_optional_text(value: str | None) -> str | None:
@@ -147,6 +180,41 @@ class YouTubeProgressStepOut(BaseModel):
     text: str
 
 
+LongStage = Literal[
+    "waiting",
+    "planning",
+    "rendering",
+    "needs_attention",
+    "merging",
+    "completed",
+    "failed",
+    "cancelled",
+]
+
+
+class LongVideoSummaryOut(BaseModel):
+    """How far a long video is (D-111). `needs_attention`: a segment failed for good and waits
+    to be regenerated; the other segments go on."""
+
+    stage: LongStage
+    segments_total: int
+    segments_completed: int
+    segments_failed: int
+    progress_percent: int
+    can_cancel: bool
+
+
+class LongSegmentOut(BaseModel):
+    index: int
+    title: str
+    status: Literal["waiting", "rendering", "completed", "failed", "cancelled"]
+    attempts: int
+    start_seconds: float
+    duration_seconds: float
+    error: str | None = None
+    can_regenerate: bool
+
+
 class YouTubeJobOut(BaseModel):
     id: str
     status: YouTubeStatus
@@ -173,8 +241,17 @@ class YouTubeJobOut(BaseModel):
     # Scene-by-scene edits (D-106): the video this one edits, and whether this one can be edited.
     edited_from_id: str | None = None
     editable: bool = False
+    # Set for a long video only (D-111): this row is then the group of its segments.
+    long_video: LongVideoSummaryOut | None = None
     created_at: str
     updated_at: str
+
+
+class LongVideoOut(BaseModel):
+    """One long video with its segments, in the story's order (empty until it is planned)."""
+
+    job: YouTubeJobOut
+    segments: list[LongSegmentOut]
 
 
 class YouTubeJobListOut(BaseModel):

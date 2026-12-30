@@ -2,9 +2,10 @@
 # For a Linux server with Docker where this repository was cloned with git.
 #
 # The easy way is `bash server.sh <api-domain> <git-repo-url>`, which writes server.env (the API
-# domain and a generated database password), checks backend/.env and runs:
-#
-#   docker compose --env-file server.env -f docker-compose.server.yml up -d --build
+# domain and a generated database password), checks backend/.env, starts the API and then the video
+# workers (update-workers.sh). To update a running server use server.sh, not one `up` for every
+# service: Compose starts nothing until all old containers have stopped, and a worker stops only
+# when its video is ready, so the API could be down for hours (D-109).
 #
 # Caddy gets and renews the certificate for API_DOMAIN by itself; the domain's A record must
 # point to this server and ports 80 and 443 must be open. Full steps: docs/DEPLOY.md.
@@ -62,8 +63,11 @@ services:
     depends_on:
       - backend
 
-  # Separate OpenMontage worker pool (scaled between YT_MIN_WORKERS..YT_MAX_WORKERS by worker-scaler).
+  # The YouTube video workers. update-workers.sh replaces them after a deploy, one at a time. The
+  # profile keeps every other `up` away from them: only a command that names them touches them.
   openmontage-worker:
+    profiles:
+      - workers
     build:
       context: .
       dockerfile: openmontage_worker/Dockerfile
@@ -75,6 +79,19 @@ services:
       OPENMONTAGE_REPO_DIR: /openmontage
       YT_WORKER_MODE: ${YT_WORKER_MODE:-openmontage}
       YT_RENDER_RUNTIME: ${YT_RENDER_RUNTIME:-hyperframes}
+      YT_WORKER_READY_FILE: /tmp/worker-ready
+    # Healthy once it has read the queue. A deploy keeps the old worker until then (D-109).
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/worker-ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    # Docker's own init is process 1: Python as process 1 ignores a stop signal that arrives before
+    # its handler is installed.
+    init: true
+    # A stopped worker finishes its video first (it only claims no more); Docker's default would
+    # kill it after 10 seconds. Keep equal to DRAIN_SECONDS in openmontage_worker/scaler.py (D-109).
+    stop_grace_period: 14400s
     # OpenMontage is inside the image (openmontage_worker/Dockerfile); no host folder is needed.
     volumes:
       - media:/data
@@ -82,11 +99,13 @@ services:
       db:
         condition: service_healthy
 
+  # NOT SUPPORTED YET: do not start this profile on a server (docs/DEPLOY.md, D-109). It does not
+  # know about a running deploy, forgets which workers it stopped when it restarts, is not updated
+  # by server.sh, and its Docker socket gives it root access to the server.
   worker-scaler:
     build:
       context: .
-      dockerfile: openmontage_worker/Dockerfile
-    command: ["python", "-m", "openmontage_worker.worker", "--scaler"]
+      dockerfile: openmontage_worker/scaler.Dockerfile
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://avatar:${POSTGRES_PASSWORD}@db:5432/avatar

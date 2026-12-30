@@ -39,6 +39,10 @@
   gap: var(--space-4);
 }
 
+.formPanel {
+  margin-top: var(--space-4);
+}
+
 .row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

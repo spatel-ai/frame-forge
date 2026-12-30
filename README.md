@@ -59,7 +59,8 @@ non-interactive CLI, `claude -p`, instead of the HTTP API (decision D-089).
    turns it off, and then YouTube videos in OpenMontage mode are refused. If `claude` is not on `PATH`, set `CLAUDE_CLI_PATH` to the full path
    (on Windows e.g. `C:\Users\me\.local\bin\claude.exe`). `CLAUDE_CLI_TIMEOUT_SECONDS` defaults to 600 (an upper limit). The OpenMontage worker's page-writing (Atelier) call has its own limit, `CLAUDE_ATELIER_TIMEOUT_SECONDS`, default 2400, because Opus can think for many minutes before writing an animation page (D-095).
 
-Every call uses **Claude Fable 5.2** (`claude-fable-5-2`), fixed in code (D-090, D-103); an answer from
+YouTube story planning and scene breakdown use **Claude Opus 5.6** (`claude-opus-5-6`); every other call uses
+**Claude Fable 5.2** (`claude-fable-5-2`). Both are fixed in code (D-103, D-115); an answer from
 any other model is rejected.
 
 Check it from a shell: `echo "Say hi" | claude -p --output-format json` should print a JSON

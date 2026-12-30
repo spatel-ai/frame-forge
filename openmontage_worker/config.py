@@ -8,9 +8,11 @@ from pathlib import Path
 
 from .claude_cli import resolve_claude_cli
 
-# The only Claude model the worker runs (D-090, D-103: Claude Fable 5.2). Keep equal to
-# backend app/core/config.py.
+# The worker's two Claude models, one for each kind of work (D-115). Keep equal to backend
+# app/core/config.py. Fable writes the stories, animates the pages and runs the agent, which
+# reviews its own frames; Opus plans the story and breaks it into scenes.
 CLAUDE_MODEL = "claude-fable-5-2"
+CLAUDE_PLANNER_MODEL = "claude-opus-5-6"
 
 
 # Remotion's WebGL renderers that use a GPU (Remotion 4.0.484; checked in the installed package,
@@ -111,8 +113,9 @@ class WorkerSettings:
     claude_atelier_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("CLAUDE_ATELIER_TIMEOUT_SECONDS", "2400"))
     )
-    # Fixed to Claude Fable 5.2 (owner, 2026-12-23, D-103); not read from the environment.
+    # Both are fixed (owner, D-103, D-115); not read from the environment.
     claude_model: str = CLAUDE_MODEL
+    claude_planner_model: str = CLAUDE_PLANNER_MODEL
     # Cinematic (D-099, D-100): the WebGL renderer Remotion uses on this worker's GPU. Empty
     # means no GPU, and a Cinematic job fails at once instead of rendering on the CPU (about 400 s
     # a frame).
@@ -134,6 +137,21 @@ class WorkerSettings:
     recipe_days: int = field(default_factory=lambda: int(os.getenv("YT_RECIPE_DAYS", "15")))
     recipe_max_gb: float = field(default_factory=lambda: float(os.getenv("YT_RECIPE_MAX_GB", "20")))
 
+    # Long videos (D-111): segments are rendered at the same time by several workers, so what one
+    # HyperFrames render may use is set here and not left to its defaults. The number of Chrome
+    # processes of one segment render:
+    segment_chrome_workers: int = field(
+        default_factory=lambda: _int_env("YT_SEGMENT_CHROME_WORKERS", 1, minimum=1)
+    )
+
+    # The worker writes this file once it has read the queue; the container's health check looks
+    # for it, and a deploy replaces no other worker until it is there (D-109). Empty: no file.
+    ready_file: Path | None = field(
+        default_factory=lambda: (
+            Path(name) if (name := os.getenv("YT_WORKER_READY_FILE", "").strip()) else None
+        )
+    )
+
     def __post_init__(self) -> None:
         if self.min_workers > self.max_workers:
             raise ValueError("YT_MIN_WORKERS cannot exceed YT_MAX_WORKERS.")
@@ -143,7 +161,9 @@ class WorkerSettings:
                 f"got {self.render_runtime!r}"
             )
         if self.claude_model != CLAUDE_MODEL:
-            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-090, D-103).")
+            raise ValueError(f"claude_model must be {CLAUDE_MODEL!r} (D-103, D-115).")
+        if self.claude_planner_model != CLAUDE_PLANNER_MODEL:
+            raise ValueError(f"claude_planner_model must be {CLAUDE_PLANNER_MODEL!r} (D-115).")
         if self.claude_mode_setting not in ("", "cli", "mock"):
             raise ValueError(
                 f"AVATAR_CLAUDE_MODE must be 'cli' or 'mock', got {self.claude_mode_setting!r}"
@@ -182,6 +202,21 @@ class WorkerSettings:
         if self.claude_mode != "cli":
             return ""
         return resolve_claude_cli(self.claude_cli_path) or ""
+
+    @property
+    def segment_render_env(self) -> dict[str, str]:
+        """HyperFrames 0.10.46's own settings for a segment render, read in its source. Its lock
+        lets one render run per user account; several workers of one account must not wait for
+        each other."""
+        return {
+            "HYPERFRAMES_RENDER_LOCK": "off",
+            "PRODUCER_MAX_WORKERS": str(self.segment_chrome_workers),
+            # From this many frames on it uses at least 2 workers, also when the maximum is 1.
+            # Out of reach, so that the maximum always holds.
+            "PRODUCER_MIN_PARALLEL_FRAMES": "1000000000",
+            "HYPERFRAMES_NO_TELEMETRY": "1",
+            "HYPERFRAMES_NO_UPDATE_CHECK": "1",
+        }
 
     @property
     def youtube_dir(self) -> Path:

@@ -10,12 +10,13 @@ import os
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine
+from sqlalchemy import Connection, Engine
 
 from ..core.config import Settings
 from ..core.errors import ApiError
@@ -34,6 +35,7 @@ from .db import (
     ASSETS_READY,
     COMPLETED,
     FAILED,
+    LONG,
     PLANNING,
     RENDERING,
     UPLOADING,
@@ -41,6 +43,13 @@ from .db import (
     YouTubeJobStore,
 )
 from .edits import is_editable, scenes_from_plan, validate_edit
+from .long_video import (
+    CHARS_PER_SECOND,
+    LongVideoStore,
+    estimated_seconds,
+    segments_out,
+    summary_out,
+)
 from .planner import build_youtube_plan
 from .renderer import (
     build_openmontage_atelier_payload,
@@ -53,8 +62,11 @@ from .renderer import (
     write_silent_wav,
 )
 from .schemas import (
+    CreateLongVideoIn,
     CreateYouTubeJobIn,
     EditYouTubeJobIn,
+    LongVideoConfigOut,
+    LongVideoOut,
     YouTubeConfigOut,
     YouTubeJobOut,
     YouTubeModeOut,
@@ -78,6 +90,20 @@ class RenderCheckFailed(RuntimeError):
         self.problems = problems
 
 
+class _JobTakenOver(Exception):
+    """This claim no longer holds the job (its lease was taken over)."""
+
+
+def _publish(source: Path, target: Path) -> None:
+    """Move an attempt's files into the job's folder, replacing leftovers there."""
+    for child in list(source.iterdir()):
+        destination = target / child.name
+        if destination.is_dir():
+            shutil.rmtree(destination)
+        child.replace(destination)
+    source.rmdir()
+
+
 def _check_problems_from_file(path: Path) -> list[str]:
     """Error findings the render script saved (kept out of the terminal: they quote page text)."""
     if not path.is_file():
@@ -93,6 +119,9 @@ def _check_problems_from_file(path: Path) -> list[str]:
 _RENDER_FAILED_MESSAGE = (
     "We could not render this video. Your credits were returned. Please try again."
 )
+
+# A long video starts at about a minute; a shorter script is what a normal video is for (D-111).
+_LONG_MIN_CHARS = 60 * CHARS_PER_SECOND
 
 _TIERS: tuple[tuple[str, str, str], ...] = (
     (
@@ -177,6 +206,7 @@ class YouTubeService:
     ) -> None:
         self.settings = settings
         self.store = YouTubeJobStore(engine)
+        self.long = LongVideoStore(self.store)
         self.provider = provider
         self.script_client = script_client
         self.storage = storage if storage is not None else build_video_storage(settings)
@@ -222,7 +252,24 @@ class YouTubeService:
             render_runtime=self.settings.youtube_render_runtime,
             min_workers=self.settings.youtube_min_workers,
             max_workers=self.settings.youtube_max_workers,
+            long_video=(
+                LongVideoConfigOut(
+                    min_script_chars=_LONG_MIN_CHARS,
+                    max_script_chars=self._long_max_chars,
+                    chars_per_second=CHARS_PER_SECOND,
+                )
+                if self.long_enabled
+                else None
+            ),
         )
+
+    @property
+    def long_enabled(self) -> bool:
+        return self.settings.youtube_enabled and self.settings.youtube_long_enabled
+
+    @property
+    def _long_max_chars(self) -> int:
+        return self.settings.youtube_long_max_seconds * CHARS_PER_SECOND
 
     def mode_available(self, mode: str) -> bool:
         """Standard always. Studio and Cinematic only where the OpenMontage worker makes the
@@ -338,7 +385,94 @@ class YouTubeService:
             ) from None
         return job
 
-    def check_prompt(self, prompt: str) -> None:
+    def enqueue_long(
+        self, user_id: str, payload: CreateLongVideoIn, *, idempotency_key: str | None = None
+    ) -> LongVideoOut:
+        """Queue a long video (D-111): one parent job, one credit hold at the normal price, and
+        its planning task. The planner makes the segment tasks; they never cost credits."""
+        if not self.long_enabled:
+            raise ApiError(404, "Long videos are not available yet.", "long_video_disabled")
+        if idempotency_key is not None:
+            existing = self.store.get_by_idempotency_key(user_id, idempotency_key)
+            if existing is not None:
+                if existing["kind"] != LONG:
+                    raise ApiError(
+                        422,
+                        "This Idempotency-Key was used for another video.",
+                        "validation_error",
+                        {"idempotency_key": "Already used."},
+                    )
+                return self._long_out(existing)
+        if payload.language not in self.settings.languages:
+            raise ApiError(
+                422,
+                f"Language must be one of: {', '.join(self.settings.languages)}.",
+                "validation_error",
+                {"language": "Unsupported language."},
+            )
+        chars = len(payload.script)
+        if not _LONG_MIN_CHARS <= chars <= self._long_max_chars:
+            message = (
+                f"Your script has {chars} characters. A long video needs {_LONG_MIN_CHARS} to "
+                f"{self._long_max_chars}."
+            )
+            raise ApiError(422, message, "validation_error", {"script": message})
+        self.check_prompt(payload.script, field="script")
+        seconds = estimated_seconds(payload.script)
+        credits_held = self.credit_price("standard", seconds)
+        job_id = uuid.uuid4().hex
+        try:
+            job = self.store.create_with_hold(
+                job_id=job_id,
+                user_id=user_id,
+                kind=LONG,
+                tier="standard",
+                pipeline="animated-explainer",
+                mode="standard",
+                language=payload.language,
+                prompt=payload.script,
+                target_duration_seconds=seconds,
+                credits_held=credits_held,
+                estimated_cost_usd=round(0.15 * seconds / 30, 4),
+                plan_json=None,
+                idempotency_key=idempotency_key,
+                hold_step=lambda conn: ledger.youtube_hold(
+                    conn, user_id, job_id, credits_held, attempt=1
+                ),
+            )
+        except ledger.InsufficientCredits as exc:
+            raise ApiError(
+                402,
+                f"This YouTube video costs {exc.required} credits. You have {exc.available}.",
+                "insufficient_credits",
+            ) from None
+        return self._long_out(job)
+
+    def _long_out(self, job: dict[str, Any]) -> LongVideoOut:
+        tasks = self.long.tasks(job["id"])
+        return LongVideoOut(job=self.to_out(job, tasks=tasks), segments=segments_out(job, tasks))
+
+    def long_video(self, user_id: str, job_id: str) -> LongVideoOut:
+        """A long video and its segments. Also with the feature off: it only stops new ones."""
+        job = self.store.get_owned(job_id, user_id)
+        if job is None or job["kind"] != LONG:
+            raise ApiError(404, "We could not find that long video.", "job_not_found")
+        return self._long_out(job)
+
+    def regenerate_segment(self, user_id: str, job_id: str, index: int) -> LongVideoOut:
+        """Make one failed segment of a long video again (D-111)."""
+        try:
+            found = self.long.regenerate(job_id, user_id, index)
+        except YouTubeJobConflict as exc:
+            raise ApiError(409, str(exc), "segment_not_failed") from None
+        if not found:
+            raise ApiError(404, "We could not find that part of the video.", "segment_not_found")
+        return self.long_video(user_id, job_id)
+
+    def _release_step_for(self, job: dict[str, Any]) -> Callable[[Connection], object]:
+        return lambda conn: ledger.youtube_release(conn, job["user_id"], job["id"], attempt=1)
+
+    def check_prompt(self, prompt: str, *, field: str = "prompt") -> None:
         """Content policy for a YouTube prompt (used by enqueue and by schedules)."""
         try:
             check_content_policy(prompt)
@@ -347,7 +481,7 @@ class YouTubeService:
                 422,
                 str(exc),
                 "content_policy_rejected",
-                {"prompt": str(exc)},
+                {field: str(exc)},
             ) from None
 
     def archive_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
@@ -368,18 +502,31 @@ class YouTubeService:
         return self.to_out(job)
 
     def cancel_job(self, user_id: str, job_id: str) -> YouTubeJobOut:
-        """Cancel a video that has not started and return its held credits (D-105)."""
+        """Cancel a video that has not started and return its held credits (D-105). A long video
+        can be cancelled until it is finished (D-116)."""
+        owned = self.store.get_owned(job_id, user_id)
         try:
-            job = self.store.cancel_owned(
-                job_id,
-                user_id,
-                release_step=lambda conn: ledger.youtube_release(conn, user_id, job_id, attempt=1),
-            )
+            if owned is not None and owned["kind"] == LONG:
+                job = self.long.cancel(job_id, user_id, self._release_step_for)
+                self._remove_parts([job_id])
+            else:
+                job = self.store.cancel_owned(
+                    job_id,
+                    user_id,
+                    release_step=lambda conn: ledger.youtube_release(
+                        conn, user_id, job_id, attempt=1
+                    ),
+                )
         except YouTubeJobConflict as exc:
             raise ApiError(409, str(exc), "job_not_queued") from None
         if job is None:
             raise ApiError(404, "We could not find that YouTube video job.", "job_not_found")
         return self.to_out(job)
+
+    def _remove_parts(self, job_ids: list[str]) -> None:
+        """Delete the files of long videos that ended without a video. A leftover is only disk."""
+        for job_id in job_ids:
+            shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
     def _editable_job(self, user_id: str, job_id: str) -> dict[str, Any]:
         job = self.store.get_owned(job_id, user_id)
@@ -453,7 +600,20 @@ class YouTubeService:
         except YouTubeJobConflict as exc:
             raise ApiError(409, str(exc), "edit_in_progress") from None
 
-    def to_out(self, job: dict[str, Any], *, full_progress: bool = False) -> YouTubeJobOut:
+    def to_out(
+        self,
+        job: dict[str, Any],
+        *,
+        full_progress: bool = False,
+        tasks: list[dict[str, Any]] | None = None,
+    ) -> YouTubeJobOut:
+        prompt, long_video = job["prompt"], None
+        if job["kind"] == LONG:
+            long_video = summary_out(job, self.long.tasks(job["id"]) if tasks is None else tasks)
+            # The script can be thousands of characters; the title or its beginning is enough.
+            prompt = str((job.get("plan_json") or {}).get("title") or "").strip() or (
+                prompt if len(prompt) <= 160 else prompt[:160].rstrip() + "…"
+            )
         video_url: str | None = None
         if job["status"] == COMPLETED:
             if job.get("output_key") and self.storage is not None:
@@ -468,7 +628,8 @@ class YouTubeService:
             pipeline=job["pipeline"],
             mode=job.get("mode") or "standard",
             language=job["language"],
-            prompt=job["prompt"],
+            prompt=prompt,
+            long_video=long_video,
             target_duration_seconds=job["target_duration_seconds"],
             credits_held=job["credits_held"],
             credits_captured=job["credits_captured"],
@@ -487,7 +648,15 @@ class YouTubeService:
         )
 
     def recover_expired_leases(self) -> int:
-        return self.store.recover_expired_leases(
+        """Take back single videos and long-video tasks whose worker died, and end long videos
+        that waited too long for a failed segment. Returns how many leases were taken back."""
+        recovered = self.long.recover_expired_tasks(self._release_step_for)
+        self._remove_parts(
+            self.long.expire_waiting_groups(
+                self.settings.youtube_long_wait_hours, self._release_step_for
+            )
+        )
+        return recovered + self.store.recover_expired_leases(
             capture_step_for=lambda job: (
                 lambda conn: ledger.youtube_capture(conn, job["user_id"], job["id"], attempt=1)
             ),
@@ -506,7 +675,10 @@ class YouTubeService:
 
     async def _execute_claimed(self, job: dict[str, Any]) -> None:
         job_id = job["id"]
-        work_dir = self.job_dir(job_id)
+        # Each attempt works in its own folder and has its own S3 key; the attempt that completes
+        # the job moves its files up to the job's folder.
+        attempt = f"attempt-{job['attempts']}"
+        work_dir = self.job_dir(job_id) / attempt
         work_dir.mkdir(parents=True, exist_ok=True)
         paid_started = False
         started = time.monotonic()
@@ -519,6 +691,16 @@ class YouTubeService:
             job["language"],
             job["target_duration_seconds"],
         )
+
+        def advance(from_status: str, to_status: str, **fields: Any) -> None:
+            if not self.store.transition(job_id, from_status, to_status, owner=job, **fields):
+                raise _JobTakenOver
+
+        def deliver(conn: Connection) -> None:
+            ledger.youtube_capture(conn, job["user_id"], job_id, attempt=1)
+            # Last, while the job row is locked: an error undoes the completion and the charge.
+            _publish(work_dir, self.job_dir(job_id))
+
         try:
             # OpenMontage mode always needs Claude: no offline planner, no template (D-092).
             # Only YT_WORKER_MODE=mock (tests, local slideshow) plans without Claude.
@@ -537,10 +719,10 @@ class YouTubeService:
                 tier=job["tier"],
                 target_duration_seconds=job["target_duration_seconds"],
                 llm_client=use_llm,
-                model=self.settings.script_draft_model,
+                model=self.settings.youtube_planner_model,
             )
             plan_cost_usd = float(plan.get("_llm_cost_usd") or 0.0)
-            self.store.transition(job_id, PLANNING, ASSETS_READY, plan_json=plan)
+            advance(PLANNING, ASSETS_READY, plan_json=plan)
             log.info(
                 "%s | [2/5] voiceover: %d scenes planned (%s)",
                 tag,
@@ -556,7 +738,7 @@ class YouTubeService:
             )
             audio_dur = await asyncio.to_thread(media_duration_seconds, audio_path)
             scenes = scale_scenes_to_audio(list(plan.get("scenes") or []), audio_dur)
-            self.store.transition(job_id, ASSETS_READY, RENDERING)
+            advance(ASSETS_READY, RENDERING)
             log.info("%s | [3/5] rendering: %.1fs of audio", tag, audio_dur)
 
             paid_started = job["tier"] == "premium"
@@ -585,7 +767,7 @@ class YouTubeService:
                     base_cost_usd=plan_cost_usd + tts_cost_usd,
                 )
 
-            self.store.transition(job_id, RENDERING, UPLOADING)
+            advance(RENDERING, UPLOADING)
             log.info("%s | [4/5] saving the video", tag)
             storage_fields: dict[str, Any] = {
                 "actual_cost_usd": Decimal(str(round(result.actual_cost_usd, 4))),
@@ -595,38 +777,36 @@ class YouTubeService:
             }
             if self.storage is not None:
                 prefix = self.settings.s3_prefix
-                key = (
-                    f"{prefix}/youtube/{job_id}/final.mp4"
-                    if prefix
-                    else f"youtube/{job_id}/final.mp4"
-                )
+                name = f"youtube/{job_id}/{attempt}/final.mp4"
+                key = f"{prefix}/{name}" if prefix else name
                 await asyncio.to_thread(self.storage.put, result.output_path, key)
                 storage_fields["output_key"] = key
             else:
                 storage_fields["output_file"] = result.output_path.name
 
-            self.store.transition(
-                job_id,
-                UPLOADING,
-                COMPLETED,
-                ledger_step=lambda conn: ledger.youtube_capture(
-                    conn, job["user_id"], job_id, attempt=1
-                ),
-                **storage_fields,
-            )
+            try:
+                advance(UPLOADING, COMPLETED, ledger_step=deliver, **storage_fields)
+            except _JobTakenOver:
+                if self.storage is not None:  # this attempt's own upload, which nothing uses
+                    await asyncio.to_thread(self.storage.delete, storage_fields["output_key"])
+                raise
             log.info(
                 "%s | [5/5] completed in %.0fs, cost $%.4f",
                 tag,
                 time.monotonic() - started,
                 result.actual_cost_usd,
             )
+        except _JobTakenOver:
+            log.warning("%s | %s no longer holds this job; nothing was changed", tag, attempt)
+            shutil.rmtree(work_dir, ignore_errors=True)
         except Exception as exc:
             log.exception("%s | FAILED after %.0fs: %s", tag, time.monotonic() - started, exc)
             if paid_started:
-                self.store.transition(
+                failed = self.store.transition(
                     job_id,
                     (PLANNING, ASSETS_READY, RENDERING, UPLOADING),
                     FAILED,
+                    owner=job,
                     ledger_step=lambda conn: ledger.youtube_capture(
                         conn, job["user_id"], job_id, attempt=1
                     ),
@@ -640,10 +820,11 @@ class YouTubeService:
                     ),
                 )
             else:
-                self.store.transition(
+                failed = self.store.transition(
                     job_id,
                     (PLANNING, ASSETS_READY, RENDERING, UPLOADING),
                     FAILED,
+                    owner=job,
                     ledger_step=lambda conn: ledger.youtube_release(
                         conn, job["user_id"], job_id, attempt=1
                     ),
@@ -653,6 +834,8 @@ class YouTubeService:
                     # render or provider output (customer-protection rule 3).
                     error=_RENDER_FAILED_MESSAGE,
                 )
+            if not failed:  # completed already, or another attempt has the job
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     async def _prepare_voiceover(
         self, narration: str, language: str, work_dir: Path, duration_seconds: float
@@ -691,7 +874,7 @@ class YouTubeService:
         # Streamed live to the terminal (D-091); the output is still returned for the error text.
         proc = run_live(
             [py_bin, "-c", script, str(payload_path)],
-            label=f"youtube {work_dir.name} | openmontage",
+            label=f"youtube {work_dir.parent.name} {work_dir.name} | openmontage",
             logger=log,
             cwd=repo_dir,
             env=with_node22_path({**os.environ, "PYTHONPATH": str(repo_dir)}),

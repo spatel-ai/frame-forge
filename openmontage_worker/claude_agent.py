@@ -16,7 +16,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .claude_cli import _MAX_STDERR_LOG, ClaudeCliError, _model_from, _parse_result
+from .claude_cli import (
+    _MAX_STDERR_LOG,
+    ClaudeCliError,
+    ClaudeLimitError,
+    _limit_reset,
+    _model_from,
+    _parse_result,
+    fallback_after_limit,
+)
 from .live_process import run_live
 from .progress import ProgressFn, agent_step_message, no_progress
 
@@ -172,7 +180,42 @@ def run_claude_agent(
     label: str = "agent",
     progress: ProgressFn = no_progress,
 ) -> ClaudeAgentResult:
-    """Run Claude Code as an agent in `cwd` until it finishes. Blocking; call it from a thread."""
+    """Run Claude Code as an agent in `cwd` until it finishes. Blocking; call it from a thread.
+    A model at its usage limit is replaced (D-116), but only before the agent did anything."""
+
+    def run(name: str) -> ClaudeAgentResult:
+        return _run_agent(
+            cli=cli,
+            model=name,
+            prompt=prompt,
+            cwd=cwd,
+            timeout_seconds=timeout_seconds,
+            run_as_user=run_as_user,
+            label=label,
+            progress=progress,
+        )
+
+    try:
+        return run(model)
+    except ClaudeLimitError:
+        fallback = fallback_after_limit(model, label)
+        if fallback is None:
+            raise
+        return run(fallback)
+
+
+def _run_agent(
+    *,
+    cli: str,
+    model: str,
+    prompt: str,
+    cwd: Path,
+    timeout_seconds: float,
+    run_as_user: str,
+    label: str,
+    progress: ProgressFn,
+) -> ClaudeAgentResult:
+    """One run of one model."""
     env = agent_env(dict(os.environ), separate_user=bool(run_as_user))
     args = build_agent_args(cli, model=model, run_as_user=run_as_user, env_keys=sorted(env))
     run_env = dict(env)
@@ -187,6 +230,7 @@ def run_claude_agent(
         f" as user {run_as_user}" if run_as_user else "",
         timeout_seconds,
     )
+    watch = _AgentProgress(label, on_step=progress)
     try:
         proc = run_live(
             args,
@@ -196,7 +240,7 @@ def run_claude_agent(
             cwd=cwd,
             env=run_env,
             input_text=prompt,
-            on_stdout_line=_AgentProgress(label, on_step=progress),
+            on_stdout_line=watch,
             heartbeat_seconds=30.0,
         )
     except FileNotFoundError as exc:
@@ -216,9 +260,11 @@ def run_claude_agent(
         reason = data.get("api_error") or data.get("terminal_reason") or data.get("subtype")
         detail = str(data.get("result") or "")[:_MAX_STDERR_LOG]
         log.error("%s | failed (exit %d, %s): %s", label, proc.returncode, reason, detail)
-        raise ClaudeCliError(
-            f"Claude agent failed (exit {proc.returncode}, reason {reason!s}): {detail}"
-        )
+        message = f"Claude agent failed (exit {proc.returncode}, reason {reason!s}): {detail}"
+        resets_at = _limit_reset(proc.stdout or "")
+        if resets_at is not None and watch.turns == 0:
+            raise ClaudeLimitError(message, resets_at)
+        raise ClaudeCliError(message)
     raw_usage = data.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
     try:
